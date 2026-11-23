@@ -195,5 +195,68 @@ class TestP4CircuitBreakerAndValueVeto(unittest.TestCase):
         self.assertIn("Value 健康度硬门槛否决", reason)
 
 
+class TestP4OpeningCampAndShuttleFixes(unittest.TestCase):
+    """P4 开局实战修复守卫：同类分组先验防翻棋稀释、防单子营间往复互窜、占边营锁口翻棋。"""
+
+    def test_idle_camp_shuttle_blocks_pingpong_but_allows_relay_and_block(self):
+        from junqi.search import is_idle_camp_shuttle
+
+        st = deal(random.Random(325009501))
+        st = st.apply(Action("flip", (7, 2)))
+        st = st.apply(Action("flip", (4, 2)))
+        st = st.apply(Action("move", (7, 2), (7, 3)))
+        st = st.apply(Action("move", (4, 2), (3, 2)))
+        # 此时蓝排长孤坐 (3,2)，周围无友军接应、目标 (2,1) 无敌军窥伺 -> 属无效营间互窜
+        self.assertTrue(is_idle_camp_shuttle(st, Action("move", (3, 2), (2, 1))))
+
+        # 腾笼换鸟场景：红旅长在 (7,3)，且 (6,3) 翻出己方红团长等待补位 -> 滑入中营 (8,2) 合法放行
+        st_relay = st.apply(Action("flip", (6, 3)))  # (6,3) 为红团长，轮到蓝走一步翻棋后回到红
+        st_relay = st_relay.apply(Action("flip", (3, 3)))
+        self.assertFalse(is_idle_camp_shuttle(st_relay, Action("move", (7, 3), (8, 2))))
+
+    def test_opening_prefers_side_camp_and_zero_leak_lock_flips(self):
+        from junqi.search import ExpertSearchEngine
+
+        # 1. 首枚明子在 (7,2) 与 (4,2) 均应优先进驻边营支点而非孤钻中营
+        st = deal(random.Random(325009501))
+        st = st.apply(Action("flip", (7, 2)))
+        st = st.apply(Action("flip", (4, 2)))
+        p4 = HybridDecisionEngine(model_path=default_play_model_path(), tactical_depth=3, device="cpu")
+        act_seat0 = p4.select_action(st)
+        self.assertEqual(act_seat0.kind, "move")
+        self.assertIn(act_seat0.to, ((7, 1), (7, 3)), f"首子应优先进边营支点，实际: {act_seat0}")
+
+        st_b = st.apply(act_seat0)
+        act_seat1 = p4.select_action(st_b)
+        self.assertEqual(act_seat1.kind, "move")
+        self.assertIn(act_seat1.to, ((4, 1), (4, 3)), f"后手首子也应优先进边营支点，实际: {act_seat1}")
+
+        # 2. 占住边营 (4,3) 后，锁口格 (5,3)/(4,4)/(5,4) 排序优先级必须高于漏口格 (3,3)
+        st_lock = st_b.apply(Action("move", (4, 2), (4, 3)))
+        st_lock = st_lock.apply(Action("flip", (6, 3)))  # 轮回 seat 1
+        eng = ExpertSearchEngine()
+        s_lock = eng._score_action(Action("flip", (5, 3)), st_lock, 0, None)
+        s_leak = eng._score_action(Action("flip", (3, 3)), st_lock, 0, None)
+        self.assertGreater(s_lock, s_leak + 30_000.0, "零空营暴露的锁口翻棋必须显著高于漏口翻棋")
+
+    def test_user_game_ply7_no_longer_camp_shuttles(self):
+        """复现用户实战 game_20261123_120402.json 第 7 手：严禁再走 (3,2)->(2,1) 营间折返。"""
+        st = deal(random.Random(325009501))
+        prefix = [
+            Action("flip", (7, 2)),
+            Action("flip", (4, 2)),
+            Action("move", (7, 2), (7, 3)),
+            Action("move", (4, 2), (3, 2)),
+            Action("flip", (6, 3)),
+            Action("flip", (3, 3)),
+            Action("move", (3, 3), (4, 3)),
+        ]
+        for a in prefix:
+            st = st.apply(a)
+        p4 = HybridDecisionEngine(model_path=default_play_model_path(), tactical_depth=3, device="cpu")
+        chosen = p4.select_action(st)
+        self.assertEqual(chosen.kind, "flip", f"第 7 手应翻棋拓荒而非营间折返，实际: {chosen}")
+
+
 if __name__ == "__main__":
     unittest.main()

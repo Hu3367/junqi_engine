@@ -272,7 +272,25 @@ double ExpertQSearch::_score_action(const JunqiBoard& b, const Action& act) cons
                     }
                 }
             }
-            return camp_prio + pin_bomb_bonus + piece_val(w, mover_rank);
+            double side_pivot_bonus = 0.0;
+            if (my != Color::NONE && target.is_empty() && act.to != 17 && act.to != 42 &&
+                b.remaining_hidden_count() >= 20) {
+                int center_idx = (act.to < 30) ? 17 : 42;
+                if (b.cells[center_idx].is_empty()) {
+                    int half_lo = (act.to < 30) ? 0 : 30;
+                    int half_hi = (act.to < 30) ? 30 : 60;
+                    int half_combat = 0;
+                    for (int p = half_lo; p < half_hi; ++p) {
+                        const Piece& pc = b.cells[p];
+                        if (!pc.is_empty() && pc.revealed && pc.color == my &&
+                            pc.rank != Rank::LEI && pc.rank != Rank::QI) {
+                            half_combat++;
+                        }
+                    }
+                    if (half_combat <= 1) side_pivot_bonus = 6'000.0;
+                }
+            }
+            return camp_prio + pin_bomb_bonus + side_pivot_bonus + piece_val(w, mover_rank);
         }
 
         if (is_camp_idx(act.frm) && !is_camp_idx(act.to)) {
@@ -354,6 +372,7 @@ double ExpertQSearch::_score_action(const JunqiBoard& b, const Action& act) cons
         bool has_friendly_camp = false;
         int friendly_camp_combat_rank = 0;
         bool has_safe_empty_camp = false;
+        int empty_adj_camps = 0;
         const CellNeighbors& nb = get_road_neighbors()[pos];
         for (int i = 0; i < nb.count; ++i) {
             uint8_t np = nb.neighbors[i];
@@ -366,6 +385,7 @@ double ExpertQSearch::_score_action(const JunqiBoard& b, const Action& act) cons
                         std::max(friendly_camp_combat_rank, rank_value(cb.rank));
                 }
             } else if (cb.is_empty()) {
+                empty_adj_camps++;
                 bool enemy_around_camp = false;
                 const CellNeighbors& nb2 = get_road_neighbors()[np];
                 for (int j = 0; j < nb2.count; ++j) {
@@ -382,8 +402,12 @@ double ExpertQSearch::_score_action(const JunqiBoard& b, const Action& act) cons
         if (has_friendly_camp) {
             double rank_boost = (friendly_camp_combat_rank >= rank_value(Rank::SHI))
                                     ? 15'000.0 : 5'000.0;
-            camp_expansion_bonus = 100'000.0 + rank_boost;
-            if (has_safe_empty_camp) camp_expansion_bonus += 20'000.0;
+            if (empty_adj_camps == 0) {
+                camp_expansion_bonus = 115'000.0 + rank_boost;
+            } else {
+                camp_expansion_bonus = 80'000.0 + rank_boost -
+                                       6'000.0 * std::min(empty_adj_camps, 2);
+            }
         } else if (has_safe_empty_camp) {
             camp_expansion_bonus = 40'000.0;
         }

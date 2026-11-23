@@ -130,6 +130,9 @@ class GameState:
     def hidden_positions(self):
         return [p for p, pc in self.board.items() if not pc.revealed]
 
+    def remaining_hidden_count(self) -> int:
+        return sum(1 for pc in self.board.values() if not pc.revealed)
+
     def is_terminal(self) -> bool:
         return self.winner is not None
 

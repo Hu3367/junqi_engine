@@ -502,13 +502,57 @@ double eval_expert_cpp(const ExpertState& st, int seat,
     double score = (my_material - opp_material) + (my_echelon - opp_echelon);
 
     // 3.1 行营控制与营内围杀
+    int my_half_c[2] = {0, 0};
+    int opp_half_c[2] = {0, 0};
+    for (int pos : rev_mine) {
+        int pr = st.rank[pos];
+        if (pr != 21 && pr != 22) my_half_c[pos < 30 ? 0 : 1]++;
+    }
+    for (int pos : rev_opp) {
+        int pr = st.rank[pos];
+        if (pr != 21 && pr != 22) opp_half_c[pos < 30 ? 0 : 1]++;
+    }
+
     int my_camps = 0, opp_camps = 0;
     for (int pos : rev_mine) {
         int pr = st.rank[pos];
         if (is_camp_idx(pos)) {
             my_camps++;
             score += w.camp_occ + 5.0;
-            if (pos == 17 || pos == 42) score += w.camp_occ * 0.85;  // (3,2) (8,2)
+            int half_idx = (pos < 30) ? 0 : 1;
+            int center_idx = (pos < 30) ? 17 : 42;
+            if (pos == center_idx) {
+                if (st.hidden_count >= 20 && pr != 21 && pr != 22 && my_half_c[half_idx] <= 1) {
+                    int empty_corners = 0;
+                    const CellNeighbors& cnb = nb_of(pos);
+                    for (int k = 0; k < cnb.count; ++k) {
+                        int np = cnb.neighbors[k];
+                        if (is_camp_idx(np) && !st.occupied[np]) empty_corners++;
+                    }
+                    score += w.camp_occ * ((empty_corners >= 3) ? 0.25 : 0.85);
+                } else {
+                    score += w.camp_occ * 0.85;
+                }
+            } else if (st.hidden_count >= 20 && pr != 21 && pr != 22 && !st.occupied[center_idx]) {
+                int lock_hidden = 0;
+                const CellNeighbors& cnb = nb_of(pos);
+                for (int k = 0; k < cnb.count; ++k) {
+                    int np = cnb.neighbors[k];
+                    if (st.occupied[np] && !st.revealed[np]) {
+                        bool leaks_empty_camp = false;
+                        const CellNeighbors& hnb = nb_of(np);
+                        for (int j = 0; j < hnb.count; ++j) {
+                            int c2 = hnb.neighbors[j];
+                            if (is_camp_idx(c2) && !st.occupied[c2]) {
+                                leaks_empty_camp = true;
+                                break;
+                            }
+                        }
+                        if (!leaks_empty_camp) lock_hidden++;
+                    }
+                }
+                score += w.camp_occ * 0.35 + (w.camp_occ * 0.10) * lock_hidden;
+            }
             if (pr == 20) score += 12.0;
             if (pr != 21 && pr != 22) {
                 int adj_hidden = 0, adj_friendly = 0;
@@ -539,7 +583,40 @@ double eval_expert_cpp(const ExpertState& st, int seat,
         if (is_camp_idx(pos)) {
             opp_camps++;
             score -= (w.camp_occ + 5.0);
-            if (pos == 17 || pos == 42) score -= w.camp_occ * 0.85;
+            int half_idx = (pos < 30) ? 0 : 1;
+            int center_idx = (pos < 30) ? 17 : 42;
+            if (pos == center_idx) {
+                if (st.hidden_count >= 20 && pr != 21 && pr != 22 && opp_half_c[half_idx] <= 1) {
+                    int empty_corners = 0;
+                    const CellNeighbors& cnb = nb_of(pos);
+                    for (int k = 0; k < cnb.count; ++k) {
+                        int np = cnb.neighbors[k];
+                        if (is_camp_idx(np) && !st.occupied[np]) empty_corners++;
+                    }
+                    score -= w.camp_occ * ((empty_corners >= 3) ? 0.25 : 0.85);
+                } else {
+                    score -= w.camp_occ * 0.85;
+                }
+            } else if (st.hidden_count >= 20 && pr != 21 && pr != 22 && !st.occupied[center_idx]) {
+                int lock_hidden = 0;
+                const CellNeighbors& cnb = nb_of(pos);
+                for (int k = 0; k < cnb.count; ++k) {
+                    int np = cnb.neighbors[k];
+                    if (st.occupied[np] && !st.revealed[np]) {
+                        bool leaks_empty_camp = false;
+                        const CellNeighbors& hnb = nb_of(np);
+                        for (int j = 0; j < hnb.count; ++j) {
+                            int c2 = hnb.neighbors[j];
+                            if (is_camp_idx(c2) && !st.occupied[c2]) {
+                                leaks_empty_camp = true;
+                                break;
+                            }
+                        }
+                        if (!leaks_empty_camp) lock_hidden++;
+                    }
+                }
+                score -= w.camp_occ * 0.35 + (w.camp_occ * 0.10) * lock_hidden;
+            }
             if (pr == 20) score -= 12.0;
             if (pr != 21 && pr != 22) {
                 int adj_hidden = 0, adj_friendly = 0;

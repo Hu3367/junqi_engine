@@ -532,7 +532,7 @@ class HybridAgent:
                        history_counts: dict | None = None) -> list[tuple[Action, float]]:
         """综合神经网络先验与专家搜索，返回 [(action, score)] 列表。"""
         from .core_bridge import encode_state_blob
-        from .search import compute_zobrist
+        from .search import IDLE_CAMP_SHUTTLE_PENALTY, compute_zobrist, is_idle_camp_shuttle
 
         acts = state.legal_actions()
         if not acts or state.is_terminal():
@@ -566,20 +566,28 @@ class HybridAgent:
             if k_req >= len(acts):
                 cand_set.update(flips)
             else:
-                max_flips = 4 if moves else 8
+                max_flips = 6 if moves else 8
                 by_heur = sorted(flips, key=lambda a: self.engine._score_action(a, state, 0, tt_move), reverse=True)
                 by_nn = sorted(flips, key=lambda a: policy_map.get(a, 0.0), reverse=True)
                 cand_set.update(by_heur[:max_flips])
                 cand_set.update(by_nn[:2])
 
-        p_max = max((float(v) for v in policy_map.values()), default=1.0)
-        p_max = max(p_max, 1e-6)
+        p_max_move = max((float(policy_map.get(a, 0.0)) for a in moves), default=1.0)
+        p_max_flip = max((float(policy_map.get(a, 0.0)) for a in flips), default=1.0)
+        s_move = sum(float(policy_map.get(a, 0.0)) for a in moves)
+        s_flip = sum(float(policy_map.get(a, 0.0)) for a in flips)
+        s_max_cls = max(s_move, s_flip, 1e-6)
+        both_present = bool(moves and flips)
+        cls_move = 0.35 * math.log(min(1.0, max(s_move, 1e-6) / s_max_cls)) if both_present else 0.0
+        cls_flip = 0.35 * math.log(min(1.0, max(s_flip, 1e-6) / s_max_cls)) if both_present else 0.0
 
         def _prior_bonus(a: Action) -> float:
             if self.prior_weight == 0.0:
                 return 0.0
             p = max(float(policy_map.get(a, 1e-6)), 1e-6)
-            rel_log = math.log(min(1.0, p / p_max))
+            p_ref = max(p_max_move if a.kind == "move" else p_max_flip, 1e-6)
+            cls_term = cls_move if a.kind == "move" else cls_flip
+            rel_log = math.log(min(1.0, p / p_ref)) + cls_term
             prior_term = max(-self.prior_band, min(0.0, rel_log * self.prior_log_scale))
             return self.prior_weight * prior_term
 
@@ -593,6 +601,10 @@ class HybridAgent:
         candidates = sorted(cand_set, key=_order_key, reverse=True)
         nxt_cache: dict[Action, GameState] = {
             a: state.apply(a) for a in candidates if a.kind == "move"
+        }
+        shuttle_pen_map: dict[Action, float] = {
+            a: (IDLE_CAMP_SHUTTLE_PENALTY if is_idle_camp_shuttle(state, a) else 0.0)
+            for a in candidates
         }
 
         cs = self.engine._cpp_search_engine() if self.engine.use_cpp_search else None
@@ -632,10 +644,10 @@ class HybridAgent:
 
                     nxt = nxt_cache.get(a)
                     is_avoid = bool(avoid and nxt is not None and position_key(nxt) in avoid)
-                    p_bonus = _prior_bonus(a)
+                    adj_offset = _prior_bonus(a) - shuttle_pen_map.get(a, 0.0)
                     use_window = (not exact_scores) and (not is_avoid) and idx > 0 and best_total_so_far > -WIN_SCORE * 0.5
                     alpha_needed = (
-                        max(-float(WIN_SCORE), min(float(WIN_SCORE) - 1.0, best_total_so_far - p_bonus - 0.25))
+                        max(-float(WIN_SCORE), min(float(WIN_SCORE) - 1.0, best_total_so_far - adj_offset - 0.25))
                         if use_window else -float(WIN_SCORE)
                     )
 
@@ -670,7 +682,7 @@ class HybridAgent:
                         aborted = True
                         break
                     layer_scores[a] = t_score
-                    tot_a = t_score + p_bonus
+                    tot_a = t_score + adj_offset
                     layer_totals[a] = tot_a
                     if not is_avoid and tot_a > best_total_so_far:
                         best_total_so_far = tot_a
@@ -693,7 +705,7 @@ class HybridAgent:
         non_terminal_scores: list[float] = []
         for a in candidates:
             tactical_score = tactical_map.get(a, 0.0)
-            total_score = tactical_score + _prior_bonus(a)
+            total_score = tactical_score + _prior_bonus(a) - shuttle_pen_map.get(a, 0.0)
             scored.append((a, total_score))
             if abs(tactical_score) < WIN_SCORE * 0.5:
                 non_terminal_scores.append(total_score)

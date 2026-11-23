@@ -126,6 +126,11 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
     opp_rev_jun = False
     opp_rev_zha = False
     opp_rev_shi = 0
+    hidden_total = 0
+    my_half_combat_up = 0
+    my_half_combat_dn = 0
+    opp_half_combat_up = 0
+    opp_half_combat_dn = 0
 
     board_get = state.board.get  # 热循环局部绑定（单局 ~1.5 亿次字典访问）
 
@@ -133,6 +138,11 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
         if pc.revealed:
             if pc.color == my:
                 revealed_mine.append((pos, pc))
+                if pc.rank not in (Rank.LEI, Rank.QI):
+                    if pos[0] < 6:
+                        my_half_combat_up += 1
+                    else:
+                        my_half_combat_dn += 1
                 if pc.rank == Rank.JUN:
                     my_rev_jun = True
                 elif pc.rank == Rank.SHI:
@@ -141,12 +151,19 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
                     my_rev_zha = True
             else:
                 revealed_opp.append((pos, pc))
+                if pc.rank not in (Rank.LEI, Rank.QI):
+                    if pos[0] < 6:
+                        opp_half_combat_up += 1
+                    else:
+                        opp_half_combat_dn += 1
                 if pc.rank == Rank.JUN:
                     opp_rev_jun = True
                 elif pc.rank == Rank.SHI:
                     opp_rev_shi += 1
                 elif pc.rank == Rank.ZHA:
                     opp_rev_zha = True
+        else:
+            hidden_total += 1
 
     # 2. 动态制霸系数与物质估值
     # 2.1 司令/军长制霸 (Hegemony)
@@ -265,9 +282,29 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
             my_camps += 1
             # 行营绝对保护分：在营内完全免死，额外+5基础防守分
             score += w.camp_occ + 5.0
-            # 中营枢纽控制加成：中营 (3,2) 与 (8,2) 拥有 8 向通达辐射特权，战略价值显著高于角营 (折现 85% 占营分)
-            if pos in ((3, 2), (8, 2)):
-                score += w.camp_occ * 0.85
+            in_up = pos[0] < 6
+            half_c = my_half_combat_up if in_up else my_half_combat_dn
+            center_pos = (3, 2) if in_up else (8, 2)
+            if pos == center_pos:
+                # 开局孤子过早钻中营会把四角边营全部晾空且零锁口翻棋格，折算枢纽加成；
+                # 一旦半场已有第二枚己方机动子接应（腾笼换鸟）或进入中后盘，解锁完整 85% 枢纽加成
+                if hidden_total >= 20 and pc.rank not in (Rank.LEI, Rank.QI) and half_c <= 1:
+                    empty_corners = sum(
+                        1 for np in NEIGHBORS[pos] if is_camp(np) and board_get(np) is None
+                    )
+                    score += w.camp_occ * (0.25 if empty_corners >= 3 else 0.85)
+                else:
+                    score += w.camp_occ * 0.85
+            elif (hidden_total >= 20 and pc.rank not in (Rank.LEI, Rank.QI)
+                  and board_get(center_pos) is None):
+                # 人类正手“占边营做支点 + 锁口翻棋”：中营尚空可随时二段滑入，且统计零漏口暗子格数
+                lock_hidden = 0
+                for np in NEIGHBORS[pos]:
+                    h = board_get(np)
+                    if h is not None and not h.revealed:
+                        if not any(is_camp(c2) and board_get(c2) is None for c2 in NEIGHBORS[np]):
+                            lock_hidden += 1
+                score += w.camp_occ * 0.35 + (w.camp_occ * 0.10) * lock_hidden
             if pc.rank == Rank.ZHA:
                 score += 12.0  # 己方炸弹在营：绝对免死堡垒与前沿核威慑
             # 行营辐射拓荒与友军联防协同：营内子邻接暗子享 6% 期权，翻出己方机动子享 16% 联防加分
@@ -294,8 +331,26 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
         if is_camp(pos):
             opp_camps += 1
             score -= (w.camp_occ + 5.0)
-            if pos in ((3, 2), (8, 2)):
-                score -= w.camp_occ * 0.85
+            in_up = pos[0] < 6
+            half_c = opp_half_combat_up if in_up else opp_half_combat_dn
+            center_pos = (3, 2) if in_up else (8, 2)
+            if pos == center_pos:
+                if hidden_total >= 20 and pc.rank not in (Rank.LEI, Rank.QI) and half_c <= 1:
+                    empty_corners = sum(
+                        1 for np in NEIGHBORS[pos] if is_camp(np) and board_get(np) is None
+                    )
+                    score -= w.camp_occ * (0.25 if empty_corners >= 3 else 0.85)
+                else:
+                    score -= w.camp_occ * 0.85
+            elif (hidden_total >= 20 and pc.rank not in (Rank.LEI, Rank.QI)
+                  and board_get(center_pos) is None):
+                lock_hidden = 0
+                for np in NEIGHBORS[pos]:
+                    h = board_get(np)
+                    if h is not None and not h.revealed:
+                        if not any(is_camp(c2) and board_get(c2) is None for c2 in NEIGHBORS[np]):
+                            lock_hidden += 1
+                score -= w.camp_occ * 0.35 + (w.camp_occ * 0.10) * lock_hidden
             if pc.rank == Rank.ZHA:
                 score -= 12.0  # 敌方炸弹入营：敌核武固若金汤，严重威胁己方
             if pc.rank not in (Rank.LEI, Rank.QI):

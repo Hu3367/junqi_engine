@@ -228,14 +228,35 @@ class HybridDecisionEngine:
 
     # ------------------------------------------------------------- 动作定价
 
-    def _compute_prior_bonus(self, prob: float, p_max: float) -> float:
-        """计算相对最大概率的有界对数先验加成（<= 0，幅值受 prior_band 约束）。"""
+    def _compute_prior_bonus(self, prob: float, p_group_max: float,
+                             class_log_term: float = 0.0) -> float:
+        """计算同类分组相对对数先验加成（消除 46 暗子 vs 3 走子的概率稀释失真）。"""
         if self.prior_weight == 0.0:
             return 0.0
         p = max(float(prob), 1e-6)
-        rel_log = math.log(min(1.0, p / max(p_max, 1e-6)))
-        prior_term = max(-self.prior_band, min(0.0, rel_log * self.prior_log_scale))
+        within_log = math.log(min(1.0, p / max(p_group_max, 1e-6)))
+        prior_term = max(-self.prior_band, min(0.0, (within_log + class_log_term) * self.prior_log_scale))
         return self.prior_weight * prior_term
+
+    def _build_group_prior_map(self, policy_probs: Dict[Action, float],
+                               moves: List[Action],
+                               flips: List[Action]) -> Dict[Action, float]:
+        """按 move / flip 两类分别归一化最大概率，并温和融合大类总概率偏好。"""
+        p_max_move = max((float(policy_probs.get(a, 0.0)) for a in moves), default=1.0)
+        p_max_flip = max((float(policy_probs.get(a, 0.0)) for a in flips), default=1.0)
+        s_move = sum(float(policy_probs.get(a, 0.0)) for a in moves)
+        s_flip = sum(float(policy_probs.get(a, 0.0)) for a in flips)
+        s_max_class = max(s_move, s_flip, 1e-6)
+        both_present = bool(moves and flips)
+        cls_move = 0.35 * math.log(min(1.0, max(s_move, 1e-6) / s_max_class)) if both_present else 0.0
+        cls_flip = 0.35 * math.log(min(1.0, max(s_flip, 1e-6) / s_max_class)) if both_present else 0.0
+        out: Dict[Action, float] = {}
+        for a, prob in policy_probs.items():
+            if a.kind == "move":
+                out[a] = self._compute_prior_bonus(float(prob), p_max_move, cls_move)
+            else:
+                out[a] = self._compute_prior_bonus(float(prob), p_max_flip, cls_flip)
+        return out
 
     def _root_order_key(self, a: Action, state: GameState,
                         policy_probs: Dict[Action, float],
@@ -252,15 +273,16 @@ class HybridDecisionEngine:
                        history_counts: Optional[dict] = None,
                        avoid: Optional[Set] = None,
                        exact_scores: bool = True) -> List[Tuple[Action, float]]:
-        """P4 强混合动作定价：全明子走法覆盖 + PVS/Star1 根界剪枝 + 相对对数先验有界融合。
+        """P4 强混合动作定价：全明子走法覆盖 + PVS/Star1 根界剪枝 + 同类分组先验融合。
 
         规则层硬判定（不经评分）：
           1. 一步吃旗必胜 -> 终局捷径直接返回；
           2. 走后立即终局的动作 -> ±WIN_SCORE / 0；
-        关键升级（根治混合引擎防偷旗漏筛与先验截断饱和）：
-          - 100% 保留全部合法 move 动作进入 C++ 搜索（杜绝铁路封堵/护旗静步被 Top-K 误裁），仅对大量暗子翻棋做精选；
-          - 采用相对最大概率对数比 `log(P(a) / P_max)` 计算有界先验项（上界 < 排长 18 分），消除 35+ 动作下 `log(P)` 集体触底失明；
-          - `exact_scores=False`（单步决策）时启用精确等价的根 PVS 零窗口与 Star1 机会节点 alpha 截断，大幅释放搜索深度。
+        关键升级（根治混合引擎防偷旗漏筛、开局翻棋概率稀释与营间互窜）：
+          - 100% 保留全部合法 move 动作进入 C++ 搜索（杜绝铁路封堵/护旗静步被 Top-K 误裁）；
+          - `move` 与 `flip` 同类内部独立计算相对最大概率对数比，消除 46 暗子均摊概率被罚 `-7.4` 分的失真；
+          - 对无友军腾笼接应且无敌军贴营威胁的纯营间空走施加 `IDLE_CAMP_SHUTTLE_PENALTY` 硬抑制；
+          - `exact_scores=False`（单步决策）时启用精确等价的根 PVS 零窗口与 Star1 机会节点 alpha 截断。
         """
         # 终局捷径：一步吃旗制胜，直接选为决策动作
         for a in policy_probs:
@@ -270,7 +292,7 @@ class HybridDecisionEngine:
                     return [(a, float(WIN_SCORE))]
 
         from .core_bridge import encode_state_blob
-        from .search import compute_zobrist
+        from .search import IDLE_CAMP_SHUTTLE_PENALTY, compute_zobrist, is_idle_camp_shuttle
 
         root_zkey = compute_zobrist(state)
         _, tt_move = self.engine.tt.lookup(root_zkey, 0, -WIN_SCORE, WIN_SCORE)
@@ -288,18 +310,13 @@ class HybridDecisionEngine:
             if self.candidate_k >= len(policy_probs):
                 cand_set.update(flips)
             else:
-                max_flips = 4 if moves else 8
+                max_flips = 6 if moves else 8
                 by_heur = sorted(flips, key=lambda a: self.engine._score_action(a, state, 0, tt_move), reverse=True)
                 by_nn = sorted(flips, key=lambda a: policy_probs.get(a, 0.0), reverse=True)
                 cand_set.update(by_heur[:max_flips])
                 cand_set.update(by_nn[:2])
 
-        p_max = max((float(v) for v in policy_probs.values()), default=1.0)
-        p_max = max(p_max, 1e-6)
-        prior_map: Dict[Action, float] = {
-            a: self._compute_prior_bonus(float(prob), p_max)
-            for a, prob in policy_probs.items()
-        }
+        prior_map = self._build_group_prior_map(policy_probs, moves, flips)
 
         ordered_cands = sorted(
             cand_set,
@@ -325,6 +342,8 @@ class HybridDecisionEngine:
                         hit = True
                     elif c == 1:
                         pen += self.rep_penalty * 0.1
+                if is_idle_camp_shuttle(state, a):
+                    pen += IDLE_CAMP_SHUTTLE_PENALTY
                 rep_cache[a] = (pen, hit)
             else:
                 rep_cache[a] = (0.0, False)

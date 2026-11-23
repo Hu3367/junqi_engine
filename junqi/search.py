@@ -146,6 +146,46 @@ def should_stop_ids(elapsed_ms: float, budget_ms: float,
     return elapsed_ms + estimate > budget_ms
 
 
+# 无战术目的营间空走节奏惩罚（压过中营/边营差价，根除单子 (3,2)<->(2,1) 往复互窜）
+IDLE_CAMP_SHUTTLE_PENALTY = 18.0
+
+
+def is_idle_camp_shuttle(state: GameState, act: Action) -> bool:
+    """判定是否为仍有暗子时的无目的‘营间空走互窜’（如 (3,2)<->(2,1) 原地空耗先手）。
+
+    放行（返回 False）的合法战术情形：
+      1. 非营间移动，或目标格为吃子动作；
+      2. 全盘暗子已翻光（纯明子残局机动调运）；
+      3. 腾笼换鸟：原行营 `act.frm` 邻格已有己方营外可动明子等待补位接管；
+      4. 抢防/围杀：目标空营 `act.to` 邻格已有敌方营外明子贴靠（需抢占卡位或进营威慑）。
+    """
+    if act.kind != "move" or act.to is None:
+        return False
+    if not (is_camp(act.frm) and is_camp(act.to)):
+        return False
+    if act.to in state.board:
+        return False
+    if state.remaining_hidden_count() <= 0:
+        return False
+    my = state.my_color()
+    if my is None:
+        return False
+    opp = other(my)
+    for nb in NEIGHBORS[act.frm]:
+        if is_camp(nb):
+            continue
+        p = state.board.get(nb)
+        if p is not None and p.revealed and p.color == my and p.rank not in (Rank.LEI, Rank.QI):
+            return False
+    for nb in NEIGHBORS[act.to]:
+        if is_camp(nb):
+            continue
+        e = state.board.get(nb)
+        if e is not None and e.revealed and e.color == opp:
+            return False
+    return True
+
+
 class ExpertSearchEngine:
     """专家级军棋翻棋搜索引擎。"""
 
@@ -354,7 +394,22 @@ class ExpertSearchEngine:
                         if e is not None and e.revealed and e.color == opp and e.rank == Rank.ZHA:
                             pin_bomb_bonus = 50_000.0
                             break
-                return camp_prio + pin_bomb_bonus + self.w.piece.get(mover_rank, 20.0)
+                side_pivot_bonus = 0.0
+                if (my is not None and act.to not in state.board
+                        and act.to not in ((3, 2), (8, 2))
+                        and state.remaining_hidden_count() >= 20):
+                    center_pos = (3, 2) if act.to[0] < 6 else (8, 2)
+                    if center_pos not in state.board:
+                        in_up = act.to[0] < 6
+                        half_combat = sum(
+                            1 for (pr, _pc_c), pc in state.board.items()
+                            if ((pr < 6) if in_up else (pr >= 6))
+                            and pc.revealed and pc.color == my
+                            and pc.rank not in (Rank.LEI, Rank.QI)
+                        )
+                        if half_combat <= 1:
+                            side_pivot_bonus = 6_000.0
+                return camp_prio + pin_bomb_bonus + side_pivot_bonus + self.w.piece.get(mover_rank, 20.0)
 
             # 3.1 离开行营走入空地 (非吃子出营：除逃营外，无故弃营属于严重失误)
             if is_camp(act.frm) and not is_camp(act.to):
@@ -438,6 +493,7 @@ class ExpertSearchEngine:
             has_friendly_camp = False
             friendly_camp_combat_rank = 0
             has_safe_empty_camp = False
+            empty_adj_camps = 0
             for np in NEIGHBORS[pos]:
                 if is_camp(np):
                     cb = state.board.get(np)
@@ -446,6 +502,7 @@ class ExpertSearchEngine:
                         if cb.rank not in (Rank.LEI, Rank.QI):
                             friendly_camp_combat_rank = max(friendly_camp_combat_rank, cb.rank)
                     elif np not in state.board:
+                        empty_adj_camps += 1
                         enemy_around_camp = any(
                             (e := state.board.get(enp)) is not None and e.revealed and e.color == opp
                             for enp in NEIGHBORS[np]
@@ -454,11 +511,13 @@ class ExpertSearchEngine:
                             has_safe_empty_camp = True
 
             if has_friendly_camp:
-                # 依托己方已控据点邻域拓荒：战略特权优先级 (介于空营挺进与普通翻棋之间)
+                # 依托己方已控据点邻域拓荒：严格区分“锁口贴营翻棋”（零空营暴露）与“漏口翻棋”（50%翻敌直接送空营）
+                # 注：上限严控在 < 200,000 之下，确保不压过大子向空营安全中继推进（200,000 + val*100）
                 rank_boost = 15_000.0 if friendly_camp_combat_rank >= Rank.SHI else 5_000.0
-                camp_expansion_bonus = 100_000.0 + rank_boost
-                if has_safe_empty_camp:
-                    camp_expansion_bonus += 20_000.0
+                if empty_adj_camps == 0:
+                    camp_expansion_bonus = 115_000.0 + rank_boost
+                else:
+                    camp_expansion_bonus = 80_000.0 + rank_boost - 6_000.0 * min(empty_adj_camps, 2)
             elif has_safe_empty_camp:
                 camp_expansion_bonus = 40_000.0
 
@@ -1109,11 +1168,14 @@ class ExpertSearchEngine:
                             # fail-low（score <= alpha）时这个值只是上界
                             bounded = score <= alpha
 
-                    # 避免命中 avoid 集合
-                    if avoid and a.kind == "move":
-                        from .state import position_key
-                        if position_key(state.apply(a)) in avoid:
-                            score -= 150.0
+                    # 避免命中 avoid 集合及开中局无目的营间空窜
+                    if a.kind == "move":
+                        if avoid:
+                            from .state import position_key
+                            if position_key(state.apply(a)) in avoid:
+                                score -= 150.0
+                        if is_idle_camp_shuttle(state, a):
+                            score -= IDLE_CAMP_SHUTTLE_PENALTY
 
                     d_scores.append((a, score))
                     d_bounded.append(bounded)
