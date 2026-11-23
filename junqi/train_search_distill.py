@@ -241,8 +241,12 @@ def train_search_distill(base_model: str = "models/bc_best.pt",
         agent = ExpertAgent(SearchConfig(depth=depth, time_limit_ms=time_limit_ms),
                             seed=seed)
         for i, st in enumerate(states):
-            # A3-1: 保证单进程与多进程冷 TT 行为一致
+            # A3-1: 保证单进程与多进程冷 TT 行为一致（同步清理 Python 与 C++ TT）
             agent.engine.tt.clear()
+            agent.engine.clear_heuristics()
+            if getattr(agent.engine, "_cpp_search", None) is not None:
+                agent.engine._cpp_search.clear_tt()
+                agent.engine._cpp_search.clear_heuristics()
             scored, stats = agent.choose_actions(st, topn=len(st.legal_actions()), return_stats=True)
             deg = bool(stats.degraded)
             if deg:

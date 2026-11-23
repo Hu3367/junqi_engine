@@ -1,5 +1,990 @@
 # CHANGELOG
 
+> # ⚠️ 历史 Value 指标失效警示（2026-09-18 起生效）
+>
+> **2026-09-18 之前记录的所有 Value 相关数字都建立在错误的数据集上，不可比较、不可当基线。**
+>
+> 原因：`junqi/dataset.py` 的 Value 标签参考系写错（把 `list.cfg` 的 P1/P2 索引
+> 与引擎座位号混用）⇒ `p1_v1~p1_v4` 里**约一半对局的胜负标签整体反向**。
+> 典型症状与更正：
+>
+> | 旧记录（错误） | 更正后（`datasets/p1_v5`） |
+> |---|---|
+> | `value_distilled_v2.pt` "健康 Value 头，p1_v3/test 平衡acc 0.735" | **0.3843 / MAE 0.6113 / AUC 0.5718**（不达标，未塌缩） |
+> | `value_distilled.pt` "0.318 / 报塌缩" | 0.3878 / MAE 0.4846 / **AUC 0.8218**（仍报塌缩） |
+> | `models/best.pt` "0.735 / 0.288"（旧注释与文档多处引用） | **0.4972 / MAE 0.6051 / AUC 0.4374**（不达标） |
+> | "探针集 p1_v3/test 上候选全塌回随机" | 探针标签方向反转所致，不是模型全坏 |
+> | "BC 策略 Top1 53%" | 血缘泄漏（`p1_v2/train` 含 62.5% 的冻结 test 对局） |
+>
+> **当前唯一可用的 Value 验收集 = `datasets/p1_v5`**（`label_frame="color"`、`leak_free=True`、
+> sha256 可复现），探针/重锚/审计脚本的默认路径都已迁移。
+> 详见第二十四批（根因与修复）与第二十五批（泄漏、认输、上限、稳健性）。
+
+## [2026-11-23] 第三十四批 — P3 正式门控晋升收官（`93胜4负` 更新 `models/best.pt`）与 P4 强混合引擎 / GUI 校准交互 / P4.4 自动熔断全面落地验收
+
+阶段归属：**`P3 收官 + P4 全量落地`（正式发布权重切换、强混合引擎防偷旗重构、GUI 胜率条与智能求和/认输、训练自动熔断器）**。
+
+### 一、P3 正式晋级协议收官（`models/best.pt` 切换，清理反向旧权重）
+
+- 执行正式 100 种子（200 局）配对同牌先后手互换门控（`nn_mcts_48`，`eval_sets/endgame.jsonl`，`--promote-to-best`，报告 `reports/gate_promote_p3best_vs_legacy_best_end200.json`）：
+  - `models/p3_selfplay_best.pt` vs 旧 `models/best.pt`：**`93 胜 103 和 4 负`**，得分率 **`0.7225`**（Wilson 95%CI **`[0.6567, 0.7799]`**），胜负局胜率 **`95.88%`**，配对 `z = +22.285 (p = 0.0000)`，SPRT **`LLR = +28.121 -> accept_h1`**，`promote = True`；
+  - 自动将旧权重归档备份至 `models/best_legacy_20261123_085050.pt` 并正式更新 `models/best.pt`，同步更新 `models/LEGACY.md` 与 `default_play_model_path()`。
+
+### 二、P4 系统集成三项核心落地（`junqi/hybrid_engine.py`、`junqi/ai.py`、`junqi/selfplay.py`、`junqi/gui.py`、`junqi/train_rl.py`）
+
+1. **P4.2 强混合引擎重构（根治 `1:9` 被工兵偷旗与先验饱和）**：
+   - **根因消除**：旧 `HybridStrategy(top_k=6)` 与 `HybridDecisionEngine` 在进搜索前裁剪掉了非吃子/非进营的铁路拦截护旗静步，且 `log(P(a))` 未除以 `P_max` 导致中盘 35+ 动作中 95% 触底饱和在同一截断分；
+   - **升级方案**：100% 保留全部合法 `move` 走法进入 C++ 搜索（仅精选暗子 `flip`），改用相对最大概率对数比 `log(P(a) / P_max)` 进行有界融合（上界 `< 11` 分，小于排长 `18` 分），并在单步决策下启用数学等价的根 PVS 零窗口探测与 Star1 机会节点 alpha 截断 + IDS 主变例重排。
+2. **P4.3 GUI 全模式实时校准胜率条与智能求和 / 认输交互（`junqi/gui.py`）**：
+   - 全引擎模式（`expert / hybrid / p4_hybrid / apk`）统一接入缓存 CPU 公共态校准 `best.pt`（`< 2ms` 零阻塞）实时渲染三段式 `红胜 / 和 / 蓝胜` 概率条；
+   - 新增玩家【认输】按钮（对齐官方 `code 21` 语义），实现融合客观胜率与专家子力态势的纯函数 `decide_draw_offer` 智能求和仲裁，以及 `evaluate_ai_proactive_endgame`（连续 3 回合绝境 AI 主动投子认输、连续 40 手无吃子僵持死区 AI 主动提和）。
+3. **P4.4 长期挂机 7 维自动熔断器与晋升 Value 硬否决门（`junqi/train_rl.py`、`junqi/__main__.py`）**：
+   - 实现 `check_circuit_breaker`（监控 NaN/Inf、循环判和率、单类预测塌缩、相对启动基线 MAE 恶化 `>0.05` / 平衡准确率下降 `>5pp`、连续零决胜局、大样本对手占比偏差 `>10pp`），触发时自动强制完整落盘检查点、经验池与 `circuit_breaker_fault.json` 故障现场并安全停机（支持 `--no-circuit-breaker` 回滚）；
+   - `decide_promotion` 接入 `value_health` 硬否决门，杜绝不健康 Value 头覆盖发布模型。
+
+### 三、P4 同种子前后 A/B 对照门控与验收结果
+
+| 评测对阵 | 种子 / 局数 | 胜 / 和 / 负 | 得分率 | 胜负局胜率 | 拔旗战绩 (`flag`) | 裁决 / 显著性指标 | 报告文件 |
+|---|---|---|---|---|---|---|---|
+| 旧 `hybrid2` vs `expert2` (重构前) | `6000..6049` (100局) | `7 / 81 / 12` | `0.4750` | `36.84%` | `1 胜 : 9 负` ❌ | 裁决 `55胜45负 (0.550)` | `gate_final_p3best_hybrid2_vs_expert2_mid100.json` |
+| **新 `hybrid2` vs `expert2`** | **同批种子 (100局)** | **`6 / 87 / 7`** | **`0.4950`** | **`46.15%`** | **`4 胜 : 2 负` ✅** | **裁决 `61胜39负 (0.610, Wilson [0.512, 0.700])`, 符号 `p=0.0339`** | `gate_p4_upgraded_hybrid2_vs_expert2_mid100.json` |
+| **新 `p4hybrid` vs `expert2`** | **同批种子 (100局)** | **`10 / 83 / 7`** | **`0.5150`** | **`58.82%`** | **`9 胜 : 3 负` ✅** | **正面净胜 C++ `expert2`（先后手 `0.510 / 0.520`），裁决 `53胜47负`** | `gate_p4_upgraded_p4hybrid_vs_expert2_mid100.json` |
+| **新 `p4hybrid` vs `search2` (P4 验收)** | `6000..6099` (200局) | **`74 / 120 / 6`** | **`0.6700`** | **`92.50%`** (线 ≥60%) | **`35 胜 : 1 负` ✅** | **Wilson `[0.602, 0.731]`, `SPRT=accept_h1`, 裁决 `169胜31负`, `p=0.0000`** | `gate_p4_upgraded_p4hybrid_vs_search2_mid200.json` |
+
+## [2026-11-23] 第三十三批 — P3 6.5 小时无人值守分阶段演进（Epoch 16→44，累计 2,816 局高模拟自博弈）与 480 局跨阶段总决赛显著超越蒸馏基座
+
+阶段归属：**`P3`（多世代联盟池自博弈、闭环自适应 KL 重锚与 640 局总决赛门控验收）**；严格遵守 `AGENTS.md`，最优强化学习产物独立导出为 `models/p3_selfplay_best.pt`，各里程碑快照完整保存在 `models_p3_v3/snapshots/cand_ep{15,30,38,44}.pt`，未触碰 `models/dual_distill_v1.pt`、`models/value_v5_scalar.pt` 与 `models/best.pt`。
+
+### 一、分阶段自主演进轨迹与闭环控制（`models_p3_v3`，Epoch 1 → 44，共 `2,816` 局）
+
+1. **第一分段（Epoch 16 → 30，`960` 局 `sims=200, lr=5e-5→1e-5, kl=0.12`）**：
+   - 双经验池满载至 `199,998 / 200,000`，`p1_v5/test` 保持 **30/30 轮 100% 达标**（`bal_acc=0.4755, AUC=0.7999, MAE=0.4923`）；
+   - 中途决策门 240 局配对门控（`nn_mcts_48`）对阵 `dual_distill_v1.pt` 打出 **`36 胜 182 和 22 负`（综合得分率 `0.5292 > 0.515`，中盘 `17胜96和7负 = 0.5417, p=0.0279`，残局 `19胜86和15负 = 0.5167`）**，触发对手池世代升级（注入 `step_ep0_distill / step_ep15 / step_ep30`）。
+2. **第二分段 A（Epoch 31 → 38，`512` 局 `sims=220, lr=3.2e-5→6.4e-6, kl=0.10`）与自主纠偏**：
+   - 对阵升级后的 `cand_ep30.pt` 基准战成 `18胜93和17负 (0.504)`，累计 **38/38 轮通过 Value 验收**；
+   - 离线教师探针及时侦测到 KL 锚点切离 C++ `d=4` 教师后 `Tac_Top1` 从 `0.3031` 滑至 `0.2855`（`Tac_KL: 0.7950 → 0.9110`）。
+3. **第二分段 B 精炼收口（Epoch 39 → 44，`384` 局 `sims=240, lr=2.0e-5→4.0e-6, kl=0.18`）**：
+   - **自主闭环处方**：将 `step_ep38.pt` 纳入世代对手池（实战陪练保持最高强度 `ep15/30/38`），同时将 KL 信任域锚点重连回 `dual_distill_v1.pt`（`kl=0.18`）并升至 `sims=240`；
+   - **立竿见影**：`Tac_Top1` 回升至 **`0.3049`**（`Tac_KL` 降回 `0.8016`），`p1_v5/test` 达成 **连续 44/44 轮全满贯过线**（`bal_acc=0.4770, AUC=0.7996, MAE=0.4918, vh_std=0.239`），轮内门控胜率跃升至 **`27 胜 55 和 14 负`（`0.5677`，决胜胜率 `65.9%`）**；
+   - 内部冠军选拔赛（`gate_playoff_ep44_vs_ep30_mid60.json`）：`cand_ep44.pt` 以 **`9 胜 48 和 3 负`（得分率 `0.5500`，胜负局胜率 `75.0%`）** 击败 `cand_ep30.pt`，加冕并导出为 `models/p3_selfplay_best.pt`。
+
+### 二、终局总决赛配对门控战报（`models/p3_selfplay_best.pt` vs `models/dual_distill_v1.pt`）
+
+| 评测集 | 策略规格 | 局数 | 胜 / 和 / 负 | 得分率 (先手 / 后手) | 胜负局胜率 | 统计检验 | 报告文件 |
+|---|---|---|---|---|---|---|---|
+| **中盘 (`midgame.jsonl`)** | `nn_mcts_48` | `200` | **`34 / 156 / 10`** | **`0.5600`** (`0.535 / 0.585`) | **`77.27%`** | **`z = +3.674, p = 0.0002`** (`LLR=+2.38, continue`) | `reports/gate_final_p3best_vs_distill_mid200.json` |
+| **残局 (`endgame.jsonl`)** | `nn_mcts_48` | `200` | **`46 / 127 / 27`** | **`0.5475`** (`0.540 / 0.555`) | **`63.01%`** | **`z = +3.012, p = 0.0026`** (`Δ=+70.3, continue`) | `reports/gate_final_p3best_vs_distill_end200.json` |
+| **开局 (`opening.jsonl`)** | `nn_mcts_48` | `80` | **`7 / 68 / 5`** | **`0.5125`** (`0.500 / 0.525`) | **`58.33%`** | `z = +0.628, p = 0.5302` | `reports/gate_final_p3best_vs_distill_open80.json` |
+| **跨三阶段总计** | `nn_mcts_48` | **`480`** | **`87 / 351 / 42`** | **`0.5469` (`+32.7 Elo`)** | **`67.44%`** | **合并 Wilson 95%CI `[0.5024, 0.5909]`（下界 `> 0.5`），配对 `z = +4.65, p = 3.3e-6`** | — |
+| **专家参照 (`midgame`)** | `hybrid2 vs expert2` | `100` | `7 / 81 / 12` | `0.4750` (`0.500 / 0.450`) | `36.84%` | 常规 `p=0.274` 非劣；**裁决 `55胜45负 = 0.5500`, `Δ=+80.0`** | `reports/gate_final_p3best_hybrid2_vs_expert2_mid100.json` |
+
+- **发布基线治理**：虽然 480 局跨阶段合并 Wilson 95% 下界（`0.5024 > 0.500`）与配对检验（`p = 3.3e-6`）均已显著超越 `dual_distill_v1.pt`，但因单阶段 200 局在 ~75% 和棋稀释下各自单表 Wilson 下界为 `0.4907 / 0.4783`（单表 `promote = False`）且未单独对 `models/best.pt` 执行 `--promote-to-best`，严格按任务红线保留原 `models/best.pt` 不动，将新晋最强自博弈模型交付于 `models/p3_selfplay_best.pt`。
+
+## [2026-11-23] 第三十二批 — P3 三项收口补丁与 15 轮（960 局 `sims=200`）初级强化迭代全满贯验收（`models_p3_v3`）
+
+阶段归属：**`P3`（空间残差有界正则收口、15 轮初级强化迭代与 320+240 局跨阶段配对门控实证）**；严守 `AGENTS.md`，独立输出至 `models_p3_v3/`（含完整经验池 `142,077` Policy / `151,525` Value 样本），未修改 `models/best.pt` 与 `models/dual_distill_v1.pt`。
+
+### 一、初级迭代前最后三项工程收口（`junqi/train_rl.py`、`junqi/train_value_distill.py`、`junqi/__main__.py`）
+
+1. **有界空间残差保护（根治 `value_head` 幅度膨胀）**：
+   - 在 `train_epoch` 与 `reanchor_value_head`（当 `scalar_skip=True`）引入 `spatial_l2_weight=0.45 * E[vh^2]`、`label_smoothing=0.08` 与对冻结基座的 `value_kl_weight=0.30 * KL(anchor_v || student_v)`；不改动 `JunqiNet` 推理图，从梯度平稳点上把空间残差标准差严格锁在 `~0.25`（实测 15 轮 1,800 步后 `vh_std = 0.250, vs_std = 0.776`，完全贴合基座 `0.283 / 0.776`）。
+2. **修正未晋升轮次 Elo 锚定口径**：
+   - 检查点新增持久化 `anchor_elo`（默认 `1500.0`），每轮按 `elo_update_from_score(anchor_elo, ov_score, n)` 直接换算相对发布基座的真实当轮 Elo，仅在 `promote=True` 时抬升 `anchor_elo`，根除未晋升轮次逐轮累加负分差的伪漂移。
+3. **轮内监控门控解耦提速（`--gate-sims`）**：
+   - 新增 `--gate-sims` 参数并在 `evaluate_gate` 内按种子数自适应裁剪 Worker 进程数（`min(workers, 2*seeds)`），将轮内记录门控耗时从 `~8.9 分钟/轮` 压降至 `< 1 分钟/轮`，使 85% 以上墙钟算力集中投入 `sims=200` 自博弈（`64 局/轮` 总耗时仅 **`8.2 ~ 10.3 分钟/轮`**）。
+   - 单测：`tests/test_p3_gpu_server_and_resume.py` + `test_value_reanchor.py` + `test_rl.py` 共 **`47 passed in 21.86s`**。
+
+### 二、15 轮初级强化迭代（`models_p3_v3`，`960` 局 `sims=200`）实测结果与三代演进对比
+
+配置：`15 epochs × 64 games = 960 局`（`sims=200, batch=8, workers=16, eval_games=2, gate_sims=48, diverse_hard, adaptive, cosine 1e-4→2e-5, --no-resign, --policy-kl-weight 0.20, --base models/dual_distill_v1.pt, --seed 2028`），总耗时 **2.33 小时**（端到端吞吐 `6,620 ~ 7,350 局面/秒`，均批宽 `30.6 ~ 32.2`）：
+
+| 方案版本 | 训练规模 | `p1_v5/test` 达标轮数 | 终轮 `bal_acc / AUC / MAE` | 终轮 `vh_std / vs_std` | 轮内门控总战绩 (vs `dual_distill_v1`) | 中盘 200 局配对门控 (`nn_mcts_24`) | 残局 120 局配对门控 (`nn_mcts_48`) |
+|---|---|---|---|---|---|---|---|
+| **`dual_distill_v1` (基座)** | P2 离线 `18k` 蒸馏 | 基准 | `0.4926 / 0.8165 / 0.4839` | `0.283 / 0.776` | `0.500` (基准) | `0.500` (基准) | `0.500` (基准) |
+| **`models_p3_v1`** | 5 轮×48 局 (`sims=60`) | `0 / 5` ❌ | `0.4858 / 0.7216 / 0.5631` | `4.176 / 1.475` | `3胜 102和 55负` (`0.337`) | — | — |
+| **`models_p3_v2`** | 5 轮×48 局 (`sims=200`) | `3 / 5` ⚠️ | `0.4511 / 0.7390 / 0.5642` | `1.600 / 0.776` | `15胜 103和 42负` (`0.415`) | `0.4792`（裁决 `0.4250`, `Δ=-206.2`） | — |
+| **`models_p3_v3`** | **15 轮×64 局 (`sims=200`)** | **`15 / 15` ✅ 全满贯** | **`0.4777 / 0.8003 / 0.4926`** | **`0.250 / 0.776`** | **`49胜 164和 27负` (`0.546`, 12/15轮 ≥0.5)** | **`0.4925`（裁决 `105胜95负 = 0.5250`, `Δ=-70.8`）** | **`17胜 89和 14负` (`0.5125`, 胜负局胜率 `54.8%`)** |
+
+**关键结论**：
+1. **稳定性与 Value 校准彻底收口**：`models_p3_v3` 连续 **15 轮 100% 通过 `p1_v5/test` 验收**（全程 `AUC ∈ [0.800, 0.810]`、`MAE ∈ [0.487, 0.493]`、`bal_acc ∈ [0.478, 0.492]`，零塌缩），C++ `d=4` 教师验证集 `Tac_Top1` 由 `v1` 的 `30.86%` 稳步回升至 **`31.71%`**。
+2. **对弈拐点出现**：在 `nn_mcts_48` 搜索预算下，15 轮轮内跨阶段累计 **`49 胜 164 和 27 负`（决胜胜率 `64.5%`，第 15 轮 `6 胜 10 和 0 负 = 0.688`）**；独立 120 局残局门控（`reports/gate_p3_v3_ep15_vs_dual_distill_v1_end120.json`）取得 **`17 胜 89 和 14 负`（得分率 `0.5125`，先手 `0.5083` / 后手 `0.5167` 双双 `> 0.500`）**；独立 200 局中盘门控（`reports/gate_p3_v3_ep15_vs_dual_distill_v1_mid200.json`）常规战平 `21 胜 155 和 24 负`（`0.4925`, `p=0.603`），裁决胜负翻红至 **`105 胜 95 负`（`0.5250`）**。
+3. **晋级治理决定**：由于翻棋高和棋率（`~75%`）下 `+10~20 Elo` 幅度在 120~200 局样本内尚未使 Wilson 95% 下界跨过 `0.500`（`promote = False`），严格遵守 `AGENTS.md` 暂不覆盖发布基线；完整断点与 `14.2 万 / 15.1 万` 样本经验池已原子保存在 `models_p3_v3/`，随时支持无缝续训。
+
+## [2026-11-22] 第三十一批 — P3 三项训练目标手术落地与 `sims=200` 五轮闭环准入对比验证（`models_p3_v2`）
+
+阶段归属：**`P3`（强化学习自博弈目标手术、单测验证与 `sims=200` 闭环准入对比评测）**；严格遵守 `AGENTS.md` 硬约束，独立输出至 `models_p3_v2/`，未触碰 `models/dual_distill_v1.pt` 与 `models/best.pt`。
+
+### 一、三项 P3 训练目标手术（`junqi/mcts.py`、`junqi/train_rl.py`、`junqi/train_value_distill.py`、`junqi/__main__.py`）
+
+1. **手术 1（Value 锚定与对称收集）**：
+   - `_build_rl_optimizer` 与 `train_value_head_only(freeze_scalar_skip=True)` 严格冻结 17 维全局线性旁路 `value_scalar`（实测 5 轮前后 `vs_std` 逐位锁定 `0.776 == 0.776`），仅以 `0.5× lr` 与 `weight_decay=2e-3` 微调空间残差头 `value_head`；
+   - 非对称外部陪练局（`expert / greedy / random`）仅采集 MCTS `Policy` 样本（`collect_value = opp_type in ("mirror", "best")`），切断“弱学生对阵 C++ `Expert(d=2)` 必败 → 优势中局贴负签”的系统偏置；
+   - `train_epoch` 每步 Value 批混入 `50%` `p1_v5/train` 客观样本，`reanchor_value_head` 启用 `keep_init_if_better=True` + `select_metric="auc_mae"` 单调非退化门神（实测 5 轮全部在 `best_epoch=0` 成功拦截负优化回写）。
+2. **手术 2（KataGo 式根去噪与策略信任域护栏）**：
+   - `MCTS.search` 在 `add_noise=True` 下将实战动作抽样温度（`1.2/1.0/0.5`）与训练目标 `pi_vec` 解耦：剪除根狄利克雷噪声强行摊派且 `Q < Q_best - 0.15` 的劣着访问，按 `T=1.0` 归一化输出干净目标；
+   - `train_epoch` 引入对热启动基座的策略信任域护栏 `policy_kl_weight=0.20 * KL(anchor || student)`，并将每轮梯度步按新增样本 `~2×` 回放比封顶（`min(120, max(25, ...))`）。
+3. **手术 3（解锁 RTX 4080 SUPER 高搜索分辨率 `sims=200`）**：
+   - 依托 `GPUInferenceServer` 将每手模拟数由 `sims=60` 提升至 `sims=200`（`--mcts-batch-size 8 --workers 16`），单轮评估 `191万~265万` 叶子局面，端到端吞吐进一步升至 **`6,475 ~ 8,697 局面/秒`**（均批宽 `24.4 ~ 29.5`）。
+   - 回归单测：`tests/test_p3_gpu_server_and_resume.py` 新增 3 项手术专项测试，连同 `test_value_reanchor.py`、`test_p3_warmstart_and_oppmix.py`、`test_p3_mcts_batching.py`、`test_rl.py`、`test_stochastic_architecture.py` 共 **`81 passed in 21.37s`**。
+
+### 二、`models_p3_v1`（手术前 `sims=60`）vs `models_p3_v2`（手术后 `sims=200`）受控对比与门控实证
+
+配置：`5 epochs × 48 games = 240 局`（`sims=200, batch=8, workers=16, diverse_hard, --no-resign, --policy-kl-weight 0.20, --base models/dual_distill_v1.pt, --seed 2027`）：
+
+| 轮次 | `p1_v5/test` 平衡acc (≥0.45) | `p1_v5/test` AUC (≥0.70) | `p1_v5/test` MAE (<0.55) | 塌缩告警 | 准入判定 (`v1` → `v2`) | 轮内门控 vs `dual_distill_v1` (n=32, `sims=200`) |
+|---|---|---|---|---|---|---|
+| **起点 (`dual_distill_v1`)** | **`0.4926`** | **`0.8165`** | **`0.4839`** | `False` | ✅ 基准 | `0.500` (基准) |
+| Epoch 1 | `0.4604` | `0.7905` | `0.5117` | `False` | ❌ → **✅ 达标** | **`4胜 21和 7负` (`0.453`)**（`v1`: `1胜 11负, 0.344`） |
+| Epoch 2 | `0.4591` | `0.7477` | `0.5282` | `False` | ❌ → **✅ 达标** | `1胜 21和 10负` (`0.359`) |
+| Epoch 3 | `0.4345` | `0.7085` | `0.5590` | `False` | ❌ → ❌ 擦线 | **`4胜 21和 7负` (`0.453`)**（`v1`: `0胜 14负, 0.281`） |
+| Epoch 4 | `0.4576` | `0.7193` | `0.5421` | `False` | ❌ → **✅ 达标** | `0胜 23和 9负` (`0.359`) |
+| Epoch 5 | `0.4511` | `0.7390` | `0.5642` | `False` | ❌ → ❌ 仅 MAE 超 `0.014` | **`6胜 17和 9负` (`0.453`，中局/随机 `0.562`)**（`v1`: `0胜 6负`） |
+
+**60 组（120 局）配对同牌先后手互换正式门控赛**（`nn_mcts_24`，`eval_sets/midgame.jsonl`，`reports/gate_p3_v2_ep5_vs_dual_distill_v1.json`）：
+- `models_p3_v2/_candidate_gate.pt` vs `models/dual_distill_v1.pt`：**`11 胜 93 和 16 负`**，得分率 **`0.4792`**（Wilson 95%CI `[0.3918, 0.5678]`，配对检验 `z = -0.962, p = 0.3362`；先手得分率 `0.5000`）——**彻底消除了 `v1` 的首轮断崖崩盘（5 轮门控总胜场由 `3 胜` 增至 `15 胜`，AUC 全程 5/5 守住 `> 0.70`，`3/5` 轮通过全部健康探针）**；但因 `promote = False`（且裁决式配对估值差 `Δ = -206.2, p = 0.0074` 仍略逊于 `d=4` 精确蒸馏基座），按规程不晋升，继续保留 `dual_distill_v1.pt` 为最优神经网络候选。
+- **残余瓶颈定证（供下一轮过夜迭代收口）**：方差分解显示 `vs_std` 已严格锁死在 `0.776`，但无界线性 `value_head` 在硬标签交叉熵下输出标准差仍由 `0.283` 膨胀 `5.6×` 至 `1.600`，压过了全局标量旁路；在不改任何主干权重下仅将 `value_head` 空间残差缩放回 `0.20×`（`vh_std=0.320`），`models_p3_v2` 在 `p1_v5/test` 上即刻回升至 **`bal_acc=0.4801 / AUC=0.8139 / MAE=0.4902`**（全面高余量过线）。另外 `train_rl.py` 中 `current_elo` 在未晋升时对同一固定 `1500` 基座逐轮累加负分差属于显示口径漂移（真实对基座 Elo 为 `~1485` 而非累加后的 `1201`）。
+
+## [2026-11-22] 第三十批 — 单卡集中动态微批推理服务（RTX 4080S 提速 6.5×）与 P3 五轮闭环准入实证诊断
+
+阶段归属：**`P3 / P4`（自博弈 GPU 集中推理基础设施、续训修复与 C 段 5 轮闭环准入实测）**；严格遵守 `AGENTS.md` 与 `P3_SELFPLAY_UNLOCK_PLAN_2026-09-18.md`，凭实测数据拦停未达标配方，保护 `models/dual_distill_v1.pt` 与 `models/best.pt`。
+
+### 一、单卡集中推理队列与工程排雷（`junqi/gpu_infer_server.py`、`junqi/train_rl.py`、`junqi/eval_gate.py`、`junqi/net.py`）
+
+1. **新增单卡集中动态微批推理服务（`GPUInferenceServer` + `RemoteJunqiNet`）**：
+   - 解决 Windows `spawn` 下多进程无法共享 CUDA 上下文导致 RTX 4080 SUPER 在自博弈阶段闲置的瓶颈：16 个 CPU 子进程零显存并发推演规则/MCTS/C++ 陪练，通过 `float16` 紧凑张量与私有管道汇入主进程单卡动态攒批前向；同时接入 `train_rl` 自博弈与 `eval_gate` 门控。
+   - **实测吞吐**：48 局 `sims=60` 自博弈（每轮评估 `58万~71万` 局面）端到端吞吐达 **`5,700 ~ 6,330 局面/秒`**（均批宽 `20.3 ~ 26.0`），含训练、重锚与 32 局门控在内的**单轮总耗时从预估 ~75 分钟压降至 `270 ~ 320 秒`（约 4.8 分钟/轮，提速 ~6.5×）**。
+2. **三项工程缺陷修复**：
+   - 修复 `train_rl.py` 带 `scalar_skip=True` 检查点断点续训时丢失 `value_scalar` 旁路并引发优化器参数组失配崩溃；
+   - 修复 `JunqiNet.train(False)` 在子头单独 `.train()` 后因顶层标志短路漏复位子模块 `BatchNorm` 状态；
+   - 全部自博弈与门控 Worker 入口锁定 `torch.set_num_threads(1)` 消除 OpenMP 线程争抢。
+   - 新增 `tests/test_p3_gpu_server_and_resume.py`，连同 `test_p3_warmstart_and_oppmix.py`、`test_p3_mcts_batching.py`、`test_rl.py` 共 **`56 passed, 0 failed`**。
+
+### 二、P3 五轮闭环准入（C 段）实测数据与根因诊断（`models_p3_v1`，`seed=2026`）
+
+配置：`5 epochs × 48 games = 240 局`（`sims=60, batch=8, workers=16, diverse_hard, --no-resign, --base models/dual_distill_v1.pt`），总耗时 **24.6 分钟**：
+
+| 轮次 | 自博弈决胜率 | `p1_v5/test` 平衡acc (≥0.45) | `p1_v5/test` AUC (≥0.70) | `p1_v5/test` MAE (<0.55) | 塌缩告警 | 轮内门控 vs `dual_distill_v1` (n=32) | 准入判定 |
+|---|---|---|---|---|---|---|---|
+| **起点 (`dual_distill_v1`)** | — | **`0.4926`** | **`0.8165`** | **`0.4839`** | `False` | `0.500` (基准) | ✅ 达标 |
+| Epoch 1 | `66.7%` (32/48) | `0.436` | `0.679` | `0.553` | `False` | `1胜 20和 11负` (`0.344`) | ❌ 未达标 |
+| Epoch 2 | `77.1%` (37/48) | `0.462` | `0.686` | `0.573` | `False` | `2胜 19和 11负` (`0.359`) | ❌ 未达标 |
+| Epoch 3 | `64.6%` (31/48) | `0.473` | `0.715` | `0.555` | `False` | `0胜 18和 14负` (`0.281`) | ❌ 未达标 |
+| Epoch 4 | `72.9%` (35/48) | `0.483` | `0.733` | `0.560` | `False` | `0胜 19和 13负` (`0.297`) | ❌ 未达标 |
+| Epoch 5 | `72.9%` (35/48) | `0.486` | `0.722` | `0.563` | `False` | `0胜 26和 6负` (`0.406`) | ❌ 未达标 |
+
+**关键科学诊断（为什么前 5 轮准入正确拦截了直接盲跑 25 轮）**：
+1. **好消息（历史顽疾已除）**：全程 5 轮 **零类别塌缩**（预测分布保持均衡 `Win 2249 / Draw 3981 / Loss 3151`），自博弈决胜率高达 `65%~77%`，后期（Ep3→Ep5）随着经验池积累，门控得分已从 `0.281` 回升至 `0.406`、`bal_acc` 回升至 `0.486`。
+2. **退化根因 A（`sims=60` 低模拟计数噪声冲刷 `d=4` 蒸馏先验）**：军棋中盘合法动作约 35~45 个，`sims=60` 平均每个动作不足 2 次访问，叠加根节点 `20%` Dirichlet 噪声与 `T>=1.0` 采样后，`pi_vec` 目标质量显著低于 `dual_distill_v1.pt` 已具备的 `d=4` C++ 精确软分布；无策略信任域锚定时，第 1 轮即冲淡了蒸馏学到的战术锐度（门控跌至 `1胜 11负`）。
+3. **退化根因 B（非对称强陪练负偏置 + `reanchor` 高学习率改写 `value_scalar`）**：`diverse_hard` 中 30% 对局对阵更强的 C++ `Expert(d=2)`，弱学生在优势盘面仍大概率败北，导致在轨终局标签向 `Loss` 偏移；而 `reanchor_value_head` 以 `lr=5e-4` 和 `70%` 自博弈池比例重训 `value_scalar` 旁路，第 1 轮即把 `AUC` 从 `0.817` 拉低至 `0.679`、`MAE` 推过 `0.55` 红线。
+4. **后续进入正式 P3 迭代的处方**：① 锁死 `value_scalar` 17 维全局标量旁路不参与 `reanchor` 漂移（仅微调空间 `value_head`），并将非对称陪练局（`vs expert`）的败局不计入或降权计入无条件 Value 池；② 将自博弈模拟数提升至 `sims=200~400`（现单卡集中推理仅 4.8 分钟/轮，升至 `sims=240` 也仅 ~15 分钟/轮）或改用 Gumbel MCTS / 蒸馏 KL 锚点保护策略锐度。
+
+## [2026-11-22] 第二十九批 — P2 方案 B 校准版 18,000 局面离线教师打标、两阶段解耦双头蒸馏与 520 局门控实证
+
+阶段归属：**`P2`（行为克隆与搜索/价值双头蒸馏重构与实证验收）**；严守 `AGENTS.md`，候选权重独立保存至 `models/dual_distill_v1.pt`，未触碰 `models/best.pt`。
+
+### 一、设计改进清单（`junqi/p2_dual_distill.py`、`junqi/__main__.py`）
+
+1. **物理级公共态脱敏与冻结集零泄漏**：
+   - 严格只读 `datasets/p1_v5/metadata.json` 的 `split_files["train"]` 与 `split_files["val"]`，硬拒绝传入 `split="test"`；
+   - 新增 `scrub_public_state`：在进入教师进程或特征编码前将所有未翻暗格底牌替换为统一占位符，物理杜绝暗子身份泄漏；按公开 `compute_zobrist` 去重并按开/中/残（`30%/35%/35%`）分层抽样。
+2. **多进程 C++ 教师离线打标与训练解耦（子命令 `label_teacher`）**：
+   - Worker 进程常驻复用 `ExpertAgent` 并在每局面前执行 `reset_cold_teacher`（同步清空 Python TT 与 C++ `_cpp_search` TT/杀手表，同步修复 `train_search_distill.py` 单进程路径漏清 C++ TT 问题）；
+   - 生成持久化离线教师集 `datasets/p2_teacher_v1`（`train=16,000` 局 `sha256=4a0b3ae9...`，`val=2,000` 局 `sha256=d2ae6e70...`；16 进程 C++ `depth=4, 400ms` 实测速率 `42.1 局/秒`，降级率仅 `8.34%`，`median_spread=30.65`）。
+3. **两阶段解耦双头协同蒸馏（子命令 `distill_dual`）**：
+   - 方案 B 温度校准为 `T=20.0`，`blunder_margin=28.0` 自动屏蔽人类实战严重败着；
+   - **解决双头早停步调冲突**：阶段 A 解冻主干 + `policy_head` 训至策略收敛峰值（`Policy_Ep=8`：`val_KL` 由 `1.8808` 降至 **`0.4785`**，`T_top1` 由 `0.269` 升至 **`0.318~0.331`**）；阶段 B 锁死主干与策略头及 BN，微扰激活卷积 `value_head[-1]` 残差学习空间阵型估值（`Value_Ep=1`：全量 `p1_v5/val` `AUC` 由 `0.8021` 升至 **`0.8369`**，`MAE` `0.5634 -> 0.5491`，`bal_acc` `0.4391 -> 0.4840`）。
+
+### 二、单测、冻结测试集与 520 局配对换边门控结果
+
+- **单元测试**：`tests/test_p2_dual_distill.py` + `tests/test_search_distill.py` + `tests/test_p2_search_distill_anchor.py` 合计 **`23 passed, 0 failed`**。
+- **冻结测试集 `datasets/p1_v5/test`（96 局 11,811 步，零接触）**：
+  - 基座 `value_v5_scalar.pt`：`bal_acc=0.4853 | MAE=0.4831 | AUC=0.8207 | collapse=False | Policy Top1=0.2632`；
+  - 候选 `dual_distill_v1.pt`：**`bal_acc=0.4926 (+0.73pp) | MAE=0.4839 | AUC=0.8165 | collapse=False | wrong_resign=0 | Policy Top1=0.2510`**（全面通过健康度硬门槛，且人类模仿度几乎无损）。
+- **三维度配对同牌先后手互换门控赛（`dual_distill_v1.pt` vs `value_v5_scalar.pt`）**：
+  1. **`Stochastic MCTS` 双头协同（`nn_mcts_24`，`eval_sets/midgame.jsonl` 60 种子 = 120 局）**：
+     - 战绩 **`29 胜 / 77 和 / 14 负`**（决胜局胜率 **`67.44%`**，Wilson 95% CI `[0.5252, 0.7951]`；总得分率 **`0.5625`**，先手 `0.5833` / 后手 `0.5417` 双优）；
+     - 配对 z 检验 **`z = +2.374, p = 0.0176`**（统计显著优于基座）；裁决判分 **`76 胜 44 负`（`63.33%`）**；配对估值差 $\Delta = +287.1$（**`t = +2.818, p = 0.0048`**，符号检验 **`42正/18负, p = 0.0030`**）；SPRT `LLR = +1.906 (continue)`。
+  2. **纯 Policy 零搜索直觉（`nn` vs `nn`，中盘 100 种子 = 200 局）**：**`17 胜 / 169 和 / 14 负`**（决胜胜率 `54.84%`，配对 $\Delta = +80.3, p = 0.0988$，小幅占优）。
+  3. **混合引擎整局（`hybrid2` vs `hybrid2`，100 种子 = 200 局）**：**`16 胜 / 168 和 / 16 负`（`0.5000` 持平）**——实证印证 `HybridAgent` 因在线强制并入全部吃子/进营/逃生候选并由 C++ 搜索终审，单改网络先验对其边际影响已饱和。
+
+## [2026-11-22] 第二十八批 — 对称公共信息随机博弈（Symmetric-Information Stochastic Game）底层架构正本清源
+
+阶段归属：**`P0`（信息边界与执行基线）+ `P1/P4`（双端 64 位 Zobrist 与 TT 一致性）+ `P2/P4`（混合推理零 OOD 与无偏抽样）+ `P3`（Stochastic MCTS 基础设施）**；保持冻结长周期训练，仅夯实底层数学与工程基座。
+
+### 一、博弈论模型纠偏与四大根治项
+
+1. **`P0` 执行基线正本清源（`AI_TRAINING_AND_HUMAN_PLAY_PLAN.md` §2.2 / §5 P4）**：
+   - 军棋翻棋中所有未翻暗子对双方对称未知、不可移动且不可被攻击，**不存在传统暗棋“由对手行棋反推暗子身份”的私有信息博弈**。公共状态（明子棋盘 + 公开阵亡表 + 公开剩余池 `remaining_types()` + 轮次/无吃子计数/局面历史）本身构成完备马尔可夫状态，唯一随机源为 `flip` 动作触发的自然机会节点（Chance Node）。
+   - 依 §9 修订规约正式将全项目模型确立为**对称公共信息随机博弈**，废止采样假想世界送入神经网络训练/推理的旧规约。
+2. **`P0 / P3` 随机博弈蒙特卡洛树搜索 Stochastic MCTS（`junqi/mcts.py`）**：
+   - **显式机会节点（Explicit Chance Nodes）**：为 `MCTSNode` 引入 `outcomes: Dict[Tuple[str, Rank], MCTSNode]`；`move` 确定性转移至后继决策节点，`flip` 严守公共信息边界（绝不窥探 `board[pos]` 真实底牌），按 `state.remaining_types()` 精确分布抽样 `(color, rank)` 并路由至专属后继决策节点，彻底根除跨翻牌结果混用同一子节点的策略混淆（Strategy Fusion）。
+   - **全树 `world=None` 纯公共态与反污染**：根节点与叶节点（含 `batch_size=1` 串行路径与 `batch_size>1` 波式虚拟损失路径）统一使用 `world=None` 推理；停止从 MCTS 返回离策略假想世界 `leaf_samples`（返回 `[]`），保证 `play_selfplay_game` 写入回放池的 Value 样本 100% 为在轨真实公共状态（`channel 35 == 0.0`）。
+3. **`P2 / P4` 消除 `HybridDecisionEngine` Value OOD 符号反转与 `BeliefTracker` 抽样平方偏置（`junqi/hybrid_engine.py`、`junqi/belief.py`）**：
+   - 实证查出：训练数据集 `datasets/p1_v5` 全量使用 `world=None`（`channel 35 = 0.0`）编码，旧版 `HybridDecisionEngine.evaluate_position` 对 `K=4` 个采样世界（`channel 35 = 1.0`，`hidden = 0`）跑 Value 头触发严重 OOD（例如 `seed=42` 开局首翻后公共态真值为 `-0.1497`，采样世界恒定反号为 `+0.2030`）。现统一为**单次 `world=None` 双头前向推理**，消除 OOD 反号并将每步网络推理开销降低 5×。
+   - 修复 `BeliefTracker.sample_world` 中 `available_pieces` 展开 `cnt` 份副本后再乘 `dist[k] ∝ cnt` 导致的 **`cnt^2` 平方偏置**（单暗格面对 `3排:1司` 时旧实现畸变为 `9:1`，现精确恢复 `3:1`，均匀先验下直接走 `O(N)` Fisher-Yates 洗牌）。
+4. **`P1 / P4` Python 与 C++ 64 位 Zobrist 哈希（含公开暗子池指纹）逐位对齐（`scripts/gen_expert_tables.py`、`src_cpp/include/zobrist.h`、`src_cpp/src/zobrist.cpp`、`src_cpp/src/eval_expert_tables.cpp`）**：
+   - 旧版 C++ `ZobristTable` 使用独立 `std::mt19937_64` 生成且 `compute_board_zobrist` 漏编 `POOL_KEYS`（不同明子互换阵亡留下相同明暗格时发生跨池 TT 哈希碰撞，且共享 TT 下双端 `depth>=3` 出现最多 ~20 分残差）。
+   - 现由 `scripts/gen_expert_tables.py` 自动从 `junqi/zobrist.py` 导出 `PIECE_KEYS / TURN_KEYS / SEAT_COLOR_KEYS / POOL_KEYS` 真源表，对齐暗子公共占位 `(pos, RED, GONG, false)` 与公开剩余池异或指纹并重编译 `junqi_core`。
+
+### 二、验收与回归证据
+
+- 新增专项验收套件 `tests/test_stochastic_architecture.py`（覆盖机会节点反策略混淆、`HybridDecisionEngine` 零 OOD 与 `train_rl` 样本第 35 通道恒 0、`BeliefTracker` `3:1` 无偏检验、双端 Zobrist 64 位逐位相等与异池防碰撞）。
+- 升级 `tests/test_p4_cpp_search.py::TestKnownZobristResidue`：按其历史注释约定升级为严格逐位断言 —— 64 位 Zobrist 键与 18 位 TT 桶索引 100% 相等，共享 TT 下 `depth=3` 子树估值残差从 `<= 20.0` 收敛至 **`<= 1e-9`（`TOL`）**。
+- 更新 `tests/test_p3_mcts_batching.py` 根批量契约为单样本公共态（`batch_sizes[0] == 1`）。
+
+## [2026-11-22] 第二十七批 — 全项目人机棋力深度审计与 P0/P1/P2/P4 系统性修复（冻结 P3）
+
+阶段归属：**`P0`（信息边界）+ `P1`（估值与搜索真源）+ `P2`（混合先验融合）+ `P4`（C++ 同步与人机 GUI 深度解锁）**；按用户确认决策，**冻结 `P3` 长周期强化学习训练**，优先根治人机对弈中"无论如何调整深度都无法达到人类初玩水平"的系统性病因。
+
+### 一、根因定论与修复清单
+
+1. **`P4` 人机 GUI 深度锁死与引擎选型错配（`junqi/gui.py`、`junqi/apk_agent.py`）**：
+   - 旧版 GUI 默认走 `apk` 引擎，且难度滑块把 `expert` 锁死在 `depth=2/3`（中残局 30~80ms 即提前收工），把 `p4_hybrid` 完全写死为 `tactical_depth=2`（滑块调档零生效），每步重建引擎丢弃置换表与 `BeliefTracker`，并用 `topn=3` 全窗口拖慢根节点、主线程同步调搜索阻塞 UI。
+   - **修复**：默认引擎切换为 C++ 加速 `expert`；上线四档自适应 IDS 预算（**快 0.4s / 标准 1.8s / 深算 5s / 大师 20s**，`max_depth` 解锁至 `8/12/16/20`）；跨步持久化复用引擎置换表与 `BeliefTracker.on_action`；AI 走棋改用 `topn=1` 释放完整 PVS 零窗口加速（提示按钮保留 `topn=3`）；着法日志实时回显 `[d=..., ...s]`；`ApkNativeAgent` 持久复用 C++ 实例并原生支持 `topn>1` 与 `avoid`；为 C++ 搜索入口（`negamax_blob` / `chance_flip_blob` / `qsearch` / `ApkSearchEngine::search`）补加 `py::gil_scoped_release` 释放 Python GIL 并锁定 GUI 状态栏高度，彻底消除长考时主线程冻结引起的控件错位重影；新增根目录零配置统一入口 `main.py`（使用任意系统 Python 运行 `python main.py` 均自动切换至 `..\venv_junqi_engine` 虚拟环境，且无参默认启动 `gui`）。
+2. **`P1` 方案 B 百元分制校准与三大估值反噬根除（`junqi/config.py`、`junqi/analysis.py`、`junqi/eval_expert.py`、`src_cpp/include/eval_expert.h`、`src_cpp/src/eval_expert.cpp`）**：
+   - 保持百元分制（`piece_scale_mode="default"`，`use_dynamic_bomb=False`，`mine_flag_guard_bonus=18.0`），将子力表校准为 `SI:140 / JUN:112 / SHI:78 / ZHA:58(+10=68) / LV:52 / GONG:43 / TUAN:39 / YING:31 / LEI:30 / LIAN:24 / PAI:18 / QI:50`：既满足 `JUN - ZHA_eff = +44`（杜绝军长撞炸弹），又保证炸弹显著高于旅/工/团/营/连/排/雷（杜绝实战 `game_20260916_201535` ply 61 炸弹炸营长）；敌方司军全死时自动将炸弹上限封顶为敌方存活最大战斗子 95%；固定 `junqi/analysis.py::PIECE_VALUES` 历史编码常量，保证存量模型第 25 通道与 17 维标量旁路零漂移。
+   - **修复 `quiet` 35 步断崖自杀**：旧版在 `quiet=34→35` 时将全盘优势一刀切乘 `0.25`，诱使优势方故意送掉师长/营内工兵以重置 `quiet=0`（复现于 `game_20260916_201535` ply 175、221）。现改为从 `start_q = 70% * limit_quiet`（49 步）起连续平滑 $C^1$ 二次衰减（起点系数严格为 `1.0`）。
+   - **补齐铁路直线远程威胁与护航净亏精算**：Python 与 C++ 逐位同步实现 `iter_direct_attack_targets`（公路一步 ∪ 铁路四向直线首碰格，严格遵守 `CROSS_BLOCKED` 山界），修复 `Rank.LEI(21)/QI(22) >= attacker_rank` 假护航 bug 与同级护航抹除净吃子亏损 bug，并增补驻营友军联防协同（`16%`）与大子空营争夺压制。
+3. **`P1` 搜索树视野致盲修复（`junqi/search.py`、`src_cpp/src/expert_qsearch.cpp`、`src_cpp/include/expert_search.h`、`src_cpp/src/expert_search.cpp`、`src_cpp/bindings/python_bindings.cpp`、`junqi/apk_engine.py`、`src_cpp/src/apk_engine.cpp`）**：
+   - QSearch `P1.C` 大子进营避险同步纳入铁路远程威胁；Star1 几率剪枝边界按残局（`total_hidden<=6` 放宽至 `WIN_SCORE`）与子力量纲自适应缩放；根节点 Zobrist 注入 `path_history` 与 C++ `base_path_`（`set_root_blob`），消除树内往返回根局面的判和盲区，并修复首次调用 C++ 子树前未下发 `deadline_ms` 的时限逃逸。
+   - 修复 `apk_engine`（Python + C++）无明子可走（全驻行营）时误用静态 `stand_pat` 当合法空着导致漏算敌方两步拔旗绝杀的致命 bug。
+4. **`P0 / P2 / P4` 公共信息边界与混合引擎修复（`junqi/net.py`、`junqi/ai.py`、`junqi/hybrid_engine.py`、`junqi/belief.py`）**：
+   - **`P0` 硬约束修复**：`JunqiNet.predict_state` 与 `predict_batch` 在传入采样世界 `world` 时，强制单次融合前向中 `policy_head` 严格读取 `world=None` 公共态特征、`value_head` 读取采样世界特征，彻底阻断 MCTS 树内暗子泄漏与策略头 OOD 失真。
+   - **`P2 / P4` 混合引擎修复**：`HybridAgent` 与 `HybridDecisionEngine` 优先加载干净达标模型 `models/value_v5_scalar.pt`，统一 `move` 与 `flip` 在 `ply_depth=1` 同视野下迭代加深比价，补齐进空营/受威胁逃生/高优邻营翻棋保底候选，引入有界对数先验截断（根治 `game_20260916_223647` ply 13 营内工兵出营送排长），并修复 `HybridDecisionEngine` 劣势局未搜索尾部动作（0 基线）反超全部已搜索候选的致命排序反转。
+
+### 二、测试与实证评测结果
+
+- **专项与全量单元测试**：新增 `tests/test_audit_depth_and_blunder_fixes.py`（11 项回归测试），全仓 `pytest tests/` **`666 passed, 7 skipped, 0 failed`**（C++ 估值、QSearch、子树搜索逐位等价测试全绿）。
+- **GUI 四档真实深度实测**（`game_20260916_201535` 实战切片）：
+  - 开局（ply 6，44 暗子）：`快 0.4s -> d=4 (3.6万节点)` / `标准 1.8s -> d=6 (12.3万)` / `深算 5s -> d=7 (25.7万)` / `大师 20s -> d=9 (91.5万)`；
+  - 中局（ply 61，高分支交火）：`快 0.4s -> d=3` / `标准 1.8s -> d=5 (27.2万)` / `深算 5s -> d=5 (77.9万)` / `大师 20s -> d=6 (268.9万节点)`；
+  - 残局（ply 175）：`快 0.4s -> d=6` / `深算 5s -> d=7 (160.8万)` / `大师 20s -> d=9 (685.4万节点，叠加 16 层 QSearch)`。
+- **固定种子镜像换边配对赛**（`seeds = 202601..202610`，每组 20 局先后手互换，循环判和均为 **0 局**）：
+  - 新 GUI 默认 `Expert(IDS 150ms, 方案B)` vs 旧 GUI 默认 `ApkNative(advanced, 旧百元权重)`：**`20 胜 0 和 0 负`（得分率 `1.0000`，Wilson 95% CI `[0.8389, 1.0000]`）**；
+  - 新 `HybridAgent(d=3, 150ms)` vs 旧 `Expert(d=2, 旧百元权重)`：**`3 胜 17 和 0 负`（得分率 `0.5750`，0 负场，0 炸小子失误）**。
+
+## [2026-09-18] 第二十六批 — 仓库彻底瘦身（7.1GB→533MB）+ 重启 0~4 步：Value 显式标量旁路把 AUC 从 0.72 提到 0.82
+
+阶段归属：**工程收口 + P3 入口质量**。用户判定"教材有污染 / 成绩单有错 / 尺子坏了 /
+考试规则有漏洞 / 自动批卷有风险"，并授权**彻底清理 + 全部修复**。
+
+> **一句话结论**：仓库从 **~7.1 GB 压到 533 MB**（删 215 个文件 / 6.71 GB，**先冻结
+> sha256 台账再删**）；重启五步全部落地；其中第 4 步做出**目前唯一有实质提升的改动** ——
+> 给 Value 头加 17 维公共信息**显式标量旁路**并**单独训练**它：
+> `models/value_v5_scalar.pt` 在 `p1_v5/test` 上 **平衡acc 0.4853 / MAE 0.4831 /
+> AUC 0.8207**（旧基座 0.4515 / 0.5177 / 0.7190），干净子集 AUC **0.9394**（旧 0.7863）。
+
+### 一、先记账后删除（两把工具）
+
+| 工具 | 作用 |
+|---|---|
+| `scripts/freeze_artifact_ledger.py` | 删除**前**冻结"名字 + 大小 + sha256"到 `docs/ARTIFACT_LEDGER.md`（`models/`、`datasets/` 都被 `.gitignore` 忽略，删了**不可从 git 恢复**） |
+| `scripts/purge_ledgered_artifacts.py` | **只删台账里列出的路径**（不做 glob 展开）；默认 dry-run；硬拒绝 `军旗复盘/`、代码、文档、`datasets/p1_v5/` |
+
+**删除**：`datasets/p1_v1~p1_v4`（标签反向）、`reports/`(117 文件)、`metrics/`、`reviews/`(5)、
+`models/` 59 个（含 3.6 GB 的 `evidence_collapsed_20260914/` 经验池）、`models_b3/`、
+`models_b3opp/`、两个 smoke 目录。
+**保留**：`军旗复盘/`（0.5 MB，唯一不可再生）、`datasets/p1_v5`、
+`models/{best,bc_best,bc_v5,bc_v5_value,value_v5_head_bc_best}.pt`、`models/releases/`、全部代码与测试。
+
+⚠️ **自己踩的坑（已修）**：keep 规则按 **basename** 匹配 ⇒ `--keep best.pt` 误放过了
+`models_b3/best.pt`、`models/pool/bc_best.pt`、`models_smoke_*/best.pt` 等 8 个文件；
+清理工具的**保护名单同样必须按路径**（`models/best.pt` ≠ 任何 `best.pt`）。两处已改正并补删。
+
+### 二、重启 0~3 步
+
+| 步 | 结果 |
+|---|---|
+| 0 台账 | `docs/ARTIFACT_LEDGER.md`（215 文件）+ `docs/DATA_LEDGER.md`（源/教材/重建命令/判定规则） |
+| 1 教材 | `scripts/audit_value_dataset_splits.py`：`p1_v5` 三划分材料 AUC **0.7437 / 0.7092 / 0.7014**，✅ 健全 |
+| 2 尺子 | 分辨率写进 `DATA_LEDGER`（96 局 / 566 胜负行 ⇒ acc 标准误 ±0.5~1pp；**单次通过不算**）；新增 `scripts/verify_base_across_seeds.py`（**≥3 seed 均值**规则，退出码可做门禁，实测当前保留基座均值 0.4491 ⇒ 判"未就绪"） |
+| 3 考试规则 | `scripts/audit_dataset_leakage.py` → ✅ 未发现泄漏（`leak_free=True`，test 恒等 canonical 96 局） |
+
+### 三、第 4 步：显式标量旁路（本批唯一的实质能力提升）
+
+**动机**：17 维显式特征的**线性模型** AUC 0.8593（test）/ 0.9553（干净子集），
+卷积网络只有 0.7190 / 0.7863 ⇒ 网络没吃上"常数平面/计数平面"的信息。
+
+**实现**（`junqi/net.py`：`SCALAR_DIM=17` / `state_scalars()` / `scalar_skip` 开关）：
+
+- 特征与 LR 探针**逐位同源**（含子力差 ±/平方、双方死区、暗子数、步数、阶段、无吃子、
+  双方明子数、暗子格数、双方工兵/地雷完备度、3 个交互项），用**固定常数**标准化；
+- 旁路输出**加到** value_head logits 上 ⇒ **不改任何既有键名**：默认 `scalar_skip=False`
+  与历史架构**完全一致**（老检查点 106 键，开旁路 110 键，仍严格加载）；
+- 入口 `train_bc --scalar-skip` 与 `distill_value --scalar-only`；
+- `scalar_skip` 在 `net.save` / `train_bc._save_checkpoint` / `train_rl.save_checkpoint`
+  **三处**都必须落盘 —— 漏一处旁路会在重载时静默丢失（实测踩到过一次）。
+
+⚠️ **又一处自己写错的地方（已修）**：第一版把 `hidden/ply/phase` **二次归一化**
+（÷50/÷1000/÷2），与探针特征最大差 **62.9** ⇒ 等于换了组特征，"LR 上限"证据不再适用；
+量纲失衡也让分支 20 轮只把 CE 从 1.00 降到 0.91。改正后特征差 **1e-6**。
+另外首版 `--scalar-only` 用**平衡准确率**选型会在第 5 轮就早停（val acc 0.433），
+而 AUC 还在爬 ⇒ 该模式改为**按 AUC 选型 + patience 10**。
+
+**决定性诊断**：只训旁路（value_head 末层置零）⇒ **test AUC 0.8145 / 干净 0.9132**，
+逼近 LR 上限 ⇒ 瓶颈是**目标函数干扰**（与 value_head/策略头共享损失），不是特征或容量。
+
+**产物 `models/value_v5_scalar.pt`**（策略主干 `bc_v5s_policy.pt` + 只训的标量旁路）：
+
+| 口径 | 平衡acc | MAE | AUC | 塌缩 |
+|---|---|---|---|---|
+| **`p1_v5/test`（验收口径）** | **0.4853** | **0.4831** | **0.8207** | 否 |
+| 干净子集（1645 行） | 0.4796 | — | **0.9394** | 否 |
+| 对照 `bc_v5.pt` | 0.4515 | 0.5177 | 0.7190 | 否 |
+| 对照 单特征规则 | 0.4276 | 0.7765 | 0.7014 | — |
+
+**认输**：阈值 −0.95 下**触发 0 局**（`resign_safety` 判"永不触发"）—— 这是**安全的失败方向**
+（不会写错终局、不会毒化 z），代价是拿不到认输加速；后续可下调阈值或加大连续回合数重标定。
+
+### 四、测试与合规
+
+- 新增 `tests/test_net_scalar_skip.py`（8 项）：特征语义与**固定常数标准化**、短通道不崩、
+  **默认架构逐位不变**、旁路置零后与默认网络输出一致、开关落盘/读取/裸 state_dict 推断。
+- 全量回归：**653 passed / 3 skipped / 2 failed**（两个失败仍是沙箱命名管道，非代码回归）。
+  首选的 `value_v5_scalar.pt` 已走真实代码路径确认：`--require-healthy-base` **报通过并选中它**。
+- 未触碰 `models/best.pt`（仍为 09-15 10:07）；未删 `军旗复盘/`；新产物独立命名。
+
+### 五、遗留
+
+1. 🟡 认输区"永不触发" ⇒ P3 开跑仍建议 `--no-resign`（或先标定阈值）。
+2. 🟡 多种子复测（≥3 seed 均值）在收口时进行中，结果见 `scratch/base_readiness_*.json`。
+3. 🟡 `models/seedrun/` 是复测临时产物，确认后可走同一套 ledger→purge 流程清理。
+4. 🟡 历史文档仍有漂移引用（`models/pool/`、`reports/*.md` 等），清单见 `docs/DATA_LEDGER.md §六`。
+
+## [2026-09-18] 第二十五批 — 按性价比修复：对局级泄漏审计 / 认输安全判据 / Value 上限探测 / 基座稳健性
+
+阶段归属：**P3 入口质量加固（P1/P2 数据与验收口径）**。承接第二十四批的遗留风险
+（"新验收集上线 + A3 达成"），本批把**度量本身**再压一遍：泄漏到底有多少、
+认输能不能用、Value 到底差在哪、基座是不是靠运气过线。
+
+> **一句话结论**：① 泄漏是**真的**（62.5% 的冻结 test 对局在 p1_v2/train 里，
+> 状态级 83.3% 重叠中 99.7% 属真泄漏 —— 我上轮"公共状态碰撞放大"的假设**被驳倒**）；
+> ② 认输**不能用**（忠实模拟下 `bc_v5.pt` 触发 13 局、精度仅 53.8%）⇒ P3 必须 `--no-resign`；
+> ③ Value 的差距**不是任务噪声**（17 维显式特征线性模型 AUC 0.859/0.955 ≫ 网络 0.719/0.786）；
+> ④ `train_bc` 此前**同种子不可复现**（已修），修好后多种子复测 **5 seed 仅 1 个过线**
+> ⇒ 第二十四批的"A3 达成"是**单产物**层面成立、**配方层面脆弱**。
+
+### 一、对局（文件）级泄漏审计（`scratch/p3_leak_audit_file_level.py`）
+
+把每一行都定位到它所属的 `.sav` 对局（用"每局前 6 行公开状态哈希序列"作指纹；
+**第 0 行不可用**：全暗初始局面在 1072 局里完全相同），映射覆盖率 **100%**。
+
+**① 冻结 test 的 96 局在旧语料里的分布**：
+
+| 交集 | 对局数 | 占 test 局数 | 对应行占比 |
+|---|---|---|---|
+| `p1_v2/train` | **60** | **62.5%** | 59.1% |
+| `p1_v2/val` | 9 | 9.4% | 8.1% |
+| `p1_v2/test` | 16 | 16.7% | 15.8% |
+| `p1_v3/train` | 1（指纹歧义，见下） | 1.0% | 0.8% |
+| `p1_v5/train` | 1（同上） | 1.0% | 0.8% |
+
+⇒ `p1_v2` 三个划分合计含 **85/96 = 88.5%** 的冻结 test 对局。
+任何主干在 `p1_v2` 上做过 BC 的模型，**都见过 62.5% 的评测对局** ——
+这解释了 `best.pt` 血统策略 Top1 虚高到 52.90% 而干净基座只有 ~25%。
+
+**② 历史口径"状态级重叠 83.3%"的分解**（p1_v5/test、p1_v3/test 同为 9833/11811）：
+
+| 组成 | 行数 | 占比 |
+|---|---|---|
+| **真泄漏**（同一对局确实在 p1_v2 内） | **9805** | **99.7%** |
+| 碰撞（该局不在 p1_v2，只是公开局面恰好相同） | 28 | 0.3% |
+
+> ❗ **我上一轮的假设被驳倒**：我曾推测"83.3% 被公共状态碰撞放大"。实测碰撞只占
+> 0.3% —— 该数字**是真的**。跨对局的公开状态重复本身也很少：
+> p1_v5/test 11654 个互异状态中只有 22 个（0.2%）跨多局、影响 179 行（1.5%）。
+
+**③ 一处需要说明的异常**：`p1_v5/train ∩ 冻结 test = 1 局`，而 p1_v5 是
+`leak_free=True`（冻结局先剔除再切分）⇒ 必为**指纹歧义**。
+已定位：2 组文件的前 6 手公开状态完全相同（`260319203044…` vs `260319230645…`、
+`260319215841…` vs `260808003955…`）—— 因为前 6 行只含公开信息，翻同样的格子就同指纹。
+`scratch/p3_check_fingerprint_ambiguity.py` 给出了这两组。
+
+### 二、认输安全判据（新增）
+
+**为什么单独一条**：P3 的认输加速按 **value 标量**判终局（`ResignTracker`：
+root value ≤ −0.95 连续 8 次己方回合、ply ≥ 40）。它消费的是**尾部标定**，
+而第二十四批的三条线（acc/MAE/AUC）都不预测"认输会不会误判"。
+
+**实现**：`junqi/train_value_distill.py::resign_tracker_metrics` **忠实模拟**
+真实判定器（npz 每局行按着法顺序、每手切换行动方 ⇒ 用 `ply % 2` 还原座位），
+`evaluate_value_health` 自动附带该指标；`train_rl.py` 新增
+`VALUE_RESIGN_MIN_PRECISION = 0.90`、`VALUE_RESIGN_MAX_CUT = 0.15`、`resign_safety()`，
+在基座探测时**强告警**，并可用 `--require-resign-safe` 作为硬门槛。
+
+**实测（`scratch/p3_resign_criterion_report.py`，p1_v5/test）**：
+
+| 候选 | 触发局数 | 精度（认输方确实输） | 判定 |
+|---|---|---|---|
+| `bc_v5.pt` | 13 | **53.8%**（基率 22.5%） | ⚠️ 不安全 |
+| `bc_v5_value.pt` | 25 | 48.0% | ⚠️ 不安全 |
+| `value_v5_head_bc_best.pt` | 8 | 50.0% | ⚠️ 不安全 |
+| `value_v5_head_best.pt` | 11 | 90.9% | ✅ 但**血缘虚高**（主干见过 62.5% 测试对局） |
+| `bc_best.pt` | 14 | 28.6% | ⚠️ 不安全 |
+
+⇒ **没有任何干净血缘的基座可用于认输**。⇒ **P3 开跑必须加 `--no-resign`**
+（这也是第二十四批 smoke 的证据缺口：那次跑通了闭环，但认输信号是被污染的）。
+
+⚠️ 实现过程中我**自己先写错了两次**，都已由单测抓住并修正：
+① 误把"对方座位"的连续计数清零（真实实现只清自己的）⇒ 低估触发率；
+② 用"过滤后行下标 k 的奇偶"当座位，而探针集已按 `has_values` 过滤过 ⇒ 座位错位
+（同一模型因此出现 13 局/53.8% 与 20 局/35.0% 两个数）。现在统一用 `ply % 2`，
+并新增"与真实 `ResignTracker` 逐步对齐"的单测防止再次漂移。
+
+### 三、Value 上限探测：差距不是"任务噪声"（`scratch/p3_value_ceiling_probe.py`）
+
+把状态张量里最有信息量的通道手工压成 **17 维显式特征**（子力差 ±、阶段、暗子数、
+步数、死区完备度、双方明子数、工兵/地雷完备度及其交互），训一个多项逻辑回归：
+
+| 模型 | p1_v5/test AUC | test 平衡acc | 干净子集 AUC | 干净子集 平衡acc |
+|---|---|---|---|---|
+| **17 维线性模型（LR）** | **0.8593** | **0.4778** | **0.9553** | **0.5361** |
+| `models/bc_v5.pt`（网络） | 0.7190 | 0.4515 | 0.7863 | 0.5000 |
+| 纯子力差符号规则 | 0.7014 | 0.4276 | 0.7846 | 0.5241 |
+
+⇒ **不是任务无可预测，而是网络没用上这些信息**（线性模型在干净子集上 AUC 0.955）。
+这条同时**修正**第二十四批 §四 的说法：准确表述是
+"**没有网络**能超过单特征规则"，而**简单模型能远远超过它**。
+⇒ 下一步最高价值的动作是让 Value 头直接吃这些显式标量（见 §八）。
+
+### 四、基座稳健性：先修"不可复现"，再谈多种子
+
+**① 先发现训练本身不可复现**：`train_bc` 只设了 `torch.manual_seed`，
+cuDNN/cuBLAS kernel 非确定性 ⇒ 同 seed 两次跑出**完全不同的权重**
+（`bc_v5.pt` vs 同种子重跑：仅 **10/106** 张量逐位相同、最大绝对差 194、
+最佳轮次都不同）。已修（`cudnn.deterministic=True`、`benchmark=False`、
+`CUBLAS_WORKSPACE_CONFIG`），复验 **106/106 逐位相同**。
+
+**② 多种子复测**（确定性模式，p1_v5/test，线 0.45/0.55/0.70）：
+
+| 选型 | 平衡acc 区间 | 均值 | 过线 | 认输达标 |
+|---|---|---|---|---|
+| `policy_top1`（默认，含 `bc_v5.pt` 同配方） | 0.4062 ~ 0.4776 | 0.4359 | **0/5** | 0/5 |
+| `value_balacc`（Value 感知） | 0.4153 ~ 0.4732 | 0.4453 | **1/5** | 0/5 |
+
+⇒ **第二十四批的"A3 达成"必须加限定**：它在**单个产物**（`bc_v5.pt`，0.4515）上成立，
+但**配方层面只有 1/5 概率过线**，且过线余量 0.0015 落在种子噪声内。
+（`models/LEGACY.md` 已把这条写进权重状态说明。）
+
+### 五、口径与工具修复
+
+1. `train_bc --select-metric value_accept` **不再用绝对阈值**：那些阈值是**测试集刻度**的，
+   而 `p1_v5/val` 的"恒 Draw" MAE 是 **0.5518**（test 是 0.4517，因为和棋占比
+   44.8% vs 54.8%）⇒ 拿它筛 val 轮次必然空转（实测 15 轮全部"不合格"）。
+   现改为"acc 优先（差 >0.01 才算更优）、acc 并列取 MAE 更低者"，无跨划分刻度问题；
+   同时删掉 `--accept-min-acc/--accept-max-mae`。
+2. 新增 **`scripts/audit_value_dataset_splits.py`**：逐划分打印类别占比、
+   恒 Draw 基线、纯子力差符号规则的 acc/MAE/AUC，并显式警示
+   "和棋占比极差 >5pp ⇒ 阈值不可跨划分套用"，以及"纯子力差 AUC <0.6 ⇒ 标签方向可疑"。
+   实测：`p1_v5` 三个划分全部 ✅；`p1_v3` 三个划分全部 ❌（0.5351/0.5610/0.3283）。
+3. `scripts/cleanup_models.py`：更正"`value_distilled_v2.pt` 是首选健康头（0.735）"
+   的旧注释（那是错误标签集上的数字；修正后 0.384 且报塌缩），并把
+   `bc_v5*.pt` / `value_v5*.pt` 加入保留模式。
+4. `junqi/tactical_sampler.py` 的数据来源说明改为版本中立（它读原始 `.sav`，不依赖某个 `p1_v*`）。
+
+### 六、校准跑（1 轮、不晋升、`--no-resign`）
+
+```
+python -m junqi train_rl --epochs 1 --games 24 --sims 60 --mcts-batch-size 1 \
+       --fresh --no-resign --require-healthy-base --workers 1 --out-dir models_smoke_v5
+```
+
+**已验证通过的部分**（正是本批改动的端到端验证）：
+- 探针指向 `datasets/p1_v5/test`（打印 `平衡acc ≥0.45 / MAE <0.55 / AUC ≥0.7`）；
+- `--require-healthy-base` **如实报通过**并选中 `models/bc_v5.pt`
+  （0.452 / 0.518 / 0.719 / 无塌缩）；
+- **认输告警如实触发**："触发 13 局但精度仅 53.8%（线 90%）⇒ 误判会写错终局…
+  P3 开跑请显式加 `--no-resign`"；
+- 自对弈采样阶段正常启动并推进（24 局那轮已进入 `Pool`→采样，4 局那轮已跑完
+  采样/训练/重锚并写出 `_candidate_gate.pt` 进入门控评测）；
+- 产物全部写入 `models_smoke_v5/`（`best_path = out_dir/best.pt`），**未触碰 `models/`**
+  （`models/best.pt` 仍是 09-15 10:07、`bc_best.pt` 仍是 09-17 21:54）。
+
+⚠️ **环境限制（未跑完的部分）**：本机受限沙箱**禁止创建命名管道** ⇒ `workers>1` 的多进程
+自对弈直接 `PermissionError: [WinError 5]`，只能用 `--workers 1` 串行；门控评测要在
+多个阶段/方向上跑数十局 × sims 20~60，串行下 20 分钟仍未结束，故**本批未取得门控与 Elo 数值**。
+⇒ 本轮结论只依赖"信号正确"，**不据此谈棋力**；门控/Elo 需在能开多进程的环境里补跑。
+
+### 七、测试
+
+新增 `tests/test_resign_safety_and_split_audit.py`（15 项）：认输模拟的
+触发/正确/误判/最小 ply/必须连续/逐局分段/空输入，**与真实 `ResignTracker` 的对齐**，
+`resign_safety` 的四种判定，以及切分审计对"健全集/旧集"的区分。
+另核对：`--select-metric` 三条路径（`policy_top1` / `value_balacc` / `value_accept`）
+在小切片上均能跑通并产出检查点，已移除的 `--accept-max-mae` 会被 argparse 拒绝。
+全量回归：**649 passed / 3 skipped / 2 failed**（两个失败均为沙箱命名管道，非代码回归）。
+
+### 八、下一步（按性价比，建议直接照做）
+
+1. 🔴 **让 Value 头吃显式标量**（§三的证据：同信息下线性模型 AUC 0.86/0.96 vs 网络 0.72/0.79）。
+   最省的做法是给 Value 头加一条**固定、非学习的标量旁路**（对状态张量做通道均值/求和后
+   拼到池化特征上），并做成**可选架构**（旧检查点必须仍能加载：新增子模块参数会导致
+   严格加载失败，需按 `scalar_skip` 标志分支或 `strict=False` 兼容）。
+   目标：test AUC ≥0.80、平衡acc ≥0.50，且认输精度进入可讨论区间。
+2. 🔴 **多种子验收规则**：把"基座就绪"定义为 **≥3 seed 的均值过线**（而非单次），
+   并把 5-seed 复测脚本（`scratch/p3_seed_robustness.py`）纳入常规。
+3. 🟡 **P3 第一轮沿用 `--no-resign`**；待 §1 完成、认输精度 ≥0.90 后再逐轮放开并对照。
+4. 🟡 `p1_v2` 的血缘污染是既成事实：任何"回放历史指标"都必须换成 `p1_v5`，
+   或用 `--base` 明确承担风险（`models/LEGACY.md` 有清单）。
+5. 🟡 P4.4 两项（自动熔断、断点恢复演练）仍缺；长挂机前必须补。
+
+## [2026-09-18] 第二十四批 — 🔴 标签参考系根因定论与修复：新验收集 `p1_v5` 上线 + A3 达成（健康基座 `bc_v5.pt`）
+
+阶段归属：**P1/P2 数据口径修复 → P3 入口（A3）达成**。承接第二十三批 §七 的两个
+"未定论 / 未达成"项：本批把**探针为何反向**查到根因、修掉、重建验收集，并在新集上
+选中一个健康基座。
+
+> **一句话结论**：第二十三批的"探针不可信"根因是 **`junqi/dataset.py` 的标签参考系
+> bug**（把 `list.cfg` 的 P1/P2 索引当引擎座位号比较 ⇒ 约一半对局标签整体反向），
+> **不是模型问题**。修复后重导出 `datasets/p1_v5`，同一批冻结 test 局上纯子力差特征
+> AUC 由 **0.2946（反转）→ 0.7605（健全）**；在新验收集上按重建的验收线
+> （平衡acc ≥0.45 / MAE <0.55 / **新增 AUC ≥0.70** / 无塌缩）实测，
+> **`models/bc_v5.pt` 达标**（0.4515 / 0.5177 / 0.7190 / 无塌缩），
+> `--require-healthy-base` **如实报通过**。A3 达成，P3 的 Value 前置解除。
+
+### 一、根因定论：标签参考系错配（不是模型没判别力）
+
+**机制**（代码级）：`dataset.py` 旧实现写的是
+
+    val_class = 0 if final_winner == st.turn else 2
+
+- `final_winner` 取自 `list.cfg` 的 `winner` 字段 → **文件名前后顺序**的 P1/P2 索引；
+- `st.turn` 是**引擎座位号**；而 `replay.board_from_table` 只按身份表码段上色，
+  真正的座位↔玩家映射由 `state.apply` 的**"首翻定色"**决定 ⇒ 引擎恒从 seat 0 起走，
+  即 **seat 0 ≡ 该文件先手方**，不一定是 P1。
+- 于是当"先手方不是 P1"时（实测约占一半对局）标签整体反向；而通道 25
+  `material_diff` 用的是同一个 `st.turn`，两者不同源 ⇒ 探针上出现
+  "子力领先反而判负"。
+
+**定证方法**（`scratch/p3_label_frame_decision.py`）：
+1. **先解决对齐**：`split_files.json` 的**顺序**与 npz 行顺序**不同**（按文件名顺序硬配
+   只有 3/96 局首段能对上！）。改用"前 6 行公开状态哈希序列"把 96/96、95/95、759/760
+   个局段精确配回 `.sav` 文件（第 0 行不能用：全暗局面在 1072 局里完全相同）。
+2. 对 4 种候选参考系在同一批数据上打分，两个判据同时看：
+
+| 参考系 | test 子力AUC | val | train | 引擎自身终局判定一致性（独立判据） |
+|---|---|---|---|---|
+| `F_cur`（`idx==turn`，旧实现） | 0.2946 | 0.5675 | 0.5396 | 4/8、1/2、29/53 |
+| **`F_col`（P1≡码段1-12='r'）** | **0.7602** | **0.8501** | **0.7820** | **8/8、2/2、53/53** |
+| `F_col`（P1≡'b'） | 0.2394 | 0.1496 | 0.2177 | 0/8、0/2、0/53 |
+
+⇒ 正确桥接是**棋子颜色**：身份表码段 1-12（`board_from_table` 记为 'r'）≡ P1，
+码段 13-24（'b'）≡ P2。**63/63** 局与引擎自己的终局裁决完全一致（与子力无关的独立判据）。
+
+### 二、修复与重建
+
+- `junqi/dataset.py`：新增常量 `WINNER_CODE_TO_COLOR`；decided 分支改为
+  **颜色参考系**（行动方颜色 `st.seat_color[st.turn]`，首翻那手由被翻的子定色）；
+  无 meta 的纯引擎路径改为**循环后用终局 `seat_color` 回填**（否则这批局会整局丢掉标签）；
+  `DatasetStats` 新增 `label_frame` 字段（provenance：`"color"` 正确 /
+  `"seat_index"` = p1_v1~p1_v4 的错误口径）。
+- 回归守卫 `tests/test_label_color_frame.py`（5 项）：构造"先手方是 'b'(=P2) 而 P1 获胜"
+  的对局，断言 seat0 的手判 Loss；**旧实现会给出相反结果**，故这是真正的回归守卫。
+- 新增 `tests/test_dataset.py` 之外的路径也保持通过（既有 `test_single_game_...` 不变，
+  因为该用例里 seat0 恰是 'r' 方）。
+
+**新验收集 `datasets/p1_v5`**（同一份 canonical 96 局冻结 test，`leak_free=True`）：
+
+```
+python -m junqi export_dataset --out-dir datasets/p1_v5 --version 5.0.0 \
+       --frozen-test datasets/canonical_test.json
+```
+
+| 划分 | 局数 | plies | 有标签 | 纯子力差 AUC | 旧 p1_v3 同划分 |
+|---|---|---|---|---|---|
+| train | 760 | 90645 | 76017 | **0.7956** | 0.5465 |
+| val | 95 | 11360 | 9345 | **0.7480** | 0.5675 |
+| test | 96 | 11811 | 9381 | **0.7605** | 0.2946（反转） |
+
+复现性：把同一命令重跑到 `datasets/_verify_p1_v5` 后与已发布文件逐位比对，
+**train/val/test 三个 npz 的 sha256 全等**（042ae4d6…/11785645…/e68000ce…）。
+
+### 三、验收线重建 + A3 达成
+
+**验收线（`datasets/p1_v5/test`，全部可在 `scratch/p3_v5_final_eval.py` 复算）**：
+平衡acc ≥ **0.45**（随机 0.3333；恒 Draw 0.3333；纯子力差符号规则 **0.4276**）、
+MAE < **0.55**（恒 Draw 0.4517）、**AUC ≥ 0.70（新增）**（纯子力差符号规则 **0.7014**）、
+无塌缩。新增 AUC 这条的理由很具体：旧标签参考系 bug 产出的 Value 头是**方向反转**
+（AUC < 0.5），而 accuracy/MAE 都不易察觉 —— 旧口径下 0.28 平衡acc / 0.186 AUC 的候选
+曾被当成"只是有点弱"。
+
+**候选普查（全部 28 个旧 `.pt` 在 p1_v5/test 上仍全部不达标**，多数栽在 MAE 或 AUC：
+例如 `models/best.pt` 0.4972 acc / MAE 0.6051 / AUC 0.4374）⇒
+`WARMSTART_LEGACY_PROBE_INVALID` 的结论不变，但理由从"探针不可信"变成"探针可信、
+它们确实不健康"。
+
+**重建基座**：`train_bc` 在 p1_v5 上从零训练（一次约 85s，GPU），并新增两个能力：
+`--select-metric {policy_top1,value_balacc,value_accept}`（P3 入口判据是 Value 健康度，
+不能只看 Policy Top1：实测 Top1 在 epoch 4 见顶而 Value 头到 10+ 才收敛）与
+`--value-weight`。
+
+| 候选 | 训练方式 | test 平衡acc | MAE | AUC | 塌缩 | 判定 |
+|---|---|---|---|---|---|---|
+| **`models/bc_v5.pt`** | p1_v5 从零 BC（标准流程） | **0.4515** | **0.5177** | **0.7190** | 否 | ✅ **达标** |
+| `models/bc_v5_value.pt` | 同训练、按 Value acc 选检查点 | 0.4578 | 0.5733 | 0.7095 | 否 | ❌ MAE 超线 |
+| `models/value_v5_head_bc_best.pt` | 旧主干 + p1_v5 重训头 | 0.4379 | 0.5404 | 0.7209 | 否 | ❌ acc 差 0.012 |
+| `models/value_v5_head_best.pt` | 同上（best.pt 主干） | 0.6004 | 0.4350 | 0.7111 | 否 | ⚠️ 过线但**血缘虚高**（见下） |
+
+⇒ `WARMSTART_BASE_CANDIDATES` 改为
+`bc_v5.pt → bc_v5_value.pt → value_v5_head_bc_best.pt → value_v5_head_best.pt`（首位 =
+血缘可信度最高：主干只在 p1_v5/train 上训练过 ⇒ val 与 test 对它是**双重留出**）。
+真实代码路径实测（与 `--require-healthy-base` 同一条代码路径）：
+
+```
+热启动基座实测对照（Value 探针 = datasets/p1_v5/test 独立留出集）：
+    models/bc_v5.pt   ✅达标 平衡acc=0.452 MAE=0.518 AUC=0.719 塌缩=False
+CHOSEN = models/bc_v5.pt
+```
+
+### 四、⚠️ 本批得到的两个"扫兴但必须记住"的结论
+
+1. **旧候选的高分是血缘/泄漏，不是棋力**。用**策略 Top1** 在 p1_v5/test 上做了一次
+   干净对照：`best.pt`（主干训于 p1_v2，含这 96 局）**52.90%**，
+   而从未见过这批对局的 `bc_best.pt` / `bc_v5.pt` 只有 **24.90% / 27.23%**。
+   历史文档里那些"BC 策略 Top1 53%"之类的数字，同样是这个来源。
+2. **在真正未见的局面上，目前没有任何 Value 头能超过"单特征规则"**。
+   血缘干净子集（1,645 条，任何主干都没见过）上：纯子力差符号规则
+   平衡acc **0.5241** / AUC **0.7846**；最干净的模型 `bc_v5.pt` 是 0.5000 / 0.7863，
+   `value_v5_head_best.pt` 只有 0.4492 / 0.7720（**低于**单特征规则）。
+   ⇒ "A3 达成"的准确含义是"**达到可用的最低门槛**（过线、无塌缩、验收集可信）"，
+   **不是**"Value 已经很好"。P3 起步后 Value 仍是主要瓶颈之一。
+3. 一个实现细节值得记下：`train_bc --select-metric value_accept` 用**测试集刻度**的
+   阈值去筛**验证集**轮次是错的 —— val 的"恒 Draw" MAE 是 **0.5518**（test 是 0.4517），
+   因为 val 的和棋占比 44.8% 而 test 是 54.8%。该模式保留但阈值需按划分标定
+   （CLI 帮助已注明）。
+
+### 五、测试与验证
+
+- 新增 `tests/test_label_color_frame.py`（5 项）；`tests/test_value_reanchor.py` 的
+  `TestValueAcceptance` 扩到 3 项（新增"方向反转必须被拒"与"缺 auc 不得静默放行"）；
+  `tests/test_p3_warmstart_and_oppmix.py` +3 项（候选表首位、低 AUC 被拒、
+  真实探针在干净基座上必须达标 —— 即 **"`--require-healthy-base` 能报通过"的端到端守卫**）。
+- 全量回归：**634 passed / 3 skipped / 2 failed**（261s）。2 个失败均为
+  `multiprocessing` 建命名管道的 `PermissionError: [WinError 5]`
+  （受限沙箱边界，非代码回归；测试总数 639）。
+- 数据侧核验：p1_v5 三划分与重跑结果 **sha256 逐位一致**；`label_frame="color"` 落盘。
+
+### 六、合规与边界
+
+- **未触碰** `models/best.pt`（新增产物一律独立命名：`bc_v5*.pt` / `value_v5*.pt`）；
+- 未删任何历史数据集（p1_v1~p1_v4 原样保留，`metadata.json` 未改）；
+- 零中间奖励、未改规则/奖励/信息边界/三段模型；
+- **未启动 P3 长跑 / C 段**：本批只解除 A3 前置，开跑与否仍按计划另行授权。
+
+### 七、遗留风险
+
+1. 🟡 新的干净基座 `bc_v5.pt` 只比验收线高 **0.0015** 平衡acc（MAE 与 AUC 余量较足）。
+   换种子/换数据可能掉线 —— 若开 P3，建议第一轮同时打印三指标并按需重训。
+2. 🔴 上节第 2 条：Value 在未见分布上与单特征规则持平/更低，是能力问题而非口径问题，
+   需要 P3 自博弈或更强的特征/架构来改善。
+3. 🟡 旧数据集（p1_v1~p1_v4）的标签仍是错的：任何"回放历史实验"都必须显式换成
+   p1_v5，或用 `--base` 明确承担风险。历史 CHANGELOG 中的旧数值**不可当基线**。
+
+## [2026-09-18] 第二十三批 — P3 入口硬前置修复收口（A2 核验 / A3 探针被定证不可用 / B1 补齐 / B2 波式叶批处理）
+
+阶段归属：**P3（强化学习自博弈）**。计划全文
+`docs/05-ExecutionPlans/P3_SELFPLAY_UNLOCK_PLAN_2026-09-18.md`（本轮已同步更正 A2 状态、B2 验收与 A3 结论）。
+
+**本轮任务**：把 A3 + B2 + B1 收口，并交付"可直接开跑 P3"的实测数据（按用户选定范围：
+修复 + 冒烟，不跑 C 段长闭环）。
+
+> **一句话结论**：**B1/B2 已完成并实测；A2 是文档滞后（早已修）；但 A3 未达成** ——
+> 过程中发现 **Value 验收探针 `p1_v3/test` 本身不可靠**，推翻了本轮早期的"A3 已找到基座"
+> 判断（见 §二④）。**P3 当前不具备起点，不得开跑。**
+
+### 一、A2 核验（**计划文档滞后，实际早已完成**）
+
+计划把 A2 列为待修，但代码与测试证明两处缺陷已于**第十七批（2026-09-17）**修完：
+
+| 缺陷 | 现状 | 证据 |
+|---|---|---|
+| ① 两分支回归目标量纲不一致（差 0.2384） | ✅ 已修 | `train_value_distill.py:214-215` 已用 `±float(WIN_SCORE)`（tanh→±1.0）；断言 `tests/test_value_reanchor.py::test_value_target_scale_and_domain` |
+| ② `train_value_head_only` 的 BN 统计被改写 | ✅ 已修 | `train_value_distill.py:478-479` 已是 `net.eval(); net.value_head.train()`；断言 `test_train_value_head_only_freezes_batchnorm_running_stats` |
+
+核验：`pytest tests/test_value_reanchor.py tests/test_s2_fixes.py` → **28 passed**。
+⇒ A2 不是 P3 的独立前置，**A3 才是**。计划文档已加"状态更正"注记。
+
+### 二、A3 健康 Value 基座 —— 🔴 **未达成；且探针集被定证不可用**
+
+**为什么不能只重跑 `distill_value`**：`models/value_distilled_v2.pt` 就是该命令的产物、
+重建于修复合入**之后**，其 0.361 已是"修复后"成绩；头-only（冻结主干）在 BC 主干上封顶 ≈0.36。
+故本轮改走"全仓普查 + 血统甄别 + 干净子集复验"。
+
+新增只读探针脚本（`scratch/`，不写工程产物）：`p3_base_census.py`（25 个 `.pt` 全量探针）、
+`p3_lineage_probe.py`（跨版本差分 + 权重指纹）、`p3_lineage_attribution.py`（参数逐位比对）、
+`p3_memory_vs_generalization.py`（train/val/test 三角）、`p3_double_unseen_check.py`、
+`p3_clean_subset_ranking.py`、`p3_definitive_label_direction.py`、
+`p3_clean_subset_material_direction.py`（**独立复核**：干净子集纯特征真实方向 + 28 候选口径 + 反转定位）。
+
+**① 普查（25 个 `.pt`）**：16 个"达标"，但 `p1_v3/test` 上 `0.7331~0.7348` 的 8 个候选
+**权重指纹完全相同** ⇒ 同一份 Value 头，高分来自血统污染。
+
+**② 血统甄别**：`models_b3/candidate_latest.pt`、`models_b3opp/candidate_latest.pt`
+探针 0.6232 / 0.6080 看似达标，但**参数逐位比较**证明其主干 + 策略头 + aux_head 与
+`models/best.pt` **51/58 张量逐位相同**（仅 value_head 不同）⇒ Value 头拟合在一份
+**p1_v2 血统主干**上。血统链闭环：`reports/trainrl_b3_adaptive.log:7` 等记录
+"从 `value_distilled_v2.pt` 热启动"，而 09-14 当时该文件即 p1_v2 血统那份
+（`value_distilled_v2_legacy_20260913.pt` 与 `best.pt` **106/106 逐位相同**），09-17 才被覆盖。
+⇒ `WARMSTART_LEGACY_PROBE_INVALID` 由 1 项扩到 **7 项**。
+
+**③ 一度误判（已自我推翻）**：`models/candidate_latest.pt` 探针 0.6187、自身 val 0.6696、
+train−test 仅 +0.146、胜负 AUC 0.7398、主干与两个血统源 58/58 全不同 ⇒ 曾**看起来**是
+唯一达标者，被加入自动候选表并让 `--require-healthy-base` 通过。
+
+**④ 自我推翻（本批最关键发现）**：把探针限制到"p1_v2 全部划分 + p1_v3/train
+都没见过"的**双重未见子集**（1,645 条，类别均衡 283/1079/283）后，
+**全部 28 个候选的平衡准确率都落在 0.0200 ~ 0.3333，其中 27/28 严格低于随机（0.3333）**：
+
+| 候选 | 全量 p1_v3/test | 双重未见子集 | 差 |
+|---|---|---|---|
+| `models/candidate_latest.pt` | 0.6187（AUC 0.7398） | **0.2823（AUC 0.1862）** | −0.3364 |
+| `models/best.pt` | 0.7348（AUC 0.9131） | 0.2711（AUC 0.3576） | −0.4637 |
+| `models/bc_best.pt` | 0.3539 | 0.2961 | −0.0578 |
+| 全部 28 个 | — | **0.0200 ~ 0.3333** | 随机 = 0.3333 |
+
+> 📌 **口径更正（2026-09-18 独立复核）**：此前写作"全部 25 个候选 / 0.2565~0.3333"，
+> 漏计了 09-18 08:13~08:15 重锚实验新增的 3 个 `models/value_base_*.pt`，
+> 并把 4 个 0.0200 的完全反向候选排除在区间之外。准确值见
+> `scratch/p3_clean_subset_ranking.json`（**28 行**）。
+
+**方向判读（关键 —— 此前写反，2026-09-18 独立复核更正）**：同一干净子集上
+"纯子力差单特征"（编码器通道 25，定义为"己方 − 对方"）的 AUC 是
+**0.1126（原方向）**；**0.8874 是取负号（−material_diff）之后的结果**。
+交叉表：`md>0` 的 713 行 = Win 52 / Draw 459 / **Loss 202**，
+`md<0` 的 749 行 = **Win 207** / Draw 483 / Loss 59
+⇒ **该子集里"子力领先的一方"被判成输家**。
+
+⇒ 因此**不能**由此得出"该子集完全可预测，全体塌回随机是真实判别力失败，
+不是样本构成问题"：这组数据分不清"模型没有判别力"与"探针标签方向反了"，
+而后者有独立证据（见 ⑤）。更直接的反证是 **候选分数与子力特征同向**：
+干净子集上 `candidate_latest` AUC 0.1862、`bc_best` 0.1752、`value_distilled` 0.0768
+都贴着子力特征的 0.1126，而**不贴 0.5** —— 若该子集标签确为翻转，
+`candidate_latest` 会变成 **0.8138**、子力特征 0.8874。
+即：**"全体一致低于随机"是系统性反向的特征，不是"没有判别力"的特征，
+更不是模型单方面的问题。**
+（分阶段复核 574 开局 / 298 中盘 / 773 尾盘：三个阶段全部低于随机，
+`candidate_latest` 0.2173 / 0.3285 / 0.3104。）
+
+**⑤ 探针集内部方向不自洽**：同一纯特征在各划分上的 AUC ——
+
+| 划分 | AUC(+material_diff) | 方向 |
+|---|---|---|
+| p1_v3/train | 0.5465 | 正常 |
+| p1_v3/val | 0.5675 | 正常 |
+| p1_v2/train | 0.5444 | 正常 |
+| p1_v2/test | 0.5408 | 正常 |
+| **p1_v3/test** | **0.2946** | **反转** |
+| p1_v4/test（同一冻结 test） | 0.2946 | 反转 |
+
+而 `values`/`val_classes` 映射自洽（class0→+1、class2→−1），p1_v3/test 与 p1_v2
+在同状态上标签 **98.4% 一致**（7,614/7,736；原写 98.8%，2026-09-18 复核更正）
+⇒ 无法用"赋值代码写错"解释。
+
+**根因定位（2026-09-18 独立复核补充，把范围从"p1_v3/test"缩到"那批对局"）**：
+反转不是 p1_v3 导出产生的。同一批状态在 p1_v2 与 p1_v3/test 上 `material_diff`
+**逐位相同**、标签 98.4% 相同（即两版数据集对同一局面给同一标签，方向也一样反）；
+而在 `p1_v2/train` **内部**按"该状态是否出现在 p1_v3/test"拆分：
+
+| p1_v2/train 子集 | n | AUC(+material_diff) |
+|---|---|---|
+| 出现在 p1_v3/test 的状态 | 6,692 | **0.3623（反转）** |
+| 未出现在 p1_v3/test 的状态 | 57,893 | 0.5625（正常） |
+
+⇒ **反转在 p1_v2 时代这批 test 对局的记录里就已存在**，是"整局/整批对局"的属性，
+不是导出管道或编码器的问题。下一轮排查应同时查 p1_v2 时代这批 test 对局的
+官方 `winner` 语义与座位映射，而不只是查 p1_v3 的导出代码。
+⇒ **`p1_v3/test` 不能继续作为 Value 验收探针**。
+
+> ⚠️ **未定论的根因方向**：曾假设"认输局 `rc=21` 的 winner 字段记的是认输方"，
+> 并用 `moves_count` 把文件配到 `.npz` 局段来验证 —— 但**匹配率极低**
+> （train 仅 7/760），结论无效，**不作为证据**。根因待下一轮用"逐局重放 + 独立胜者判定"确认。
+
+**A3 结论**：**未达成**。本轮**不改动** `WARMSTART_BASE_CANDIDATES`（保持 3 个 p1_v3 血统候选），
+`--require-healthy-base` 仍如实报错 —— 这是正确行为（宁可失败，也不放行未经验证的基座）。
+
+**替代方案（预授权）全部未过线**（`scratch/p3_reanchor_experiment.py`）：
+
+| 臂 | 配置 | test 平衡acc |
+|---|---|---|
+| lr 1e-5 联合微调 | 主干+头，3 epoch | 0.3524 |
+| lr 1e-3 联合微调 | +wd 1e-2，5 epoch | 0.3429 |
+| 重置 Value 头 + 冻结主干 | lr 5e-4，6 epoch | 0.3565 |
+
+三臂都停在 0.34~0.36；结合 ④⑤，"封顶"很可能**不是模型能力问题，而是探针/标签口径问题**。
+
+### 三、B1 补齐：`best` 对手来源拆分 + 配置偏差落盘
+
+`baseline`/`diverse`/`diverse_hard` 三个预置与逐轮总占比日志此前已存在，本轮补上 P4.4
+"真实对手多样性"门槛**仍未过**的那部分：
+
+- Worker 侧按实际抽到的快照标记 `best_released`（=已发布 `best.pt`）/ `best_snapshot`（池内历史快照），
+  与 5 类主键**并列**计数（不改变抽签，只增加可观测性）；
+- 新增纯函数 `summarize_opponent_mix(counts, mix)` →（实际占比, best 来源拆分, 偏差 **pp**）；
+- 日志与 `elo_history.jsonl` 新增 `opponent_mix_subsplit`、`opponent_mix_deviation_pp`。
+
+⚠️ **实现时踩到的真 bug**：计数器里同时含 `best` 与两个子键，若用 `sum(counts.values())`
+当分母，**best 会被重复计入**（分母虚高、所有占比被人为压低）。已由单测
+`test_subkeys_do_not_inflate_denominator` 固化（分母只取主键）。
+
+冒烟实测输出：
+`best 对手来源拆分 = {'best_released': 1.0, 'best_snapshot': 0.0}`、
+`对手占比 vs 配置偏差 (pp) = {'best': 12.5, 'expert': -3.8, 'greedy': -3.8, 'mirror': 0.0, 'random': -5.0}`
+（16 局小样本，best 偏 +12.5pp 是小样本噪声，C 段按 120~200 局/轮复核）。
+
+### 四、B2 波式叶批处理（MCTS 提速）
+
+`junqi/mcts.py` 新增 `MCTS(batch_size=...)`（默认 **1** = 串行，与改动前逐位等价）：
+
+- `batch_size<=1`：**完全走原串行路径**（提取为 `_sim_once`，逻辑逐行未改）；
+- `batch_size>1`：波式推进 —— 波内用**标准 virtual loss 形式**（临时放大 `visit_count` +
+  注入悲观 `value_sum`，`v_n=0` 时退化为原 `ucb_score`）选出 N 条路径 → 一次
+  `predict_batch` → 撤销虚拟量并逐条真实反传；
+- 顺带抽出 `_backpropagate` / `_expand_node` 供两条路径共用（避免算术双写漂移）；
+- 网络缺 `predict_batch` 或 `batch_size<=0` 时自动降级为串行（不静默走波式）。
+
+`train_rl.py` / `__main__.py`：新增 `--mcts-batch-size`，经 worker → `play_selfplay_game` 透传。
+
+**验收已按实测修正**（原计划"逐位一致 + ≥3×"两条都不成立，原因是数学与 Amdahl 定律）：
+
+- 逐位一致在单局搜索内**不可得**：PUCT 第 k+1 次模拟的选择依赖第 k 次反传后的统计。
+- ≥3× **超出上限**：profile 实测 NN 前向占单局墙钟 **51%**
+  （`reports/profile_selfplay_sims20.log`：conv 46.23s + bn 18.75s + linear 5.17s / 123.68s），
+  Amdahl 天花板 = 1/(1−0.51) ≈ **2.04×**（单进程）。
+
+实测（`scratch/p3_mcts_baseline.py`）：
+
+| 项 | 结果 |
+|---|---|
+| `batch_size=1` 改动前后 | **逐位一致 ✓**（12 局面 capture→verify：选定动作 / 访问分布 / root_value / 叶子数） |
+| sims=60 加速（多次测量） | batch=8 **2.28~2.86×**、batch=16 **3.05~3.65×**（同机重复测量有 ±20% 抖动，取区间而非单点） |
+| sims=120 加速 | batch=16 **3.80×** |
+| 访问分布形状 | batch=4 比串行更集中（top1 0.334 vs 0.326）；**batch=16 明显扁平化**（熵 2.37→3.10，均匀熵 3.74）⇒ 建议 4~8 |
+
+### 五、测试与验证
+
+- 新增 `tests/test_p3_mcts_batching.py`（11 项）：batch=1 只在根节点发生 K=4 批量、
+  模拟循环内零批量调用、波宽不超限、总模拟数精确等于 sims（含非整倍数 13=4+4+4+1）、
+  波式只走 `predict_batch`、单合法动作早退、分布归一、同种子可复现、缺
+  `predict_batch`/`batch_size<=0` 降级。
+  编写过程被单测抓出 2 处**测试自身的错误假设**（根节点批量是改动前既有契约；
+  `_run` 返回顺序），已修正。
+- `tests/test_p3_warmstart_and_oppmix.py` **+4 项**：子键不污染分母、偏差单位是 pp、
+  无 best 样本时拆分为空、空计数不除零。
+- 全量回归：**626 passed / 3 skipped**（266s）。
+- **口径复核（2026-09-18，独立于上述脚本重算）**：本批 §二④/§二⑤ 的三处数字经独立复算
+  更正（28 个候选与 0.0200~0.3333 区间、纯特征原方向 AUC=0.1126、同状态一致率 98.4%），
+  并新增可复算证据脚本 `scratch/p3_clean_subset_material_direction.py`（exit 0，输出与
+  §二④⑤ 逐项一致）；模型侧数字（`candidate_latest` 0.2823/AUC 0.1862、`best.pt`
+  0.2711、`bc_best` 0.2961）与血统比对（51/58、106/106）**经重新加载权重复算无变化**。
+  ⚠️ 独立复核时全量回归在本机受限沙箱下为 **624 passed / 3 skipped / 2 failed**，两个
+  失败均为 `multiprocessing` 建命名管道的 `PermissionError: [WinError 5]`（沙箱边界，
+  非代码回归；测试总数仍为 626）。
+- 冒烟跑（写 `models_smoke/`，**未触碰 `models/`**）：
+  `train_rl --epochs 1 --games 16 --sims 20 --mcts-batch-size 8`
+  → 基座选择表正常打印、决胜率 56.2%、`resign` 31.2%、Value 探针 0.604、
+  重锚 0.612、门控得分 0.531（n=16 仅记录，未改 `best.pt`）。
+  ⚠️ 该探针值随后被 §二④ 证明不可信 ⇒ 冒烟只证明**闭环可跑通**，不构成 Value 健康证据。
+
+### 六、合规与边界
+
+- 未触碰 `models/best.pt`（冒烟写 `models_smoke/`；`best.pt` 仍为 09-15 10:07）；
+- 未删任何 `models/`、`datasets/`、`军旗复盘/` 文件；
+- 零中间奖励、未改规则/奖励/信息边界/三段模型；
+- A3 的重锚实验为**纯监督**（官方 `list.cfg` 终局码标签），产物独立命名，未覆盖任何现有权重；
+- **未执行 C 段 3~5 轮闭环**（本轮 scope 明确为"修复 + 冒烟"）；
+- **未据不可靠探针分改动 P3 起点**（③ 的误判已撤回，见 §二④）。
+
+### 七、未解决风险（按优先级）
+
+1. 🔴 **A3 未达成，P3 不能开跑**。`p1_v3/test` 探针在干净子集上无法区分任何候选
+   （28 个候选全部落在 0.0200~0.3333、27 个严格低于随机），其纯特征方向与 train
+   相反（0.2946 vs 0.5465），且**该子集自身的标签方向也是反的**
+   （AUC(+material_diff)=0.1126，子力领先者被判负）。故"塌回随机"至少部分来自
+   探针标签口径，**不能作为"模型无判别力"的证据**。
+   下一轮必须先修探针与标签口径（逐局重放 + 独立胜者判定 + 在干净子集上重建验收线）。
+2. 🔴 **标签/口径根因未定论**。反转已定位到"跟着冻结 test 的那批对局走"
+   （在 p1_v2 内部即已反转：0.3623 vs 0.5625）。曾怀疑认输局（rc=21）的 winner
+   字段语义，但验证方法（`moves_count` 配局段）匹配率过低（7/760），不足以定论，
+   已明确标为未定论；且该法仅有的信号方向与假设相反（唯一配上的 rc=1 train 局
+   0/259 反转、rc=21 局 81.3% 正常）。
+3. 🟡 **B2 是近似**：batch>1 会改变访问分布，自对弈数据分布随之轻微变化。
+   C 段应与 `--mcts-batch-size 1` 做终局原因/决胜率对照；异常即回退。
+4. 🟡 P4.4 剩余两项（**自动熔断**、**断点恢复演练**）仍未做，长期挂机不可开启。
+
+## [2026-09-18] 第二十二批 — P3 自博弈解锁计划落地（A1 热启动基座按实测 Value 健康度选择 + B1 对手结构去近亲繁殖）
+
+阶段归属：**P3（强化学习自博弈）**。计划全文
+`docs/05-ExecutionPlans/P3_SELFPLAY_UNLOCK_PLAN_2026-09-18.md`。
+
+### 一、为什么把"Value 健康度"排在两项攻坚之前
+
+用户提出的两项攻坚（升 sims / 改对手结构）方向正确，但**时序上缺一环**：
+P3 的两次准入失败（2026-09-01 全预测 Draw、Epoch 6 Win 预测为 0）原因都是
+**Value 头类别塌缩**；而算力与对手结构的改动只会让自对弈**更快地生产垃圾 z 标签**。
+毒化路径很具体：P3 的**认输加速**直接用 Value 头输出判终局
+（根 Value ≤ −0.95 连续 8 次己方回合），Value 无判别力时认输要么永不触发
+（回到判和主导、z=0 无信号），要么乱触发；且已实证认输标签进 Value 会自证回路（60% → 16%）。
+
+### 二、A1（已完成）：热启动基座按实测 Value 健康度选择
+
+`junqi/train_rl.py` 旧逻辑是"候选表里第一个存在的文件就用"，其依据
+（同处注释"实测 0.735 / 0.288"）已被定证为**跨版本泄漏值**。
+现改为：`WARMSTART_BASE_CANDIDATES` 逐个跑 `probe_value_health`（p1_v3/test 独立留出集），
+**首个达标者即采用并提前退出**；均不达标则强告警 + 取顺序第一个。
+新增 `--base <path>`（显式指定）与 `--require-healthy-base`（硬门槛，无达标即报错）。
+`junqi/__main__.py` 同步接线。
+
+**实测对照表**（验收线 acc≥0.45 / MAE<0.55 / 无塌缩）：
+
+| 候选 | 血统 | 平衡 acc | MAE | 塌缩 | 判定 |
+|---|---|---|---|---|---|
+| `models/value_distilled_v2.pt` | p1_v3 | 0.361 | 0.641 | 否 | ❌ |
+| `models/value_distilled.pt` | p1_v3 | 0.318 | 0.599 | **是** | ❌ |
+| `models/bc_best.pt` | p1_v3 | 0.354 | 0.649 | 否 | ❌ |
+| ~~`models/best.pt`~~ | p1_v2 | **0.735** | **0.288** | 否 | ⛔ 探针无效，移出自动候选表 |
+
+**关键发现**：p1_v2 血统的 `models/best.pt` 在探针上得到 **0.735 / 0.288** ——
+与旧注释那句"实测 0.735 / 0.288"**逐位吻合**，即那次污染测量本身。
+该模型只是"背下了被泄漏的留出集"，**不是真的健康**。
+⇒ 探针集**不能跨血统使用**；若按"跨候选准确率排序"回退，会优先选中这个被虚高的旧血统模型，
+比选中"已知低于随机"的干净模型更危险。故：
+**只按候选表顺序回退（顺序编码血统可信度），并把 `models/best.pt` 移出自动候选表**
+（只能用 `--base` 显式指定，届时打印污染告警）。
+
+⇒ **三个血统干净的候选全部不达标**（最高 0.361 < 0.45）⇒ **A3（重锚 Value 头）是 P3 的硬前置**。
+
+### 三、B1（已完成）：对手结构去近亲繁殖
+
+新增 `--opp-preset diverse_hard` = `mirror 0.20 / best 0.30 / expert 0.30 / greedy 0.15 / random 0.05`
+（`mirror` 由 baseline 的 0.50、diverse 的 0.30 压到 0.20；`expert` 由 0.10/0.20 提到 0.30）。
+`baseline` 与 `diverse` 原值不变（有测试守卫，防止顺手改动已验收基线）。
+
+### 四、测试
+
+新增 `tests/test_p3_warmstart_and_oppmix.py`（13 项）：达标者优先且提前退出、
+无达标时**按顺序**回退（含反泄漏理由）、`--require-healthy-base` 报错、
+塌缩头不得判达标、缺失/损坏候选不炸启动、真实探针遇坏文件返回 None、
+旧血统模型被排除出自动候选表、四个预置概率和为 1 且 baseline/diverse 未被改动。
+
+回归：`test_p0_hotstart_and_opponent` / `test_batch3_opp_and_gate` / `test_pool_weights` /
+`test_value_reanchor` / `test_rl` / `test_resign_fixture` / `test_s0_s1_fixes` /
+`test_s2_fixes` / `test_p1_robustness_and_elo` / `test_p4_model_cleanup_script`
+共 **137 passed**。
+
+实施过程中**单测抓出两个真 bug**（均已修）：
+① 提前退出时漏把未探候选记入 report ⇒ 打印出的对照表看起来"候选表就这么短"；
+② 损坏 `.pt` 抛的是 `_pickle.UnpicklingError`，原异常白名单漏掉 ⇒ 一个坏文件即可炸掉训练启动。
+
+### 五、下一步（A2 → A3 → B2 → C 段）
+
+1. **A2**：修 `train_value_distill` 两处已定证缺陷（两分支量纲差 0.2384；
+   `train_value_head_only` 用 `net.train()` 改写 BN 统计，须 `net.eval()` + `net.value_head.train()`）。
+2. **A3**：在已 `leak_free` 的划分上重跑 `distill_value`，过 `value_acceptance`。
+3. **B2**：MCTS 批内叶子前向（复用 `net.predict_batch`）。⚠️ 已核实：
+   GPU 单状态前向仅比 CPU 快 2.6×（启动开销主导），**真正的杠杆是批处理**；
+   而 `junqi_core` **没有任何神经网络**，故"C++ 加速 NN"不在选项内。
+4. **C 段**：3~5 轮中等规模闭环 + 门控验收（两级判据，见计划 §2 的现实校准）。
+
 ## [2026-09-17] 第二十一批 — P2 验收第 2 条补测（三阶段集合）+ 第 3 条门控复跑（修复后）
 
 阶段归属：**P2（行为克隆与搜索蒸馏）**。承接第二十批 §五 的两项遗留：

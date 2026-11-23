@@ -1,9 +1,14 @@
 """P4：models/ 清理脚本必须保护热启动链（审查附带发现）。
 
-原 `scripts/cleanup_models.py` 的删除模式含 `*_distilled.pt`，会把
-`models/value_distilled_v2.pt`（P3 修订后 train_rl 热启动链的**首选**健康 Value
-头，p1_v3/test 平衡准确率 0.735）一并删除；删掉后训练静默退回 `bc_best.pt`
-（价值头未校准），候选初期反而更弱。且脚本无 dry-run，直接交互式删除。
+原 `scripts/cleanup_models.py` 的删除模式含 `*_distilled.pt`，会把热启动链上的
+候选一并删除；删掉后训练静默退回未校准的价值头，候选初期反而更弱。
+且脚本无 dry-run，直接交互式删除。
+
+⚠️ 2026-09-18 更正：本文件旧注释引用"value_distilled_v2.pt 是首选健康头、
+p1_v3/test 平衡准确率 0.735" —— 那个 0.735 是在**错误标签参考系**的数据集上量的
+（约一半对局标签反向）。修正后的 p1_v5/test 上它是 0.384（不达标）；
+当前过线的基座是 `models/bc_v5.pt`。保护名单的**行为**不变（历史权重一律不删），
+新增 `bc_v5*.pt` / `value_v5*.pt` 保留模式。
 """
 from __future__ import annotations
 

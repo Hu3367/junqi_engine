@@ -43,12 +43,81 @@ class ResBlock(nn.Module):
         return F.relu(out + residual)
 
 
+SCALAR_DIM = 17
+
+# 固定标准化常数（在 `datasets/p1_v5/train` 的有标签样本上统计，2026-09-18）。
+# 为什么必须固定而不用 BatchNorm/在线统计：① 保持推理确定性与可移植（不看批次）；
+# ② 这些量纲差 4 个数量级（ply 0~1000 vs md ±1），不标准化时小 MLP 根本训不动
+#    —— 实测未标准化时 20 epoch 交叉熵只从 1.00 降到 0.91（≈先验水平）。
+SCALAR_MEAN = (-0.001571, 0.057781, 0.006876, 0.060693, 0.061274, 20.409000,
+               76.103638, 0.881013, 0.095524, 8.801939, 8.853796, 20.409000,
+               0.781660, 0.783862, -0.000600, -0.000690, 0.031669)
+SCALAR_STD = (0.082905, 0.059478, 0.012969, 0.134383, 0.135809, 15.611061,
+              56.230412, 0.917607, 0.111654, 4.060120, 4.049170, 15.611061,
+              0.232143, 0.231689, 0.022540, 0.068228, 0.057498)
+
+
+def state_scalars(x: torch.Tensor, normalize: bool = True) -> torch.Tensor:
+    """从状态张量抽出 **17 维固定标量特征**（非学习参数，全部是公共信息）。
+
+    与 `scratch/p3_value_ceiling_probe.py` 的 LR 特征**逐位同源**（同一组量：
+    子力差及其绝对值/平方、双方死区完备度、暗子数、步数、阶段、无吃子倒计时、
+    双方明子数、暗子格数、双方工兵/地雷完备度，以及 3 个交互项）；
+    `normalize=True` 时按上方固定常数标准化（推荐，见常数处说明）。
+
+    ⚠️ 曾经把 `hidden/ply/phase` **二次归一化**（除以 50/1000/2），导致与探针特征
+    最大差 62.9 —— 等于换了一组特征，LR 上限那一证据就不再适用。现已对齐。
+    """
+    n, c, h, w = x.shape
+    z = torch.zeros((n, h, w), dtype=x.dtype, device=x.device)
+
+    def plane(i: int) -> torch.Tensor:
+        return x[:, i] if i < c else z
+
+    def block(lo: int, hi: int) -> torch.Tensor:
+        return x[:, lo:hi] if hi <= c else z.unsqueeze(1).expand(n, hi - lo, h, w)
+
+    md = plane(25).mean(dim=(1, 2))                      # 子力差（行动方视角）
+    hidden = plane(33).mean(dim=(1, 2)) * 50.0           # 暗子数（计数，0~50）
+    ply = plane(32).mean(dim=(1, 2)) * 1000.0            # 步数（计数）
+    phase = plane(34).mean(dim=(1, 2)) * 2.0             # 0/1/2
+    my_rev = block(0, 12).sum(dim=(1, 2, 3))             # 己方明子数
+    opp_rev = block(12, 24).sum(dim=(1, 2, 3))           # 对方明子数
+    feats = [
+        md, md.abs(), md * md,
+        plane(26).mean(dim=(1, 2)),                      # 己方死区完备度
+        plane(27).mean(dim=(1, 2)),                      # 对方死区完备度
+        hidden, ply, phase,
+        plane(31).mean(dim=(1, 2)),                      # 无吃子倒计时
+        my_rev, opp_rev,
+        plane(24).sum(dim=(1, 2)),                       # 暗子格数
+        x[:, 30, 0:6].mean(dim=(1, 2)) if c > 30 else z.mean(dim=(1, 2)),
+        x[:, 30, 6:12].mean(dim=(1, 2)) if c > 30 else z.mean(dim=(1, 2)),
+        md * hidden / 50.0, md * phase / 2.0,
+        md.abs() * (phase >= 2.0).to(md.dtype),          # 残局交互项
+    ]
+    out = torch.stack(feats, dim=1)
+    if not normalize:
+        return out
+    mu = out.new_tensor(SCALAR_MEAN)
+    sd = out.new_tensor(SCALAR_STD)
+    return (out - mu) / sd
+
+
 class JunqiNet(nn.Module):
     def __init__(self, in_channels: int = NUM_CHANNELS, num_blocks: int = 6,
-                 channels: int = 128, action_size: int = ACTION_SPACE_SIZE):
+                 channels: int = 128, action_size: int = ACTION_SPACE_SIZE,
+                 scalar_skip: bool = False):
         super().__init__()
         self.in_channels = in_channels
         self.action_size = action_size
+        # 2026-09-18：显式标量旁路（`--scalar-skip`）。动机（实测）：
+        # 17 维**显式特征**的线性模型在 p1_v5/test 上 AUC 0.8593、干净子集 0.9553，
+        # 而同信息的卷积网络只有 0.7190 / 0.7863 ⇒ 网络没用上已有信息。
+        # 该旁路把状态张量里"常数平面/计数平面"手工压成固定标量（非学习），
+        # 直接加到 Value 头的三分类 logits 上，给价值分支一条短梯。
+        # 兼容性：默认 False ⇒ 老检查点的键名与结构**完全不变**，仍可严格加载。
+        self.scalar_skip = bool(scalar_skip)
 
         # 特征提取主干 (Backbone)
         self.in_conv = nn.Sequential(
@@ -93,6 +162,15 @@ class JunqiNet(nn.Module):
             nn.Tanh(),   # 输出 [-1, 1]，与 material_diff 值域一致
         )
 
+        # 显式标量旁路（可选；见 __init__ 顶部说明）。输出直接加到 value_logits 上，
+        # 不改动 value_head 的任何键名 ⇒ 老检查点兼容。
+        if self.scalar_skip:
+            self.value_scalar = nn.Sequential(
+                nn.Linear(SCALAR_DIM, 32),
+                nn.ReLU(),
+                nn.Linear(32, 3),
+            )
+
     def _align_channels(self, x: torch.Tensor) -> torch.Tensor:
         """输入通道数对齐（裁剪/补零），兼容旧版 36/31 通道模型。"""
         if x.shape[1] > self.in_channels:
@@ -122,6 +200,8 @@ class JunqiNet(nn.Module):
             logits = logits.masked_fill(inv_mask, -1e9)
 
         value_logits = self.value_head(feat)
+        if self.scalar_skip:
+            value_logits = value_logits + self.value_scalar(state_scalars(x))
         return logits, value_logits
 
     def forward_with_aux(self, x: torch.Tensor,
@@ -140,6 +220,8 @@ class JunqiNet(nn.Module):
             logits = logits.masked_fill(inv_mask, -1e9)
 
         value_logits = self.value_head(feat)
+        if self.scalar_skip:
+            value_logits = value_logits + self.value_scalar(state_scalars(x))
         aux = self.aux_head(feat).squeeze(-1)
         return logits, value_logits, aux
 
@@ -151,7 +233,10 @@ class JunqiNet(nn.Module):
     # （占单局墙钟 123.7s 的约 7%，另叠加 module.__setattr__ 4.8s）。
     # 模式未变时直接返回；语义与 nn.Module.train 一致（仅在已是目标模式时跳过遍历）。
     def train(self, mode: bool = True):
-        if self.training == mode:
+        if (self.training == mode
+                and self.policy_head.training == mode
+                and self.value_head.training == mode
+                and self.aux_head.training == mode):
             return self
         return super().train(mode)
 
@@ -174,23 +259,38 @@ class JunqiNet(nn.Module):
         调用方通常已经算过合法动作，可通过 `acts` / `mask` 传入避免重复遍历棋盘。
         """
         self.eval()
-        tensor = encode_state(state, seat=seat, world=world,
-                              history_counts=history_counts, device=device)
+        if acts is None:
+            acts = state.legal_actions()
         if mask is None:
-            if acts is None:
-                acts = state.legal_actions()
             mask_np = _mask_from_actions(acts)
             mask = torch.from_numpy(mask_np).unsqueeze(0).to(device)
-        acts = acts if acts is not None else state.legal_actions()
 
-        logits, val_out = self.forward(tensor, legal_mask=mask)
-        probs = F.softmax(logits, dim=-1).squeeze(0).cpu().numpy()
+        if world is None:
+            tensor = encode_state(state, seat=seat, world=None,
+                                  history_counts=history_counts, device=device)
+            logits, val_out = self.forward(tensor, legal_mask=mask)
+            pub_logits = logits
+            wld_val_out = val_out
+        else:
+            # P0 硬约束对齐：Policy 必须严格以公共状态 (world=None) 为输入，
+            # 采样世界 world 仅用于 Value 评估，杜绝暗子身份泄漏与 Policy OOD 失配。
+            pub_arr = encode_state_np(state, seat=seat, world=None,
+                                      history_counts=history_counts)
+            wld_arr = encode_state_np(state, seat=seat, world=world,
+                                      history_counts=history_counts)
+            pair_t = torch.from_numpy(np.stack([pub_arr, wld_arr])).float().to(device)
+            pair_mask = mask.expand(2, -1)
+            all_logits, all_val = self.forward(pair_t, legal_mask=pair_mask)
+            pub_logits = all_logits[0:1]
+            wld_val_out = all_val[1:2]
 
-        if val_out.shape[-1] == 3:
-            val_probs = F.softmax(val_out, dim=-1).squeeze(0).cpu().numpy()
+        probs = F.softmax(pub_logits, dim=-1).squeeze(0).cpu().numpy()
+
+        if wld_val_out.shape[-1] == 3:
+            val_probs = F.softmax(wld_val_out, dim=-1).squeeze(0).cpu().numpy()
             v = float(val_probs[0] - val_probs[2])  # P(win) - P(loss)
         else:
-            v = float(torch.tanh(val_out).item()) if not hasattr(self.value_head[-1], 'tanh') else float(val_out.item())
+            v = float(torch.tanh(wld_val_out).item()) if not hasattr(self.value_head[-1], 'tanh') else float(wld_val_out.item())
 
         policy = {}
         for act in acts:
@@ -236,32 +336,51 @@ class JunqiNet(nn.Module):
         if not items:
             return []
         self.eval()
-        tensors = []
-        masks = []
-        for item in items:
-            st = item[0]
-            seat = item[1]
-            world = item[2]
-            hist = item[3] if len(item) > 3 else None
-            tensors.append(encode_state_np(st, seat=seat, world=world, history_counts=hist))
-            masks.append(legal_action_mask(st))
+        has_any_world = any(item[2] is not None for item in items)
+        acts_per_item = [item[0].legal_actions() for item in items]
+        masks = [_mask_from_actions(acts) for acts in acts_per_item]
 
-        batch_tensor = torch.from_numpy(np.stack(tensors)).float().to(device)
-        batch_mask = torch.from_numpy(np.stack(masks)).bool().to(device)
+        if not has_any_world:
+            tensors = []
+            for item in items:
+                st, seat = item[0], item[1]
+                hist = item[3] if len(item) > 3 else None
+                tensors.append(encode_state_np(st, seat=seat, world=None, history_counts=hist))
+            batch_tensor = torch.from_numpy(np.stack(tensors)).float().to(device)
+            batch_mask = torch.from_numpy(np.stack(masks)).bool().to(device)
+            pub_logits, wld_val_out = self.forward(batch_tensor, legal_mask=batch_mask)
+        else:
+            # P0 硬约束对齐：前半批为公共状态求 Policy，后半批为采样世界求 Value
+            n = len(items)
+            pub_tensors = []
+            wld_tensors = []
+            for item in items:
+                st, seat, world = item[0], item[1], item[2]
+                hist = item[3] if len(item) > 3 else None
+                pub_arr = encode_state_np(st, seat=seat, world=None, history_counts=hist)
+                pub_tensors.append(pub_arr)
+                if world is None:
+                    wld_tensors.append(pub_arr)
+                else:
+                    wld_tensors.append(encode_state_np(st, seat=seat, world=world, history_counts=hist))
+            batch_tensor = torch.from_numpy(np.stack(pub_tensors + wld_tensors)).float().to(device)
+            mask_stack = np.stack(masks)
+            batch_mask = torch.from_numpy(np.concatenate([mask_stack, mask_stack], axis=0)).bool().to(device)
+            all_logits, all_val = self.forward(batch_tensor, legal_mask=batch_mask)
+            pub_logits = all_logits[:n]
+            wld_val_out = all_val[n:]
 
-        logits, val_out = self.forward(batch_tensor, legal_mask=batch_mask)
-        probs = F.softmax(logits, dim=-1).cpu().numpy()
+        probs = F.softmax(pub_logits, dim=-1).cpu().numpy()
 
-        if val_out.shape[-1] == 3:
-            val_probs = F.softmax(val_out, dim=-1).cpu().numpy()
+        if wld_val_out.shape[-1] == 3:
+            val_probs = F.softmax(wld_val_out, dim=-1).cpu().numpy()
             vals = val_probs[:, 0] - val_probs[:, 2]
         else:
-            vals = val_out.squeeze(1).cpu().numpy() if val_out.dim() > 1 else val_out.cpu().numpy()
+            vals = wld_val_out.squeeze(1).cpu().numpy() if wld_val_out.dim() > 1 else wld_val_out.cpu().numpy()
 
         results = []
-        for i, item in enumerate(items):
-            st = item[0]
-            p_map = {act: float(probs[i, action_to_index(act)]) for act in st.legal_actions()}
+        for i, acts in enumerate(acts_per_item):
+            p_map = {act: float(probs[i, action_to_index(act)]) for act in acts}
             v_i = float(vals[i]) if hasattr(vals, '__len__') else float(vals)
             results.append((p_map, v_i))
         return results
@@ -275,6 +394,7 @@ class JunqiNet(nn.Module):
             "in_channels": self.in_channels,
             "num_blocks": len(self.blocks),
             "channels": self.in_conv[0].out_channels,
+            "scalar_skip": self.scalar_skip,     # 2026-09-18：架构开关必须落盘
         }, path)
 
     # ------------------------------------------------- 权重读取与就地载入
@@ -349,26 +469,32 @@ class JunqiNet(nn.Module):
         是同一类失效模式，只是发生在推理/评测路径上。
         """
         obj = torch.load(path, map_location=device, weights_only=False)
+        scalar_skip = False
         if isinstance(obj, dict) and "model_state" in obj:
             b = obj.get("num_blocks", num_blocks)
             c = obj.get("channels", channels)
+            scalar_skip = bool(obj.get("scalar_skip", False))
             sd = obj["model_state"]
         elif isinstance(obj, dict) and isinstance(obj.get("net"), dict):
             # 完整训练检查点（save_checkpoint 产物）
             b = obj.get("num_blocks", num_blocks)
             c = obj.get("channels", channels)
+            scalar_skip = bool(obj.get("scalar_skip", False))
             sd = obj["net"]
         elif isinstance(obj, dict):
+            # 裸 state_dict：只能从键名推断是否含标量旁路
             sd = obj
             b = num_blocks
             c = channels
+            scalar_skip = any(k.startswith("value_scalar.") for k in obj)
         else:
             net = obj
             net.to(device)
             net.eval()
             return net
 
-        net = cls(in_channels=in_channels, num_blocks=b, channels=c)
+        net = cls(in_channels=in_channels, num_blocks=b, channels=c,
+                  scalar_skip=scalar_skip)
         adapted = cls.adapt_state_dict(sd, in_channels)
         res = net.load_state_dict(adapted, strict=False)
         # 兜底告警：若绝大多数权重都没载入，说明给错了文件（例如把检查点/日志

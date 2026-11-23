@@ -544,12 +544,21 @@ class ApkSearchEngine:
                 # Beta 剪枝 (Cutoff)
                 break
 
-        # 行营驻守机制：翻棋对局中驻营子力无需强行出营送死，若全盘走法均劣于驻守则保持阵地
+        # 行营驻守机制：仅当场上仍有暗子可翻时，评估虚拟翻棋过渡一手（由对手 _qsearch 结算拔旗/营外吃子威胁），
+        # 残局无暗子时严禁弃权 Pass，彻底消除对两步必拔旗与捉死子的致盲幻觉。
         my_c = state.my_color()
-        if any(is_camp(pos) for pos, p in state.board.items() if p.revealed and p.color == my_c):
-            stand_pat = eval_apk_pure(state, my_c)
-            if best_score < stand_pat:
-                best_score = stand_pat
+        if state.hidden_positions() and any(
+            is_camp(pos) for pos, p in state.board.items() if p.revealed and p.color == my_c
+        ):
+            pass_state = GameState(
+                board=state.board, dead=state.dead, seat_color=state.seat_color,
+                turn=1 - state.turn, first_flip_done=state.first_flip_done,
+                ply=state.ply + 1, winner=state.winner, win_reason=state.win_reason,
+                cfg=state.cfg, quiet=state.quiet + 1,
+            )
+            virtual_flip_score = -self._qsearch(pass_state, -beta, -alpha, qdepth, root_color)
+            if best_score < virtual_flip_score:
+                best_score = virtual_flip_score
 
         # 8. 存入置换表 (TT)
         if best_score <= orig_alpha:

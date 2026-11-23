@@ -57,8 +57,12 @@ public:
     void set_deadline_ms(double ms);
     bool deadline_active() const { return has_deadline_; }
 
+    // 根路径哈希守卫：将根局面 Zobrist 压入子树起始 path，消除 2~4 层原路折返盲区。
+    void set_root_blob(const std::string& blob);
+    void clear_root_path();
+
     // 顶层入口：从 blob 构建局面后跑 negamax / 机会节点。
-    // 每次顶层调用都会重置路径重复栈（Python 侧根循环传的是同一个空集合）。
+    // 每次顶层调用将路径重复栈重置为 base_path_。
     double negamax_blob(const std::string& blob, int depth, int ply_depth,
                         double alpha, double beta);
     double chance_flip_blob(const std::string& blob, int pos, int depth, int ply_depth,
@@ -86,6 +90,7 @@ private:
     std::array<int, MAX_SEARCH_DEPTH> killer_n_{};
     std::array<int, NUM_CELLS * NUM_CELLS> history_{};
 
+    std::vector<uint64_t> base_path_{}; // 根循环注入的初始局面哈希集合
     std::vector<uint64_t> path_{};   // 树内重复局面（LIFO，等价于 Python 的 set）
 
     double negamax_(JunqiBoard& b, int depth, int ply_depth, double alpha, double beta);

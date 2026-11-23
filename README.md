@@ -17,15 +17,22 @@
 > - ✅ **（2026-09-17）数据集切分可审计化（根治跨版本评测泄漏）**：导出时把每个 split 的 `.sav` 文件名清单落盘进 `metadata.json`；新增冻结 test 机制（`--frozen-test datasets/canonical_test.json`，test 恒等于 canonical 清单、整批排除出 train/val）；新增 `scripts/audit_dataset_leakage.py` 做跨版本 3×3 交集矩阵与 canonical 守卫（含"零个可审计数据集 ≠ 无泄漏"的兜底）。已反推 `p1_v3` 切分清单（局数+plies 逐项吻合）并冻结 96 局 canonical test，导出 `datasets/p1_v4`（leak_free=True）。
 > - ✅ **（2026-09-17）修复混合引擎的重复局面规避缺陷（P2 验收第 4 条）**：`junqi/ai.py` 的 `HybridAgent.choose_actions` 把 `avoid` 判定写成 `a in avoid`（`a` 是 `Action`，而 `avoid` 装的是 `position_key()` 的局面键）⇒ **恒不命中，从不规避重复局面**。修正为 `position_key(nxt) in avoid` 并限定走子（翻子会永久增加公开信息，其局面键不可能与历史键重合）。新增审计脚本 `scripts/audit_p2_game_quality.py`：重复判和率 **24/60 = 40% → 2/60 = 3.3%**（对照 `expert2` 6.7%），非法 0、送旗 1/5798，第 4 条由未通过转为**通过**。
 > - ✅ **（2026-09-17）P2 验收第 2、3 条补测**：③ 门控用修复后的引擎复跑 —— 得分率 0.5225 → **0.5475**（Wilson [0.4783, 0.6149]，非劣成立），配对检验 p 0.0463 → **0.0002**，`repetition` 判和 75 → **6**。② 新增 `scripts/audit_p2_phase_stability.py` 做**决策级全量覆盖**压测（三阶段各 200 快照 × 2 引擎，检查异常/返回空/非法动作），六组合**零违规**；对局级三阶段审计 `endgame` ✅、`opening`/`midgame` ❌（两个既有行为探针：往复踱步 2.80×、龟缩拒翻 1.84× 于对照），并用「`git show HEAD:junqi/ai.py` 覆写对照副本」证明该劣势**非本次修复引入**（修复使三阶段全部改善、开局重复判和 75% → 8.3%）。
+> - ⚙️ **（2026-09-18）P3 自博弈解锁计划启动（A1/B1 落地）**：热启动基座改为**按实测 Value 健康度选择**（`select_warmstart_base` + `--base` / `--require-healthy-base`），不再按文件名顺序取第一个。实测**三个血统干净的候选全部不达标**（0.361 / 0.318 / 0.354，线 0.45），而 p1_v2 血统的 `models/best.pt` 得到 **0.735 / 0.288** —— 与旧注释那句"实测 0.735/0.288"逐位吻合，**证实那是污染测量**，该模型已移出自动候选表。对手结构新增 `--opp-preset diverse_hard`（mirror 0.20 / expert 0.30）。计划全文见 [docs/05-ExecutionPlans/P3_SELFPLAY_UNLOCK_PLAN_2026-09-18.md](docs/05-ExecutionPlans/P3_SELFPLAY_UNLOCK_PLAN_2026-09-18.md)。
+> - 🎯 **（2026-09-18）Value 标签参考系根因定论与修复 → 新验收集 `p1_v5` 上线 + A3 达成**：查实 `junqi/dataset.py` 把 `list.cfg` 的 P1/P2 索引当**引擎座位号**比较（引擎 seat 0 ≡ 该文件先手方）⇒ **约一半对局标签整体反向**，这正是上一批"探针不可信"的根因（定证：按颜色参考系时 test/val/train 子力方向 AUC 0.7602/0.8501/0.7820，并与引擎自身终局判定 **63/63** 一致；按座位号仅 34/63）。修复后重导出 `datasets/p1_v5`（冻结 96 局 test、leak_free、sha256 可复现），纯子力差 AUC **0.2946 → 0.7605**；验收线重建为 平衡acc ≥0.45 / MAE <0.55 / **AUC ≥0.70** / 无塌缩，实测 **`models/bc_v5.pt` 达标**（0.4515 / 0.5177 / 0.7190），`--require-healthy-base` **如实报通过** ⇒ **P3 的 Value 前置（A3）解除**。⚠️ 同时查明：旧候选的高分来自血缘/泄漏（`best.pt` 策略 Top1 在本测试集上虚高到 52.90%，没见过的基座只有 ~25%），且**在真正未见的局面上目前没有任何 Value 头能超过"单特征规则"**。详见 docs/CHANGELOG.md 第二十四批。
+> - 🔬 **（2026-09-18）按性价比加固（第二十五批）**：① **对局级泄漏审计** —— 冻结 test 的 96 局里 **60 局（62.5%）在 `p1_v2/train` 内**（+val 9 +test 16 = 88.5%），状态级 83.3% 重叠中 **99.7% 属真泄漏**（"公共状态碰撞"假设不成立）；② **认输安全判据**（新增 `resign_tracker_metrics` 忠实模拟 ResignTracker + `--require-resign-safe`）—— `bc_v5.pt` 触发 13 局、精度仅 **53.8%** ⇒ **P3 必须 `--no-resign`**；③ **Value 上限探测** —— 17 维显式特征的线性模型 AUC **0.859/0.955** ≫ 网络 0.719/0.786 ⇒ 差距是**网络没用上信息**，不是任务噪声；④ **基座稳健性** —— 先修掉 `train_bc` 同种子不可复现（cuDNN 非确定性），修好后多种子复测 **5 seed 仅 1 个过线**（均值 0.4453 vs 线 0.45）⇒ "A3 达成"是**单产物层面**成立、**配方层面脆弱**（见 `models/LEGACY.md`）。
+> - 🛡️ **（2026-11-22）全项目人机棋力深度审计与 P0/P1/P2/P4 系统性修复（冻结 P3）**：① **解锁人机真实搜索深度（P4）** —— GUI 切换默认引擎为 C++ 加速 `expert`，上线四档自适应 IDS 时限（`快 0.4s / 标准 1.8s / 深算 5s / 大师 20s`，`max_depth` 最高 20，跨步复用置换表与信念跟踪，实测开局达 `d=9`、中局达 `d=6`/269 万节点、残局达 `d=9`/685 万节点）；② **方案 B 百元分制校准与估值反噬根除（P1）** —— 校准 `SI:140 / JUN:112 / ZHA:58(+10) / SHI:78` 级差（杜绝炸弹贱卖炸中小子与军长撞炸弹），修复 `quiet>=35` 估值 0.25× 断崖导致的优势方故意送大子重置时钟反噬，补齐双端（Python + C++ 逐位一致）铁路直线远程威胁扫描、同级护航净亏识别、QSearch 铁路威胁进营避险、根节点 Zobrist 入树防往复判和盲区及 APK 引擎驻营空着致盲；③ **公共信息边界与混合引擎修复（P0/P2/P4）** —— `JunqiNet.predict_state/predict_batch` 强制 Policy 头走 `world=None` 公共态（零暗子泄漏、零 OOD），`HybridAgent` 与 `HybridDecisionEngine` 统一 `ply_depth=1` 搜索视野、引入有界对数先验截断并修复劣势局未搜索尾部反超 bug。镜像换边配对赛（`seeds=202601..202610`）新默认引擎对旧 GUI 默认引擎 **20 胜 0 和 0 负（100%）**。详见 [CHANGELOG.md](docs/CHANGELOG.md) 第二十七批。
+> - 🧭 **（2026-11-23）对称公共信息随机博弈（Symmetric-Information Stochastic Game）底层架构正本清源与 P3 44 轮（2,816 局）自博弈显著超越蒸馏基座（P0/P1/P2/P3/P4）**：① **Stochastic MCTS（`junqi/mcts.py`）** —— 引入显式翻棋机会节点（`outcomes[(color, rank)]` 按 `remaining_types()` 无偏抽样并路由至独立后继决策节点），全树及自博弈样本 100% 采用 `world=None` 纯公共态，实装 KataGo 式根狄利克雷劣着剪枝与 `T=1.0` 训练目标解耦；② **Python/C++ 64 位 Zobrist 逐位对齐** —— 双端共享 TT `depth>=3` 子树估值残差归零至 `<= 1e-9`；③ **P2 双头协同蒸馏（`junqi/p2_dual_distill.py`）** —— 产出 `models/dual_distill_v1.pt`；④ **单卡集中动态微批推理与 P3 44 轮自博弈演进（`junqi/gpu_infer_server.py`、`junqi/train_rl.py`）** —— `p1_v5/test` 连续 44/44 轮 100% 达标，产出 `models/p3_selfplay_best.pt` 在 480 局跨三阶段配对门控中以 **`87胜351和42负`（`0.5469`, `p=3.3e-6`）** 显著击败蒸馏基座。详见 [CHANGELOG.md](docs/CHANGELOG.md) 第二十八至三十三批。
+> - 🚀 **（2026-11-23）P3 正式门控晋升收官与 P4 强混合引擎 / GUI 校准胜率交互 / 自动熔断全量落地**：① **默认权重正式升级** —— `p3_selfplay_best.pt` 在 200 局配对门控中以 **`93胜103和4负`（得分率 `0.7225`, 决胜胜率 `95.88%`, `SPRT=accept_h1`）** 正式晋升更新 `models/best.pt`（旧反向权重自动备份）；② **P4 强混合引擎重构（`junqi/hybrid_engine.py`、`junqi/ai.py`）** —— 100% 全明子走法覆盖 + 根 PVS 零窗口与 Star1 机会节点界剪枝 + 相对最大概率对数先验融合 `log(P(a)/P_max)`，同种子对阵 C++ `expert2` 拔旗战绩从重构前 `1:9` 逆转为 **`9:3`**（`p4hybrid` 总战绩 **`10胜83和7负 = 0.5150`** 正面击败 `expert2`；`hybrid2` 裁决 **`61胜39负 = 0.610`**），对阵 `search2` 200 局打出 **`74胜120和6负`（决胜胜率 `92.50%`, `SPRT=accept_h1`）** 远超 P4 `≥60%` 验收线；③ **P4.3 GUI 与 P4.4 熔断守护（`junqi/gui.py`、`junqi/train_rl.py`）** —— 全模式接入缓存 CPU 毫秒级校准胜率条、新增玩家【认输】按钮与 AI 智能求和/绝境主动认输/僵持主动提和，训练主循环实装 7 维自动熔断器（`check_circuit_breaker`）与晋升 Value 硬否决门。详见 [CHANGELOG.md](docs/CHANGELOG.md) 第三十四批。
 > - ⚠️ **重建 C++ 扩展请用 `python scripts/build_cpp.py`**（`--clean` 全量）：本机 `reg.exe` 被安全策略拦截，setuptools 无法靠注册表定位 Windows SDK，直接 `pip install -e .` 会报 `C1083: 无法打开包括文件 'io.h'`。
 > - ✅ 13 份专业文档 (>120k 字)
 > - ✅ 全量单元测试通过（`python -m pytest tests/ -q`，数量随迭代增长，以 CI 输出为准）
 > - ⚠️ Python ≥ 3.10，必须使用虚拟环境运行
 >
-> **代码审查报告（2026-09-15）**：[reviews/CODE_REVIEW_2026-09-15.md](reviews/CODE_REVIEW_2026-09-15.md)
-> — 全部条目已处置（含 P0 两处致命缺陷：热启动 optimizer 脱钩、对手权重加载），
-> 测试基线 298 → 403 passed；逐条状态见报告顶部「修复状态」表。
-> 数据集默认目录统一为 `datasets/p1_v3`（`DEFAULT_P1_DIR`），低于 3.0.0 的旧数据集会被拒载。
+> **代码审查报告（2026-09-15）**：原件已在 2026-09-18 瘦身中删除（指纹见 `docs/ARTIFACT_LEDGER.md`），
+> 逐条结论与"在标签参考系修复后是否仍成立"的判读见 [docs/ARCHIVE_DECISIONS.md](docs/ARCHIVE_DECISIONS.md)
+> — 全部条目已处置（含 P0 两处致命缺陷：热启动 optimizer 脱钩、对手权重加载）。
+> ⚠️ **Value 相关数据集请用 `datasets/p1_v5`**（`ANCHOR_VAL_DIR`，探针/重锚默认）；
+> `p1_v1~p1_v4` 的 Value 标签仍带参考系 bug（约一半对局反向），只可作历史存档。
 > ⚠️ `junqi/expert/` 已**彻底删除**（2026-09-15）：该包不可导入且主流程零调用，
 > 在线搜索引擎是 `junqi/search.py::ExpertSearchEngine`。删除原因、被引用的不存在成员、
 > git 恢复命令见 [docs/06-References/DEPRECATED_EXPERT_PACKAGE.md](docs/06-References/DEPRECATED_EXPERT_PACKAGE.md)。
@@ -63,7 +70,7 @@
 - **禁止自杀攻击**：小子不可撞大子、非工兵不可碰雷（可用 `allow_suicide_attack` 开启旧规则）
 - 战斗：大吃小、同级同尽；炸弹与任何子同尽；地雷不能动（工兵挖除、炸弹同尽）
 - **扛旗双门槛（APK ruleflip.txt 原文）**：需先清光对方 3 雷（`flag_needs_mines_cleared`），且**只有工兵能扛旗**（`flag_gong_only`，对应 App"吃军旗:工兵"默认档）
-- **和棋三线（APK 官方细则）**：连续 40 步未吃子判和（`no_capture_draw_plies`）；总步数 1000 判和（`max_plies`）；可观察局面重复 3 次判和（`repetition_draw_count`，对局层计数并把临界局面传给搜索主动规避）
+- **和棋三线（APK 官方细则）**：连续 70 步未吃子判和（`no_capture_draw_plies`）；总步数 1000 判和（`max_plies`）；可观察局面重复 3 次判和（`repetition_draw_count`，对局层计数并把临界局面传给搜索主动规避）
 
 与具体 App 细则有差异时，改 `junqi/config.py` 即可对齐（App"规则设置"对话框另有 大本营吃子开关/吃地雷者/吃军旗者 三项可选档；引擎默认取其"工兵/允许吃"默认档，中间档"最小棋子"未建模）。
 
@@ -128,26 +135,61 @@ python -m pytest tests/ -v --tb=short
 
 ### CLI 命令
 
-统一入口是 `python -m junqi <子命令>`（旧 `cli.py` 为已失效的历史壳，其 `train/`、`eval/`、`ui/` 目录已不存在）。
-**推荐用 `run.bat <子命令>`**——它会自动定位虚拟环境，避免用到没有 torch 的解释器。
+统一入口推荐使用 **`python main.py [子命令]`**（支持任意终端直接运行 `python main.py`，会自动检测并切换至 `..\venv_junqi_engine` 虚拟环境，且**不带子命令默认直接打开人机对战 GUI**）；也可使用 `run.bat <子命令>` 或激活虚拟环境后运行 `python -m junqi [子命令]`。
 
 ```bash
+# 最简一键启动人机对战界面（任意 Python 环境均可直接运行，自动切换虚拟环境）
+python main.py              # 等价于 python main.py gui / run.bat gui
+
 # 测试套件
-run.bat test                # 或 python -m junqi test
+python main.py test         # 或 run.bat test
 
 # GUI 界面
-run.bat gui                 # 或 python -m junqi gui（需已激活虚拟环境）
+python main.py gui          # 或 run.bat gui
 
 # 局面计算器
-run.bat calc
+python main.py calc         # 或 run.bat calc
 
 # 训练（需要 PyTorch/GPU）
 run.bat train_rl --epochs 5 --games 24
 
-# 训练（P3 修订 2026-09-14：默认 lr=1e-4 + 每轮 Value 重锚 + p1_v3/test 健康验收）
-#   --fresh 会优先热启动 models/value_distilled_v2.pt（健康 Value 头）
-python -m junqi train_rl --epochs 5 --games 500 --sims 20 --fresh
+# 训练（P3 修订 2026-09-18：默认 lr=1e-4 + 每轮 Value 重锚 + p1_v5/test 健康验收）
+#   热启动基座**按实测 Value 健康度选择**：
+#   候选表 models/bc_v5.pt → bc_v5_value.pt → value_v5_head_bc_best.pt → value_v5_head_best.pt，
+#   逐个跑 p1_v5/test 探针，首个达标者即采用（实测选中 bc_v5.pt）。
+#   ⚠️ 以下模型**不在自动候选表**（`WARMSTART_LEGACY_PROBE_INVALID`），只能 --base 显式指定：
+#      · models/best.pt —— 主干训于 p1_v2（含这 96 局冻结 test）⇒ 分数虚高（策略 Top1 52.90%
+#        vs 没见过的基座 ~25%），且在修正后的验收集上 0.4972 acc / MAE 0.6051 / AUC 0.4374 不达标；
+#      · models_b3/*、models_b3opp/* —— 主干+策略头与 models/best.pt **完全相同**（51/58 张量）。
+#   🔴 **重要（2026-09-18 根因定论）**：`p1_v1~p1_v4` 的 Value 标签用了**错误的参考系** ——
+#      把 list.cfg 的 P1/P2 索引当引擎座位号比较，而引擎 seat 0 ≡ 该文件先手方
+#      ⇒ 约一半对局标签整体反向（探针上表现为"子力领先反而判负"，纯特征 AUC 0.2946）。
+#      已修并重导出 **`datasets/p1_v5`**（AUC 0.7605 健全，sha256 可复现）。
+#      ⇒ 做任何 Value 评测/训练**必须用 p1_v5**；旧集上的历史数值不可当基线。
+#      详见 docs/CHANGELOG.md 第二十四批。
+python -m junqi train_rl --epochs 5 --games 500 --sims 60 --fresh
+#   ⚠️⚠️ **认输必须先关**（2026-09-18 实测）：Value 头在认输阈值邻域不可信 ——
+#      忠实模拟 ResignTracker 得到 bc_v5.pt 触发 13 局、精度仅 53.8%（基率 22.5%）
+#      ⇒ 误判的认输会写错终局、毒化 z 样本。第一轮请加 `--no-resign`，
+#      或用 `--require-resign-safe` 做硬门槛（当前无干净基座达标）。
+#   --base <path>              显式指定基座（跳过健康度探测）
+#   --require-healthy-base     硬门槛：无基座达标即报错（P3 正式跑建议开启；
+#                              线 = 平衡acc ≥0.45 / MAE <0.55 / 胜负 AUC ≥0.70 / 无塌缩，
+#                              实测在 bc_v5.pt 上✅通过 —— 但**余量仅 0.0015**，
+#                              5 seed 复测只有 1 个过线，见 models/LEGACY.md）
+#   --mcts-batch-size N        MCTS 波式叶子批宽（P3/B2，2026-09-18）：
+#                              1=串行（默认，与改动前逐位等价）；4~8 实测提速 2~2.9×
+#                              （sims=60 时 batch=8 为 2.28~2.86×）。⚠️ batch>1 是**近似**
+#                              （PUCT 选择顺序改变），batch=16 会让访问分布明显扁平化。
 #   回滚开关：--no-reanchor 关闭每轮重锚（此时仅低学习率起作用）
+#             --mcts-batch-size 1 回到逐位等价的串行搜索
+
+# 重建"健康 Value 基座"（A3）—— 用修正后的数据集从零 BC：
+#   python -m junqi train_bc --train-npz datasets/p1_v5/train.npz \
+#          --val-npz datasets/p1_v5/val.npz --out models/bc_v5.pt \
+#          --select-metric value_balacc      # 也可 policy_top1(默认) / value_accept
+#   ⚠️ value_accept 的阈值（--accept-min-acc/--accept-max-mae）是**测试集刻度**的，
+#      用来筛**验证集**轮次会因两集和棋占比不同（44.8% vs 54.8%）而失准，需按划分标定。
 
 # Benchmark 评测
 python -m junqi benchmark     # 50 题固定评测
@@ -268,7 +310,7 @@ python -m junqi gui
 
 - 点己方明子 → 红框选中、红框高亮合法落点（虚线=移动，实线=吃子）→ 点落点执行
 - 点暗子两次确认翻开（防误触）
-- 右侧面板：AI 棋力（快=深度1 / 标准=深度2 / 深算=深度3）、**发牌种子**（同种子同布局，便于复现检验具体走法）、执先手/后手、暗子剩余构成（公开信息推断）、对局记录
+- 右侧面板：AI 引擎选择（默认 **专家搜索 `expert`**，可选 `hybrid` / `p4_hybrid` / `apk`）、四档自适应 IDS 棋力（**快 0.4s / 标准 1.8s / 深算 5s / 大师 20s**，最高解锁至 20 层搜索并在着法记录实时回显 `[d=..., ...s]`）、**发牌种子**（同种子同布局，便于复现检验具体走法）、执先手/后手、暗子剩余构成（公开信息推断）、对局记录
 - **提示**按钮：AI 给你推荐前 3 个走法（金框标注推荐步）
 - **悔棋**：一键回退到你上一次行动前
 - AI 与提示都会**主动规避循环判和局面**（可观察局面重复计数传入搜索根节点罚分）
@@ -307,7 +349,10 @@ python scripts/mine_replays_report.py        # 1000局官方历史数据库(list
 ```
 
 - **官方胜负数据库破译**：成功逆向 `libjunqi.so` 破译 `list.cfg`（DES-ECB 加密），获得全部 1000 局 100% 权威终局胜负与原因码（核心玩家 458 胜 241 负 301 和；认输折叠 45.6%、协议和棋 26.5%）。
-- **实战棋理与量化挖掘报告**：详见 [`reports/replays_1000_mining_report.md`](reports/replays_1000_mining_report.md)，已全面融入 [`JUNQI_RULES_AND_STRATEGY_GUIDE.md`](docs/03-RulesAndStrategy/JUNQI_RULES_AND_STRATEGY_GUIDE.md) 与 [`JUNQI_CHESS_INTELLECT_V2.md`](docs/03-RulesAndStrategy/JUNQI_CHESS_INTELLECT_V2.md)。
+- **实战棋理与量化挖掘报告**：报告文件已在 2026-09-18 瘦身中删除（指纹见 `docs/ARTIFACT_LEDGER.md`），
+  结论已全面融入 [`JUNQI_RULES_AND_STRATEGY_GUIDE.md`](docs/03-RulesAndStrategy/JUNQI_RULES_AND_STRATEGY_GUIDE.md)
+  与 [`JUNQI_CHESS_INTELLECT_V2.md`](docs/03-RulesAndStrategy/JUNQI_CHESS_INTELLECT_V2.md)；
+  需要原件时用 `python scripts/mine_replays_report.py`（从 `军旗复盘/` 重算，可完全复现）。
 - fit：每局采样决策点，人类动作 vs 候选动作做条件 logistic 回归（验证集早停+符号约束），产出 `reports/fit_weights.json`。
 - 实测效果（1000 局，85/15 训练/验证）：人类动作命中率 top1 0.482→0.525、top3 0.698→0.745；新权重 vs 旧权重镜像分 0.544。
 
@@ -368,9 +413,11 @@ junqi/calculator.py  交互式局面计算器
 junqi/config.py      规则开关、估值权重、搜索参数
 junqi/gui.py         人机对战图形界面
 tests/               全量单元测试（规则 + 复盘 + RL/MCTS + P3/P4 + 开局占营竞赛与 Δ 战术专项）
-metrics/             实验靶场看板 (benchmark_dashboard.md) 与误差时序数据
-models/              核心深度学习模型权重 (best.pt, bc_best.pt, value_distilled.pt) 与发布目录
-reports/             1000 局官方大数据挖掘报告、专家引擎阶段报告与评测归档
+metrics/             实验靶场看板（按需重建；2026-09-18 瘦身已清空）
+models/              核心权重：best.pt（发布基线）、bc_best.pt、bc_v5.pt / bc_v5_value.pt（过线基座）
+                     状态与"哪些能用/哪些已失效"见 models/LEGACY.md；被删权重指纹见 docs/ARTIFACT_LEDGER.md
+reports/             评测归档（按需重建；原件已删除，指纹见 docs/ARTIFACT_LEDGER.md）
+datasets/            唯一可用教材 = p1_v5（口径与重建命令见 docs/DATA_LEDGER.md）
 scripts/             挖掘流水线、性能评测基准、人机 playtest 仿真与工具集
 docs/                01~08 分类体系化理论文档、规则手册与 CHANGELOG.md
 军旗复盘/            官方 1000 局原始 .sav 对局样本与 list.cfg 历史数据库

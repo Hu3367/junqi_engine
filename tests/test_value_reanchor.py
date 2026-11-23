@@ -255,16 +255,41 @@ class TestBuildAnchorDataset(unittest.TestCase):
 
 
 class TestValueAcceptance(unittest.TestCase):
+    """验收线：平衡acc + MAE + **胜负 AUC** + 无塌缩（2026-09-18 新增 AUC）。"""
 
-    def test_acceptance_requires_balanced_acc_and_no_collapse(self):
-        ok, _ = value_acceptance({"balanced_acc": 0.50, "mae": 0.40,
+    def test_acceptance_requires_balanced_acc_mae_auc_and_no_collapse(self):
+        ok, _ = value_acceptance({"balanced_acc": 0.50, "mae": 0.40, "auc": 0.75,
                                   "collapse_warning": False})
         self.assertTrue(ok)
-        ok, detail = value_acceptance({"balanced_acc": 0.60, "mae": 0.40,
+        ok, detail = value_acceptance({"balanced_acc": 0.60, "mae": 0.40, "auc": 0.75,
                                        "collapse_warning": True})
         self.assertFalse(ok)
         self.assertIn("塌缩=True", detail)
-        ok, _ = value_acceptance({"balanced_acc": 0.40, "mae": 0.40,
+        ok, _ = value_acceptance({"balanced_acc": 0.40, "mae": 0.40, "auc": 0.75,
+                                  "collapse_warning": False})
+        self.assertFalse(ok)
+        ok, _ = value_acceptance({"balanced_acc": 0.50, "mae": 0.60, "auc": 0.75,
+                                  "collapse_warning": False})
+        self.assertFalse(ok)
+
+    def test_acceptance_rejects_direction_inverted_head(self):
+        """🔴 回归守卫（本轮根因）：方向反转的 Value 头（AUC < 0.5）必须被拒。
+
+        旧验收线只看平衡acc/MAE，而本工程 p1_v1~p1_v4 的标签参考系 bug 恰好产出
+        "准确率与 MAE 都不难看、但方向整体反转"的头（旧候选在干净子集上
+        平衡acc 0.28 / AUC 0.186 仍被当成"只是有点弱"）。
+        """
+        ok, detail = value_acceptance({"balanced_acc": 0.52, "mae": 0.45, "auc": 0.19,
+                                       "collapse_warning": False})
+        self.assertFalse(ok)
+        self.assertIn("AUC=0.190", detail)
+        ok, _ = value_acceptance({"balanced_acc": 0.52, "mae": 0.45, "auc": 0.695,
+                                  "collapse_warning": False})
+        self.assertFalse(ok, "刚好低于 AUC 线 0.70 也必须拒")
+
+    def test_missing_auc_is_rejected_not_silently_passed(self):
+        """缺 auc 字段（旧式 stub / 未接入探针）= 未证明 ⇒ 判不达标，不得静默放行。"""
+        ok, _ = value_acceptance({"balanced_acc": 0.90, "mae": 0.10,
                                   "collapse_warning": False})
         self.assertFalse(ok)
 

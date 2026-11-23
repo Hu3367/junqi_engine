@@ -35,6 +35,7 @@ except ModuleNotFoundError as _exc:
         f"当前解释器：{_sys.executable}\n"
         f"这通常意味着没有使用项目虚拟环境（虚拟环境自 2026-09-15 起位于工程同级目录）。\n"
         f"正确用法：\n"
+        f"  python main.py              （推荐：自动切换虚拟环境并启动人机界面）\n"
         f'  ..{chr(92)}venv_junqi_engine{chr(92)}Scripts{chr(92)}python.exe -m junqi <子命令>\n'
         f"  或先激活：..{chr(92)}venv_junqi_engine{chr(92)}Scripts{chr(92)}Activate.ps1\n"
         f"  或使用工程根目录的封装脚本：run.bat <子命令>\n"

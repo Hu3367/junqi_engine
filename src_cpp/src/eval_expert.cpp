@@ -468,8 +468,28 @@ double eval_expert_cpp(const ExpertState& st, int seat,
         if (best >= 0) opv[20] = mpv[RANK_VALS[best]] * w.bomb_ratio;
         else opv[20] = mpv[6] * w.bomb_ratio;
     } else {
-        if (opp_has_si || opp_has_jun) mpv[20] += 10.0;
-        if (my_has_si || my_has_jun) opv[20] += 10.0;
+        if (opp_has_si || opp_has_jun) {
+            mpv[20] += 10.0;
+        } else {
+            double max_opp_v = -1.0;
+            for (int k = 0; k < NUM_RANK_KINDS; ++k) {
+                if (k == R_LEI || k == R_QI || k == R_ZHA) continue;
+                if (opp_cnt[k] > 0) max_opp_v = std::max(max_opp_v, opv[RANK_VALS[k]]);
+            }
+            double cap = ((max_opp_v >= 0.0) ? max_opp_v : opv[6]) * 0.95;
+            mpv[20] = std::min(mpv[20], cap);
+        }
+        if (my_has_si || my_has_jun) {
+            opv[20] += 10.0;
+        } else {
+            double max_my_v = -1.0;
+            for (int k = 0; k < NUM_RANK_KINDS; ++k) {
+                if (k == R_LEI || k == R_QI || k == R_ZHA) continue;
+                if (my_cnt[k] > 0) max_my_v = std::max(max_my_v, mpv[RANK_VALS[k]]);
+            }
+            double cap = ((max_my_v >= 0.0) ? max_my_v : mpv[6]) * 0.95;
+            opv[20] = std::min(opv[20], cap);
+        }
     }
 
     double my_material = 0.0, opp_material = 0.0;
@@ -491,13 +511,16 @@ double eval_expert_cpp(const ExpertState& st, int seat,
             if (pos == 17 || pos == 42) score += w.camp_occ * 0.85;  // (3,2) (8,2)
             if (pr == 20) score += 12.0;
             if (pr != 21 && pr != 22) {
-                int adj_hidden = 0;
+                int adj_hidden = 0, adj_friendly = 0;
                 const CellNeighbors& nb = nb_of(pos);
                 for (int k = 0; k < nb.count; ++k) {
                     int np = nb.neighbors[k];
-                    if (st.occupied[np] && !st.revealed[np]) adj_hidden++;
+                    if (st.occupied[np]) {
+                        if (!st.revealed[np]) adj_hidden++;
+                        else if (st.color[np] == my && st.rank[np] != 21 && st.rank[np] != 22) adj_friendly++;
+                    }
                 }
-                score += (w.camp_occ * 0.06) * adj_hidden;
+                score += (w.camp_occ * 0.06) * adj_hidden + (w.camp_occ * 0.16) * adj_friendly;
             }
             int siege = 0;
             const CellNeighbors& nb2 = nb_of(pos);
@@ -519,13 +542,16 @@ double eval_expert_cpp(const ExpertState& st, int seat,
             if (pos == 17 || pos == 42) score -= w.camp_occ * 0.85;
             if (pr == 20) score -= 12.0;
             if (pr != 21 && pr != 22) {
-                int adj_hidden = 0;
+                int adj_hidden = 0, adj_friendly = 0;
                 const CellNeighbors& nb = nb_of(pos);
                 for (int k = 0; k < nb.count; ++k) {
                     int np = nb.neighbors[k];
-                    if (st.occupied[np] && !st.revealed[np]) adj_hidden++;
+                    if (st.occupied[np]) {
+                        if (!st.revealed[np]) adj_hidden++;
+                        else if (st.color[np] == opp && st.rank[np] != 21 && st.rank[np] != 22) adj_friendly++;
+                    }
                 }
-                score -= (w.camp_occ * 0.06) * adj_hidden;
+                score -= (w.camp_occ * 0.06) * adj_hidden + (w.camp_occ * 0.16) * adj_friendly;
             }
             int siege = 0;
             const CellNeighbors& nb2 = nb_of(pos);
@@ -616,8 +642,8 @@ double eval_expert_cpp(const ExpertState& st, int seat,
             int my_max = 0, opp_max = 0;
             for (int k = 0; k < my_n; ++k) my_max = std::max(my_max, (int)st.rank[my_reach[k]]);
             for (int k = 0; k < opp_n; ++k) opp_max = std::max(opp_max, (int)st.rank[opp_reach[k]]);
-            if (my_max > opp_max) empty_camps_score += w.camp_occ * 0.10;
-            else if (opp_max > my_max) empty_camps_score -= w.camp_occ * 0.10;
+            if (my_max > opp_max) empty_camps_score += w.camp_occ * (my_max >= 11 ? 0.45 : 0.25);
+            else if (opp_max > my_max) empty_camps_score -= w.camp_occ * (opp_max >= 11 ? 0.45 : 0.25);
         }
     }
     score += empty_camps_score;
@@ -719,62 +745,101 @@ double eval_expert_cpp(const ExpertState& st, int seat,
         }
     }
 
-    // 5.2 相邻吃子威胁与后手火力护航
-    auto has_battery_support = [&](int defender_pos, int defender_color,
-                                   int attacker_rank) -> bool {
-        const CellNeighbors& nb = nb_of(defender_pos);
+    // 5.2 公路+铁路吃子威胁与后手火力护航 (与 Python eval_expert.py 逐位对齐)
+    auto eval_capture_gain = [&](int atk_pos, int atk_rank, double atk_v,
+                                 int def_pos, int def_color, int def_rank,
+                                 const double* def_pv) -> double {
+        int res = battle_res(atk_rank, def_rank);
+        double v = def_pv[def_rank];
+        if (res == BR_ATTACKER) {
+            bool has_sup = false;
+            double best_trade_v = -1.0;
+            const CellNeighbors& dnb = nb_of(def_pos);
+            for (int k = 0; k < dnb.count; ++k) {
+                int gp = dnb.neighbors[k];
+                if (gp == atk_pos) continue;
+                if (!st.occupied[gp] || !st.revealed[gp] || st.color[gp] != def_color) continue;
+                int gr = st.rank[gp];
+                if (gr == 21 || gr == 22) continue;  // 地雷/军旗不可移动反吃
+                if (gr != 20 && atk_rank != 20 && gr > atk_rank) {
+                    has_sup = true;
+                    break;
+                }
+                if (gr == 20 || gr == atk_rank) {
+                    double gv = def_pv[gr];
+                    if (best_trade_v < 0.0 || gv < best_trade_v) best_trade_v = gv;
+                }
+            }
+            if (has_sup) {
+                double net = v - atk_v;
+                return (net > 0.0) ? (net * 0.5) : 0.0;
+            }
+            if (best_trade_v >= 0.0) {
+                double net = v + best_trade_v - atk_v;
+                return (net > 0.0) ? (std::min(v, net) * 0.7) : 0.0;
+            }
+            return v;
+        }
+        if (res == BR_BOTH) {
+            if (v > atk_v) return (v - atk_v) + v * 0.25;
+            if (v == atk_v) return v * 0.35;
+            if (is_camp_idx(atk_pos)) return v * 0.40;
+            return 0.0;
+        }
+        return 0.0;
+    };
+
+    auto scan_attacker = [&](int pos, int atk_rank, double atk_v, int target_color,
+                             const double* def_pv) -> double {
+        double best_gain = 0.0;
+        auto consider = [&](int np) {
+            if (is_camp_idx(np)) return;
+            if (!st.occupied[np] || !st.revealed[np] || st.color[np] != target_color) return;
+            int dr = st.rank[np];
+            if (dr == 22) return;
+            double g = eval_capture_gain(pos, atk_rank, atk_v, np, target_color, dr, def_pv);
+            if (g > best_gain) best_gain = g;
+        };
+        const CellNeighbors& nb = nb_of(pos);
         for (int k = 0; k < nb.count; ++k) {
             int np = nb.neighbors[k];
-            if (!st.occupied[np] || !st.revealed[np] || st.color[np] != defender_color) continue;
-            if (st.rank[np] == 20 || st.rank[np] >= attacker_rank) return true;
+            if (st.occupied[np]) consider(np);
         }
-        return false;
+        if (is_rail_idx(static_cast<uint8_t>(pos))) {
+            static const int drs[4] = {-1, 1, 0, 0};
+            static const int dcs[4] = {0, 0, 1, -1};
+            int r0 = pos / COLS, c0 = pos % COLS;
+            for (int d = 0; d < 4; ++d) {
+                int cr = r0, cc = c0;
+                while (true) {
+                    int nr = cr + drs[d], nc = cc + dcs[d];
+                    if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS) break;
+                    int nxt = nr * COLS + nc;
+                    if (!is_rail_idx(static_cast<uint8_t>(nxt))) break;
+                    if (is_cross_blocked(static_cast<uint8_t>(cr * COLS + cc),
+                                         static_cast<uint8_t>(nxt))) break;
+                    if (st.occupied[nxt]) {
+                        consider(nxt);
+                        break;
+                    }
+                    cr = nr;
+                    cc = nc;
+                }
+            }
+        }
+        return best_gain;
     };
 
     for (int pos : rev_opp) {
         int er = st.rank[pos];
         if (er == 22 || er == 21) continue;
-        double best_gain = 0.0;
-        const CellNeighbors& nb = nb_of(pos);
-        for (int k = 0; k < nb.count; ++k) {
-            int np = nb.neighbors[k];
-            if (is_camp_idx(np)) continue;
-            if (!st.occupied[np] || !st.revealed[np] || st.color[np] != my || st.rank[np] == 22) continue;
-            int mr = st.rank[np];
-            int res = battle_res(er, mr);
-            double v = mpv[mr];
-            if (has_battery_support(np, my, er)) {
-                if (er > mr) continue;
-                else if (er == mr) best_gain = std::max(best_gain, v * 0.2);
-                else best_gain = std::max(best_gain, v * 0.5);
-            } else {
-                if (res == BR_ATTACKER) best_gain = std::max(best_gain, v);
-                else if (res == BR_BOTH) best_gain = std::max(best_gain, v * 0.5);
-            }
-        }
+        double best_gain = scan_attacker(pos, er, opv[er], my, mpv);
         score -= (is_camp_idx(pos) ? w.attack_camp : w.threat) * best_gain;
     }
     for (int pos : rev_mine) {
         int mr = st.rank[pos];
         if (mr == 22 || mr == 21) continue;
-        double best_gain = 0.0;
-        const CellNeighbors& nb = nb_of(pos);
-        for (int k = 0; k < nb.count; ++k) {
-            int np = nb.neighbors[k];
-            if (is_camp_idx(np)) continue;
-            if (!st.occupied[np] || !st.revealed[np] || st.color[np] != opp || st.rank[np] == 22) continue;
-            int er = st.rank[np];
-            int res = battle_res(mr, er);
-            double v = opv[er];
-            if (has_battery_support(np, opp, mr)) {
-                if (mr > er) continue;
-                else if (mr == er) best_gain = std::max(best_gain, v * 0.2);
-                else best_gain = std::max(best_gain, v * 0.5);
-            } else {
-                if (res == BR_ATTACKER) best_gain = std::max(best_gain, v);
-                else if (res == BR_BOTH) best_gain = std::max(best_gain, v * 0.5);
-            }
-        }
+        double best_gain = scan_attacker(pos, mr, mpv[mr], opp, opv);
         score += (is_camp_idx(pos) ? w.attack_camp : w.attack) * best_gain;
     }
 
@@ -799,11 +864,14 @@ double eval_expert_cpp(const ExpertState& st, int seat,
         }
     }
 
-    // 6.2 无吃子限步时钟衰减
-    if (st.no_capture_draw_plies > 0 &&
-        st.quiet >= std::max(10, st.no_capture_draw_plies / 2)) {
-        double progress = std::min(1.0, static_cast<double>(st.quiet) / st.no_capture_draw_plies);
-        score *= std::max(0.05, (1.0 - progress) * (1.0 - progress));
+    // 6.2 无吃子限步时钟连续平滑衰减（与 Python 逐位一致）
+    if (st.no_capture_draw_plies > 0) {
+        int start_q = std::max(10, (st.no_capture_draw_plies * 7) / 10);
+        if (st.quiet > start_q) {
+            int span = std::max(1, st.no_capture_draw_plies - start_q);
+            double u = std::min(1.0, static_cast<double>(st.quiet - start_q) / span);
+            score *= std::max(0.25, 1.0 - 0.75 * u * u);
+        }
     }
 
     // 7. 暗子时差

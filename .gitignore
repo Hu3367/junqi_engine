@@ -46,6 +46,7 @@ env/
 *.onnx
 
 # 模型检查点与评估子目录
+models_p3_*/
 models/checkpoints/
 models/releases/
 models/test/

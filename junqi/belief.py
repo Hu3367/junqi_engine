@@ -77,6 +77,12 @@ class BeliefTracker:
                 if self.remaining_pool[actual_key] > 0:
                     self.remaining_pool[actual_key] -= 1
                 self._renormalize_all()
+        else:
+            # 移动/吃子：翻棋规则只能移动明子，暗子集合与剩余暗子池守恒；
+            # 若外部状态曾发生回退或跳步导致暗子集合失步，则安全重建。
+            curr_hidden = set(state_after.hidden_positions())
+            if curr_hidden != self.hidden_positions:
+                self.reset(state_after)
 
     def _renormalize_pos(self, pos: Tuple[int, int]):
         """归一化单个位置的概率分布。"""
@@ -102,7 +108,15 @@ class BeliefTracker:
             self._renormalize_pos(pos)
 
     def sample_world(self, state: GameState, rng: Optional[random.Random] = None) -> Dict[Tuple[int, int], Piece]:
-        """加权无放回采样一个完全确定化世界 (pos -> Piece(color, rank, revealed=True))。"""
+        """无放回采样一个满足公开子力守恒的确定化世界 (pos -> Piece(color, rank, revealed=True))。
+
+        修正说明（2026-11-22，P2/P4）：
+        原实现中 `available_pieces` 已按剩余池编制展开 `cnt` 份副本，若再乘以
+        `dist.get(pc_key)`（正比于 `cnt`），会导致单步抽样权重畸变为 `cnt^2`（例如在仅采部分
+        暗格或未重洗位置时，3 枚排长与 1 枚司令抽中比变为 9:1 而非 3:1）。
+        现对每枚物理副本按似然比 `dist[k] / remaining_pool[k]` 赋权；在标准均匀边际分布下
+        各物理副本等权，直接走 O(N) Fisher-Yates 洗牌无偏抽取。
+        """
         rng = rng or self.rng
         if not self.hidden_positions:
             return {}
@@ -114,12 +128,32 @@ class BeliefTracker:
         if not pool_list:
             return {}
 
-        sampled_world: Dict[Tuple[int, int], Piece] = {}
         positions = list(self.hidden_positions)
-        rng.shuffle(positions)
-
         available_pieces = list(pool_list)
 
+        # 检查当前信念是否等价于标准均匀边际先验 P(k | pos) = remaining_pool[k] / total
+        total_pool = len(pool_list)
+        is_uniform = True
+        for pos in positions:
+            dist = self.beliefs.get(pos)
+            if not dist:
+                continue
+            for k, cnt in self.remaining_pool.items():
+                if cnt > 0 and abs(dist.get(k, 0.0) - cnt / total_pool) > 1e-6:
+                    is_uniform = False
+                    break
+            if not is_uniform:
+                break
+
+        if is_uniform:
+            rng.shuffle(available_pieces)
+            return {
+                pos: Piece(color=clr, rank=rk, revealed=True)
+                for pos, (clr, rk) in zip(positions, available_pieces)
+            }
+
+        sampled_world: Dict[Tuple[int, int], Piece] = {}
+        rng.shuffle(positions)
         for pos in positions:
             if not available_pieces:
                 break
@@ -127,13 +161,13 @@ class BeliefTracker:
             dist = self.beliefs.get(pos, {})
             weights = []
             for pc_key in available_pieces:
-                w = dist.get(pc_key, 1.0)
-                weights.append(max(w, 1e-4))
+                base_cnt = max(1, self.remaining_pool.get(pc_key, 1))
+                w = dist.get(pc_key, 0.0) / base_cnt
+                weights.append(max(w, 1e-8))
 
             tot_w = sum(weights)
             if tot_w > 0:
-                norm_w = [w / tot_w for w in weights]
-                chosen_idx = rng.choices(range(len(available_pieces)), weights=norm_w, k=1)[0]
+                chosen_idx = rng.choices(range(len(available_pieces)), weights=weights, k=1)[0]
             else:
                 chosen_idx = rng.randrange(len(available_pieces))
 

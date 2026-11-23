@@ -20,7 +20,7 @@ from .analysis import fortress_score
 from .config import EvalWeights, RuleConfig, SearchConfig
 from .core_bridge import (encode_state_blob, eval_expert_auto, make_cpp_qsearch,
                           make_cpp_search, make_cpp_weights, qsearch_auto)
-from .eval_expert import evaluate_expert
+from .eval_expert import evaluate_expert, iter_direct_attack_targets
 from .rules import (ATTACKER_WINS, BOTH_DIE, CAMPS, COMPOSITION, HQS,
                     NEIGHBORS, PLAY_POSITIONS, RANK_CN, Rank, battle,
                     is_camp, is_hq, is_rail, other)
@@ -635,7 +635,7 @@ class ExpertSearchEngine:
                         (e := state.board.get(np)) is not None and e.revealed and e.color != my
                         and e.rank not in (Rank.QI, Rank.LEI)
                         and battle(e.rank, mover.rank) in ("attacker_wins", "both_die")
-                        for np in NEIGHBORS[a.frm]
+                        for np in iter_direct_attack_targets(state.board, a.frm)
                     )
                     if is_threatened:
                         tactical_moves.append(a)
@@ -761,9 +761,12 @@ class ExpertSearchEngine:
         expected_value = 0.0
         remaining_prob = 1.0
 
-        # Star1 战术边界：常规局面最大物质与结构估值上下界约 ±600 分
-        v_max = 600.0
-        v_min = -600.0
+        # Star1 战术边界：残局（暗子<=6）可能一步触发拔旗/困毙终局，放宽至 WIN_SCORE；
+        # 开中局按当前权重最大子力自适应定界（兼容百元分制与 APK 2560 等比尺度）。
+        max_pv = max(self.w.piece.values()) if (self.w and self.w.piece) else 135.0
+        v_bound = float(WIN_SCORE) if total_hidden <= 6 else max(600.0, max_pv * 8.0)
+        v_max = v_bound
+        v_min = -v_bound
 
         max_search_outcomes = 3 if allow_restricted_star1 else len(outcomes)
         sub_depth = (depth - 2) if allow_restricted_star1 else (depth - 1)
@@ -1000,10 +1003,17 @@ class ExpertSearchEngine:
             self.qsearch_depth = qsearch_depth
 
         # 切片 3：C++ 子树每轮搜索重置统计与停止位（置换表跨轮保留，与 Python 一致）
-        if self.use_cpp_search and self._cpp_search is not None:
-            self._cpp_search.reset_stats()
-            self._cpp_search.stopped = False
-            self._cpp_search.qsearch_depth = self.qsearch_depth
+        cs = None
+        if self.use_cpp_search:
+            try:
+                cs = self._cpp_search_engine()
+                if cs is not None:
+                    cs.reset_stats()
+                    cs.stopped = False
+                    cs.qsearch_depth = self.qsearch_depth
+            except Exception:  # noqa: BLE001
+                self.use_cpp_search = False
+                cs = None
 
         try:
             if time_limit_ms > 0:
@@ -1011,9 +1021,15 @@ class ExpertSearchEngine:
             else:
                 self.deadline = float("inf")
 
-            if self.use_cpp_search and self._cpp_search is not None:
-                # C++ 用自己的单调钟；这里给的是"从现在起"的预算，与 self.deadline 同刻
-                self._cpp_search.set_deadline_ms(float(time_limit_ms or 0))
+            if cs is not None:
+                try:
+                    # C++ 用自己的单调钟；这里给的是"从现在起"的预算，与 self.deadline 同刻
+                    cs.set_deadline_ms(float(time_limit_ms or 0))
+                    if hasattr(cs, "set_root_blob"):
+                        cs.set_root_blob(encode_state_blob(state))
+                except Exception:  # noqa: BLE001
+                    self.use_cpp_search = False
+                    cs = None
 
             acts = state.legal_actions()
             if not acts or state.is_terminal():
@@ -1025,7 +1041,8 @@ class ExpertSearchEngine:
             best_score: float = -math.inf
             ordered_acts: list[Action] = list(acts)   # 兜底路径的可用引用
 
-            path_history: set[int] = set()
+            root_zobrist = compute_zobrist(state)
+            path_history: set[int] = {root_zobrist}
 
             # 战术确定性优先准则 (用户核心原则：杜绝盲目翻暗棋赌概率)
             # 仅当移动走法属于【实质性吃子/战术制胜】或【进驻空行营】时，享有 0.5 分
@@ -1199,3 +1216,5 @@ class ExpertSearchEngine:
             return best_action, best_score, self.stats
         finally:
             self.qsearch_depth = old_qdepth
+            if cs is not None and hasattr(cs, "clear_root_path"):
+                cs.clear_root_path()

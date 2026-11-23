@@ -218,39 +218,26 @@ class TestRollback(unittest.TestCase):
 
 
 class TestKnownZobristResidue(unittest.TestCase):
-    """已知残余差异的取证与边界（2026-09-16 定证）。
+    """Python / C++ Zobrist 64 位逐位对齐与共享 TT 等价性契约（2026-11-22 升级）。
 
-    结论：两侧**单节点语义逐位一致**，但**不保证 depth>=3 的子树值逐位一致**。
-    证据链（全部可复跑，探针见 scratch/probe_review_clean_ab.py、diag_residue_tt.py）：
-      1. `_negamax` / `negamax_` 的检查顺序（超时/终局/depth<=0/重复/TT/无子可动/
-         排序/PVS 窗口/剪枝与杀手历史/TT 写入/stopped）逐项一致；
-      2. 每个子节点用**全新引擎**（TT 从零）时逐位一致 —— 实测 0/17、0/20
-         （worst 5.7e-14 / 3.6e-15）；
-      3. 共享引擎（TT 跨子节点累积）时 4/17、6/20 分歧（子值最大差 38 分）；
-      4. `compute_zobrist` 与 `junqi_core.expert_zobrist` 对同一局面 **0/6 相等**，
-         低 18 位（TT 桶索引 `key & mask`）也 0/6 相等。
-    ⇒ 两侧引擎各自自洽，但 zobrist 键独立 ⇒ TT 的**碰撞/淘汰模式独立**
-      ⇒ depth>=3 时命中不同条目、返回不同缓存界（bound）。depth<=2 节点太少不碰撞，故一直一致。
-
-    ⚠ 若将来把 C++ zobrist 改为由 Python 生成（对齐键与桶索引），下面两个"锁定现状"的
-      测试会失败 —— 那是好事，请把它们改成严格逐位断言。
+    历史背景（2026-09-16）：两侧 Zobrist 曾各自独立生成且 C++ 漏编暗子池指纹，导致共享 TT 下
+    depth>=3 子树值出现最多 ~20 分残差；原注释明确约定：
+    “若将来把 C++ zobrist 改为由 Python 生成（对齐键与桶索引），请把它们改成严格逐位断言。”
+    现已由 `scripts/gen_expert_tables.py` 统一导出 Zobrist 真源表并补齐公开暗子池指纹，
+    正式升级为严格逐位一致断言。
     """
 
     @requires_cpp
-    def test_zobrist_keys_are_currently_independent(self):
-        """锁定诊断：两侧 zobrist 键与 TT 桶索引目前**不同**。"""
+    def test_zobrist_keys_are_bit_identical(self):
+        """严格逐位断言：两侧 64 位 Zobrist 键与 18 位 TT 桶索引必须 100% 相等。"""
         import junqi_core
         from junqi.zobrist import compute_zobrist
-        diff_keys = diff_idx = 0
-        states = _sample_states(4, seed=20260916)
-        for st in states:
+        states = _sample_states(6, seed=20260916)
+        for idx, st in enumerate(states):
             py = compute_zobrist(st)
             cx = junqi_core.expert_zobrist(encode_state_blob(st))
-            diff_keys += py != cx
-            diff_idx += (py & 0x3FFFF) != (cx & 0x3FFFF)
-        self.assertEqual(diff_keys, len(states),
-                         "zobrist 键已对齐 — 请把等价性契约升级为 depth>=3 也逐位一致")
-        self.assertEqual(diff_idx, len(states))
+            self.assertEqual(py, cx, f"state #{idx} Zobrist 不一致: py={py:#x} vs cpp={cx:#x}")
+            self.assertEqual(py & 0x3FFFF, cx & 0x3FFFF)
 
     @requires_cpp
     def test_fresh_engine_child_values_are_bit_identical(self):
@@ -281,14 +268,9 @@ class TestKnownZobristResidue(unittest.TestCase):
 
     @requires_cpp
     def test_shared_engine_residue_stays_bounded(self):
-        """共享引擎下的残余必须有界（现状 <= 20 分），且决策不得改变。
-
-        这是**锁定现状**的测试，不是"正确性"断言：它防的是"残余突然变大"。
-        """
+        """Zobrist 与 TT 桶索引逐位对齐后，共享 TT 下的 depth=3 子树估值也必须严格等价（<= TOL）。"""
         from junqi.state import Action
         worst = 0.0
-        # 只取 3 个局面 × depth=3：这是成本与覆盖的折中（纯 Python 侧 depth=4 单局面
-        # 就要几十秒，会把这个文件拖到 4 分钟以上）。
         for st in _sample_states(3, seed=20260916):
             hidden = st.hidden_positions()
             if not hidden:
@@ -303,8 +285,8 @@ class TestKnownZobristResidue(unittest.TestCase):
                 b = e2._evaluate_chance_flip(st, flip, depth, ply,
                                              -999999.0, 999999.0, set())
                 worst = max(worst, abs(a - b))
-        self.assertLessEqual(worst, 20.0,
-                             f"已知残余变大到 {worst:.3f} 分，超出 zobrist/TT 独立所能解释的范围")
+        self.assertLessEqual(worst, TOL,
+                             f"Zobrist 对齐后共享 TT 子树值仍存在偏差: worst={worst:.6e} > TOL={TOL}")
 
 
 if __name__ == "__main__":

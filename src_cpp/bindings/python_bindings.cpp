@@ -216,9 +216,11 @@ PYBIND11_MODULE(junqi_core, m) {
         .def_readwrite("weights", &ExpertQSearch::w)
         .def_readwrite("qsearch_depth", &ExpertQSearch::qsearch_depth)
         .def("qsearch", &ExpertQSearch::qsearch,
-             py::arg("board"), py::arg("alpha"), py::arg("beta"), py::arg("depth_left"))
+             py::arg("board"), py::arg("alpha"), py::arg("beta"), py::arg("depth_left"),
+             py::call_guard<py::gil_scoped_release>())
         .def("qsearch_blob", &ExpertQSearch::qsearch_blob,
-             py::arg("blob"), py::arg("alpha"), py::arg("beta"), py::arg("depth_left"))
+             py::arg("blob"), py::arg("alpha"), py::arg("beta"), py::arg("depth_left"),
+             py::call_guard<py::gil_scoped_release>())
         .def("reset_stats", [](ExpertQSearch& e) { e.stats = ExpertQSearchStats{}; })
         .def_property_readonly("qnodes", [](const ExpertQSearch& e) { return e.stats.qnodes; });
 
@@ -230,11 +232,15 @@ PYBIND11_MODULE(junqi_core, m) {
         .def("clear_heuristics", &ExpertSearch::clear_heuristics)
         .def("clear_tt", &ExpertSearch::clear_tt)
         .def("set_deadline_ms", &ExpertSearch::set_deadline_ms, py::arg("ms"))
+        .def("set_root_blob", &ExpertSearch::set_root_blob, py::arg("blob"))
+        .def("clear_root_path", &ExpertSearch::clear_root_path)
         .def("negamax_blob", &ExpertSearch::negamax_blob, py::arg("blob"),
-             py::arg("depth"), py::arg("ply_depth"), py::arg("alpha"), py::arg("beta"))
+             py::arg("depth"), py::arg("ply_depth"), py::arg("alpha"), py::arg("beta"),
+             py::call_guard<py::gil_scoped_release>())
         .def("chance_flip_blob", &ExpertSearch::chance_flip_blob, py::arg("blob"),
              py::arg("pos"), py::arg("depth"), py::arg("ply_depth"),
-             py::arg("alpha"), py::arg("beta"))
+             py::arg("alpha"), py::arg("beta"),
+             py::call_guard<py::gil_scoped_release>())
         .def_property_readonly("nodes", [](const ExpertSearch& e) { return e.stats.nodes; })
         .def_property_readonly("qnodes", [](const ExpertSearch& e) { return e.stats.qnodes; })
         .def_property_readonly("chance_nodes", [](const ExpertSearch& e) { return e.stats.chance_nodes; })
@@ -279,6 +285,7 @@ PYBIND11_MODULE(junqi_core, m) {
              py::arg("level") = "advanced",
              py::arg("depth_override") = -1,
              py::arg("time_limit_ms_override") = -1,
-             py::arg("qsearch_depth_override") = -1)
+             py::arg("qsearch_depth_override") = -1,
+             py::call_guard<py::gil_scoped_release>())
         .def("get_stats", &ApkSearchEngine::get_stats);
 }

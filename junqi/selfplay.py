@@ -101,33 +101,36 @@ class ExpertStrategy(Strategy):
 
 
 class HybridStrategy(Strategy):
-    """包装 HybridAgent：神经网络全局大局观先验 + 专家搜索战术过滤。"""
+    """包装 HybridAgent：纯公共态神经网络全局先验 + C++ 全走子 PVS/Star1 深度搜索。"""
 
     def __init__(self, depth: int = 2, model_path: str | None = None,
-                 top_k: int = 6, weights: EvalWeights | None = None,
+                 top_k: int = 12, weights: EvalWeights | None = None,
                  device: str | None = None, seed: int | None = None):
-        from .ai import HybridAgent
-        mp = model_path or ("models/bc_best.pt" if os.path.exists("models/bc_best.pt") else "models/best.pt")
+        from .ai import HybridAgent, default_play_model_path
+        mp = model_path or default_play_model_path()
         self.agent = HybridAgent(model_path=mp, search_depth=depth, top_k=top_k,
                                  weights=weights, device=device, seed=seed)
         self.name = f"hybrid_d{depth}"
 
     def choose(self, state: GameState, rng: random.Random,
                avoid: set | None = None, history_counts: dict | None = None) -> Action:
-        scored = self.agent.choose_actions(state, topn=1, avoid=avoid)
+        scored = self.agent.choose_actions(state, topn=1, avoid=avoid, history_counts=history_counts)
         if not scored:
             return rng.choice(state.legal_actions())
         return scored[0][0]
 
 
 class P4HybridStrategy(Strategy):
-    """包装 HybridDecisionEngine：P4.2 多世界采样 + NN 先验 + QSearch 战术定价。"""
+    """包装 HybridDecisionEngine：P4.2 公共态双头先验 + C++ PVS/Star1 战术深搜。"""
 
     def __init__(self, model_path: str | None = None, k_worlds: int = 4,
+                 tactical_depth: int = 2,
                  device: str = "cpu", seed: int | None = None):
+        from .ai import default_play_model_path
         from .hybrid_engine import HybridDecisionEngine
-        mp = model_path or ("models/best.pt" if os.path.exists("models/best.pt") else None)
+        mp = model_path or default_play_model_path()
         self.agent = HybridDecisionEngine(model_path=mp, k_worlds=k_worlds,
+                                          tactical_depth=tactical_depth,
                                           device=device, seed=seed)
         self.name = "p4hybrid"
 
@@ -148,7 +151,9 @@ def make_strategy(spec: str, seed=None,
     if spec == "random":
         return RandomStrategy()
     if spec.startswith("p4hybrid"):
-        return P4HybridStrategy(model_path=model_path, device=device, seed=seed)
+        suffix = spec.replace("p4hybrid", "")
+        t_depth = int(suffix) if suffix.isdigit() else 2
+        return P4HybridStrategy(model_path=model_path, tactical_depth=t_depth, device=device, seed=seed)
     if spec == "greedy":
         return AgentStrategy(depth=0, samples=6, temperature=25.0, seed=seed,
                              weights=weights)

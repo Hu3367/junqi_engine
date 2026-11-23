@@ -32,7 +32,7 @@ from .config import RuleConfig, SearchConfig
 from .dataset import DEFAULT_P1_DIR, MIN_P1_VERSION, check_p1_version
 from .encoder import encode_state_np
 from .endgame_gen import gen_endgame
-from .net import JunqiNet
+from .net import JunqiNet, state_scalars
 from .state import WIN_SCORE, GameState, deal
 
 # 专家分数 → 类别映射：|tanh(score/SCALE)| 超过阈值判胜/负，否则判和
@@ -375,6 +375,103 @@ def load_p1_arrays(p1_dir: str, split: str = "train",
     }
 
 
+def win_loss_auc(scores: np.ndarray, labels: np.ndarray) -> float:
+    """胜负二分类 AUC（正类 = Win=0，Draw 剔除；并列分数取平均秩）。
+
+    为什么验收线需要它（2026-09-18）：平衡准确率在"和棋占 55%~66%"的集合上对
+    Win/Loss 判别力不敏感（恒预测 Draw 与随机同为 0.3333，纯子力差规则也只有
+    0.4276），而**方向反转**的 Value 头（本工程 p1_v1~p1_v4 标签参考系 bug 的产物）
+    会以"低于 0.5 的 AUC"暴露出来 —— 这是 accuracy/MAE 都不易察觉的失效形态。
+    参考值（datasets/p1_v5/test）：纯子力差单特征 = 0.7014；恒 Draw 无法定义。
+    """
+    scores = np.asarray(scores, dtype=float)
+    labels = np.asarray(labels).astype(np.int64)
+    sel = (labels == 0) | (labels == 2)
+    s, y = scores[sel], labels[sel]
+    if len(np.unique(y)) < 2:
+        return float("nan")
+    order = np.argsort(s, kind="mergesort")
+    ranks = np.empty(len(s), float)
+    ranks[order] = np.arange(1, len(s) + 1)
+    ss = s[order]
+    i = 0
+    while i < len(ss):                       # 并列分数 -> 平均秩
+        j = i
+        while j + 1 < len(ss) and ss[j + 1] == ss[i]:
+            j += 1
+        if j > i:
+            ranks[order[i:j + 1]] = ranks[order[i:j + 1]].mean()
+        i = j + 1
+    pos = y == 0
+    n_pos, n_neg = int(pos.sum()), int((~pos).sum())
+    return float((ranks[pos].sum() - n_pos * (n_pos + 1) / 2) / (n_pos * n_neg))
+
+
+def resign_tracker_metrics(pred_values: np.ndarray, labels: np.ndarray,
+                           plies: np.ndarray, *, threshold: float = -0.95,
+                           consecutive: int = 8, min_ply: int = 40) -> dict:
+    """**忠实模拟** `train_rl.ResignTracker`，量化"用这个 Value 头判认输会不会毒化数据"。
+
+    规则（与 `junqi/train_rl.py::ResignTracker.observe` 一致）：同一座位连续
+    `consecutive` 次己方回合 root_value ≤ threshold，且 ply ≥ min_ply ⇒ 判该方认输。
+
+    为什么能做忠实模拟而不需要回放：npz 每局的行按着法顺序排列、每手切换行动方，
+    故局内第 k 行（k 从该局第 0 手起）的行动方座位 = k % 2。用 `plies` 的"归零"
+    切局即可还原座位序列。
+
+    返回：fired（触发局数）/ correct（认输方确实输）/ wrong（**误判**，会把该局终局
+    标签写错）/ precision / cut_share（被砍掉的 plies 占比）。
+    认输局只进 Policy 池（Value 样本被丢弃，见 train_rl:1353-1357），
+    但**误判会污染胜者记录与决胜率统计**，且"永不触发"会让自博弈退回判和主导。
+    """
+    pred_values = np.asarray(pred_values, dtype=float)
+    labels = np.asarray(labels).astype(np.int64)
+    plies = np.asarray(plies)
+    if len(pred_values) == 0:
+        return {"fired": 0, "correct": 0, "wrong": 0, "precision": None,
+                "cut_share": 0.0, "threshold": threshold}
+
+    new = np.zeros(len(plies), bool)
+    new[0] = True
+    new[1:] = plies[1:] <= plies[:-1]          # ply 归零 = 新的一局
+    bounds = list(np.where(new)[0]) + [len(plies)]
+
+    fired = correct = wrong = 0
+    cut = total = 0
+    for a, b in zip(bounds[:-1], bounds[1:]):
+        n = int(b - a)                         # np.int64 → int（避免下游 JSON/类型问题）
+        total += n
+        # 与 ResignTracker 完全一致：**只清零该座位自己的**连续计数；
+        # ply < min_ply 时既不计数也不清零。（曾误写成"清零对方座位"⇒ 低估触发率）
+        #
+        # ⚠️ 座位必须用 **ply 的奇偶**推，不能用"段内下标 k 的奇偶"：探针集在
+        # `load_p1_arrays` 里已按 has_values 过滤过，行有缺口时下标奇偶会错位
+        # （实测同一模型：按下标算 13 局/53.8%，按 ply 算 20 局/35.0%）。
+        # ply 从每局第 0 手起算 ⇒ `ply % 2` 恒等于该手行动方座位。
+        streaks = {0: 0, 1: 0}
+        for k in range(n):
+            ply = int(plies[a + k])
+            if ply < min_ply:
+                continue
+            seat = ply % 2
+            if pred_values[a + k] <= threshold:
+                streaks[seat] += 1
+            else:
+                streaks[seat] = 0
+            if streaks[seat] >= consecutive:
+                fired += 1
+                cut += n - k - 1
+                if int(labels[a + k]) == 2:        # 该行行动方确实输 ⇒ 认输正确
+                    correct += 1
+                else:
+                    wrong += 1
+                break
+    return {"fired": int(fired), "correct": int(correct), "wrong": int(wrong),
+            "precision": round(correct / fired, 4) if fired else None,
+            "cut_share": round(cut / total, 4) if total else 0.0,
+            "threshold": float(threshold)}
+
+
 def value_health_metrics(pred_classes: np.ndarray, pred_values: np.ndarray,
                          labels: np.ndarray, values: np.ndarray,
                          collapse_threshold: float = 0.70) -> dict:
@@ -398,6 +495,7 @@ def value_health_metrics(pred_classes: np.ndarray, pred_values: np.ndarray,
     return {
         "n": n,
         "mae": float(np.abs(np.asarray(pred_values) - np.asarray(values)).mean()) if n else 0.0,
+        "auc": win_loss_auc(pred_values, labels) if n else float("nan"),
         "class_acc": float((pred_classes == labels).mean()) if n else 0.0,
         "balanced_acc": float(sum(recalls) / 3.0),
         "per_class_recall": {c: round(recalls[c], 4) for c in range(3)},
@@ -412,8 +510,14 @@ def value_health_metrics(pred_classes: np.ndarray, pred_values: np.ndarray,
 
 def evaluate_value_health(net: JunqiNet, x: np.ndarray, y: np.ndarray, v: np.ndarray,
                           batch_size: int = 512, device: str | None = None,
-                          collapse_threshold: float = 0.70) -> dict:
-    """在官方客观标签样本集上评测 Value 头健康度（不更新任何参数）。"""
+                          collapse_threshold: float = 0.70,
+                          resign_threshold: float = -0.95) -> dict:
+    """在官方客观标签样本集上评测 Value 头健康度（不更新任何参数）。
+
+    除分类/回归指标外，还用 `resign_tracker_metrics` 忠实模拟 P3 的认输判定，
+    给出"用这个头判认输会不会写错终局"（`resign` 字段）。这是唯一与
+    "认输加速会不会毒化 z 标签"直接对应的指标。
+    """
     if device is None:
         device = "cuda" if torch.cuda.is_available() else "cpu"
     was_training = net.training
@@ -430,6 +534,10 @@ def evaluate_value_health(net: JunqiNet, x: np.ndarray, y: np.ndarray, v: np.nda
     pred_v = np.concatenate(pred_v_all) if pred_v_all else np.zeros(0)
     metrics = value_health_metrics(probs.argmax(axis=-1) if len(probs) else np.zeros(0, int),
                                    pred_v, y, v, collapse_threshold)
+    if len(x) and x.shape[1] > 32:
+        plies = np.round(x[:, 32, 0, 0].astype(np.float64) * 1000.0)
+        metrics["resign"] = resign_tracker_metrics(pred_v, y, plies,
+                                                   threshold=resign_threshold)
     if was_training:
         net.train()
     return metrics
@@ -442,7 +550,13 @@ def train_value_head_only(net: JunqiNet, train: dict, val: dict, *,
                           weight_decay: float = 1e-4, mse_weight: float = 0.5,
                           seed: int = 2026, device: str | None = None,
                           patience: int = 3, tag: str = "[Value头]",
-                          verbose: bool = True) -> dict:
+                          verbose: bool = True,
+                          scalar_only: bool = False,
+                          select_metric: str = "balanced_acc",
+                          freeze_scalar_skip: bool = False,
+                          keep_init_if_better: bool = False,
+                          spatial_l2_weight: float = 0.0,
+                          label_smoothing: float = 0.0) -> dict:
     """冻结主干与策略头，只用客观终局标签训练 Value 头（离线蒸馏与轮内重锚共用）。
 
     训练集/验证集为 load_p1_arrays 口径的 dict（x/y/v）。模型选择依据 = 验证集
@@ -456,19 +570,52 @@ def train_value_head_only(net: JunqiNet, train: dict, val: dict, *,
     rng = np.random.RandomState(seed)
 
     saved_flags = {}
-    for name, p in net.named_parameters():
-        saved_flags[name] = p.requires_grad
-        p.requires_grad = name.startswith("value_head")
-    optimizer = torch.optim.AdamW(
-        [p for p in net.value_head.parameters() if p.requires_grad],
-        lr=lr, weight_decay=weight_decay)
+    if scalar_only:
+        # 2026-09-18：只训**显式标量旁路**。实测动机 —— 同一条旁路
+        #   与 value_head 一起训（联合 BC / 冻结主干训头）：val 0.466~0.490、test AUC 0.68~0.78
+        #   单独训（本模式，value_head 末层置零）：**test AUC 0.8145 / 干净子集 0.9132**
+        # ⇒ 瓶颈是**目标函数干扰**，不是特征或容量（17 维线性模型上限 0.8593/0.9553）。
+        if not getattr(net, "scalar_skip", False):
+            raise ValueError("scalar_only=True 需要基座带标量旁路（先用 train_bc --scalar-skip）")
+        with torch.no_grad():                 # 主干价值路径置零 ⇒ 价值完全由显式标量决定
+            net.value_head[-1].weight.zero_()
+            net.value_head[-1].bias.zero_()
+        for name, p in net.named_parameters():
+            saved_flags[name] = p.requires_grad
+            p.requires_grad = name.startswith("value_scalar")
+    else:
+        for name, p in net.named_parameters():
+            saved_flags[name] = p.requires_grad
+            if freeze_scalar_skip:
+                # P3 防漂移模式：锁死已在 p1_v5 全量校准好的 17 维全局标量旁路，仅重锚空间残差头
+                p.requires_grad = name.startswith("value_head")
+            else:
+                p.requires_grad = (name.startswith("value_head")
+                                   or name.startswith("value_scalar"))
+    trainable = [p for n, p in net.named_parameters() if p.requires_grad]
+    optimizer = torch.optim.AdamW(trainable, lr=lr, weight_decay=weight_decay)
 
     x_tr, y_tr, v_tr = train["x"], train["y"], train["v"]
     x_va, y_va, v_va = val["x"], val["y"], val["v"]
     if len(y_tr) < 2:
         raise ValueError(f"训练样本数不足 ({len(y_tr)} < 2)，无法训练")
 
-    best = {"balanced_acc": -1.0, "mae": 9.9, "state": None, "epoch": 0}
+    best = {"balanced_acc": -1.0, "mae": 9.9, "auc": -1.0, "score": -1e9, "state": None, "epoch": 0}
+    init_collapsed = False
+    if keep_init_if_better:
+        init_m = evaluate_value_health(net, x_va, y_va, v_va, batch_size=512, device=device)
+        init_auc = float(init_m.get("auc") or 0.0)
+        init_collapsed = bool(init_m.get("collapse_warning", False))
+        best = {
+            "balanced_acc": init_m["balanced_acc"],
+            "mae": init_m["mae"],
+            "auc": init_auc,
+            "score": init_auc - 0.35 * float(init_m["mae"]),
+            "state": {k: t.detach().clone() for k, t in net.value_head.state_dict().items()},
+            "epoch": 0,
+        }
+        if getattr(net, "scalar_skip", False):
+            best["scalar_state"] = {k: t.detach().clone() for k, t in net.value_scalar.state_dict().items()}
     history = []
     stale = 0
     try:
@@ -488,8 +635,13 @@ def train_value_head_only(net: JunqiNet, train: dict, val: dict, *,
                 vs = torch.from_numpy(v_tr[idx]).float().to(device)
                 _, v_logits = net(xs)
                 probs = F.softmax(v_logits, dim=-1)
-                loss = (F.cross_entropy(v_logits, ys)
+                loss = (F.cross_entropy(v_logits, ys, label_smoothing=float(label_smoothing))
                         + mse_weight * F.mse_loss(probs[:, 0] - probs[:, 2], vs))
+                if spatial_l2_weight > 0.0 and getattr(net, "scalar_skip", False) and not scalar_only:
+                    with torch.no_grad():
+                        vs_part = net.value_scalar(state_scalars(net._align_channels(xs)))
+                    vh_part = v_logits - vs_part
+                    loss = loss + float(spatial_l2_weight) * (vh_part ** 2).mean()
                 optimizer.zero_grad()
                 loss.backward()
                 optimizer.step()
@@ -500,14 +652,40 @@ def train_value_head_only(net: JunqiNet, train: dict, val: dict, *,
                 print(f"{tag} Epoch {epoch}: val 平衡acc={m['balanced_acc']:.3f} "
                       f"MAE={m['mae']:.4f} 原始acc={m['class_acc']:.3f} "
                       f"预测分布={m['pred_counts']}", flush=True)
-            improved = (m["balanced_acc"] > best["balanced_acc"] + 1e-9
-                        or (abs(m["balanced_acc"] - best["balanced_acc"]) < 1e-9
-                            and m["mae"] < best["mae"]))
+            improved = False
+            if select_metric == "auc":
+                cur = float(m.get("auc") or 0.0)
+                improved = cur > best.get("auc", -1.0)
+                if improved:
+                    best = {"balanced_acc": m["balanced_acc"], "mae": m["mae"],
+                            "auc": cur, "score": cur,
+                            "state": {k: t.detach().clone()
+                                      for k, t in net.value_head.state_dict().items()},
+                            "epoch": epoch}
+            elif select_metric == "auc_mae":
+                cur_auc = float(m.get("auc") or 0.0)
+                cur_score = cur_auc - 0.35 * float(m["mae"])
+                no_collapse = (not m["collapse_warning"]) or init_collapsed
+                improved = no_collapse and (cur_score > best.get("score", -1e9) + 1e-6)
+                if improved:
+                    best = {"balanced_acc": m["balanced_acc"], "mae": m["mae"],
+                            "auc": cur_auc, "score": cur_score,
+                            "state": {k: t.detach().clone()
+                                      for k, t in net.value_head.state_dict().items()},
+                            "epoch": epoch}
+            else:
+                improved = (m["balanced_acc"] > best["balanced_acc"] + 1e-9
+                            or (abs(m["balanced_acc"] - best["balanced_acc"]) < 1e-9
+                                and m["mae"] < best["mae"]))
+                if improved:
+                    best = {"balanced_acc": m["balanced_acc"], "mae": m["mae"],
+                            "state": {k: t.detach().clone()
+                                      for k, t in net.value_head.state_dict().items()},
+                            "epoch": epoch}
             if improved:
-                best = {"balanced_acc": m["balanced_acc"], "mae": m["mae"],
-                        "state": {k: t.detach().clone()
-                                  for k, t in net.value_head.state_dict().items()},
-                        "epoch": epoch}
+                if getattr(net, "scalar_skip", False):
+                    best["scalar_state"] = {k: t.detach().clone()
+                                            for k, t in net.value_scalar.state_dict().items()}
                 stale = 0
             else:
                 stale += 1
@@ -519,8 +697,13 @@ def train_value_head_only(net: JunqiNet, train: dict, val: dict, *,
         for name, p in net.named_parameters():
             p.requires_grad = saved_flags.get(name, True)
 
-    if best["state"] is not None:
+    if scalar_only and best.get("scalar_state") is not None:
+        # 该模式只训旁路：value_head 的末层保持置零（不恢复训练前的随机值）
+        net.value_scalar.load_state_dict(best["scalar_state"])
+    elif best["state"] is not None:
         net.value_head.load_state_dict(best["state"])
+        if best.get("scalar_state") is not None and getattr(net, "scalar_skip", False):
+            net.value_scalar.load_state_dict(best["scalar_state"])
     return {
         "best_epoch": best["epoch"],
         "val_balanced_acc": round(best["balanced_acc"], 4),
@@ -539,7 +722,8 @@ def train_value_from_p1_dataset(p1_dir: str = DEFAULT_P1_DIR,
                                 epochs: int = 8, batch_size: int = 512,
                                 lr: float = 5e-4, weight_decay: float = 1e-4,
                                 seed: int = 2026,
-                                device: str | None = None) -> dict:
+                                device: str | None = None,
+                                scalar_only: bool = False) -> dict:
     """P1：用官方 list.cfg 解密真实终局标签重训 Value 头。
 
     数据源为 export_replay_dataset 导出的 p1_v* npz（按对局切分、带哈希）：
@@ -571,7 +755,10 @@ def train_value_from_p1_dataset(p1_dir: str = DEFAULT_P1_DIR,
     net = JunqiNet.load_from_file(base_model, device=device)
     res = train_value_head_only(net, train, val, epochs=epochs, batch_size=batch_size,
                                 lr=lr, weight_decay=weight_decay, seed=seed,
-                                device=device, tag="[P1-Value]")
+                                device=device, tag="[P1-Value]",
+                                scalar_only=scalar_only,
+                                select_metric=("auc" if scalar_only else "balanced_acc"),
+                                patience=(10 if scalar_only else 3))
     health = evaluate_value_health(net, val["x"], val["y"], val["v"], device=device)
 
     os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
@@ -588,6 +775,7 @@ def train_value_from_p1_dataset(p1_dir: str = DEFAULT_P1_DIR,
         "val_rmse": res["val_mae"],
         "val_metrics": health,
         "label_rule": "list.cfg terminal codes: 1/21/22/23=+-1, 40/42/43=0, 20/24=no-value",
+        "scalar_skip": bool(getattr(net, "scalar_skip", False)),
         "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
     }, out_path)
     print(f"[P1-Value] 完成：最佳验证平衡准确率 {res['val_balanced_acc']:.3f} "

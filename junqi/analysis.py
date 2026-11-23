@@ -16,9 +16,13 @@ PHASE_OPENING = 0
 PHASE_MIDGAME = 1
 PHASE_ENDGAME = 2
 
-# 单方全子力最大值（司令100 + 军长90 + 师长75*2 + 旅长60*2 + 团长45*2 + 营长35*2 + 连长25*3 + 排长18*3 + 工兵42*3 + 炸弹52*2 + 地雷30*3 + 军旗50 = 1119）
+# 单方全子力最大值（固定编码器口径，绑定 net.py::SCALAR_MEAN/SCALAR_STD，不可随搜索权重微调漂移）
 MATERIAL_MAX = 1120.0
-PIECE_VALUES = EvalWeights().piece
+PIECE_VALUES = {
+    Rank.SI: 100, Rank.JUN: 90, Rank.SHI: 75, Rank.LV: 60,
+    Rank.TUAN: 45, Rank.YING: 35, Rank.LIAN: 25, Rank.PAI: 18,
+    Rank.GONG: 42, Rank.ZHA: 52, Rank.LEI: 30, Rank.QI: 50,
+}
 
 
 # ------------------------------------------------------------- 阶段识别

@@ -128,7 +128,8 @@ class TestCliContract(unittest.TestCase):
     def test_defaults_point_to_shipped_paths(self):
         mod = _load()
         self.assertEqual(mod.DEFAULT_MODELS, "models")
-        self.assertEqual(mod.DEFAULT_P1.replace("\\", "/"), "datasets/p1_v3")
+        # 2026-09-18：默认验收集随标签参考系修复迁移到 p1_v5（旧 p1_v3 标签约一半反向）
+        self.assertEqual(mod.DEFAULT_P1.replace("\\", "/"), "datasets/p1_v5")
 
 
 if __name__ == "__main__":

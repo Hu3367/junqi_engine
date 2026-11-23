@@ -14,7 +14,7 @@ import time
 
 from .analysis import fortress_score
 from .config import EvalWeights, SearchConfig
-from .eval_expert import evaluate_expert
+from .eval_expert import evaluate_expert, iter_direct_attack_targets
 from .rules import (CAMPS, COMPOSITION, NEIGHBORS, Rank, battle, is_camp,
                     is_hq, other)
 from .apk_agent import ApkNativeAgent
@@ -401,7 +401,8 @@ class NNAgent:
 
     def __init__(self, model_path: str | None = None, net=None,
                  simulations: int = 100, c_puct: float = 0.6,
-                 device: str | None = None, seed: int | None = None):
+                 device: str | None = None, seed: int | None = None,
+                 batch_size: int = 1):
         import torch
         from .net import JunqiNet
         from .mcts import MCTS
@@ -415,13 +416,20 @@ class NNAgent:
 
         if net is not None:
             self.net = net.to(device)
+        elif model_path and str(model_path).startswith("__gpu_slot_") and str(model_path).endswith("__"):
+            from .gpu_infer_server import RemoteJunqiNet
+            slot_id = int(str(model_path)[len("__gpu_slot_"):-2])
+            self.net = RemoteJunqiNet(slot_id=slot_id)
+            if batch_size <= 1 and simulations >= 16:
+                batch_size = min(8, simulations)
         elif model_path and os.path.exists(model_path):
             self.net = load_net_cached(model_path, device)
         else:
             self.net = JunqiNet().to(device)
             self.net.eval()
 
-        self.mcts = MCTS(self.net, simulations=simulations, c_puct=c_puct, device=device)
+        self.mcts = MCTS(self.net, simulations=simulations, c_puct=c_puct,
+                         device=device, batch_size=batch_size)
 
     def choose_actions(self, state: GameState, topn: int = 1,
                        avoid: set | None = None,
@@ -463,19 +471,37 @@ class NNAgent:
         return acts[0] if acts else None
 
 
+def default_play_model_path() -> str:
+    """选择最健康的实战推理模型权重（优先选用正式晋升后的 best.pt / p3_selfplay_best.pt）。"""
+    for cand in (
+        "models/p3_selfplay_best.pt",
+        "models/best.pt",
+        "models/dual_distill_v1.pt",
+        "models/value_v5_scalar.pt",
+        "models/bc_v5.pt",
+        "models/bc_best.pt",
+    ):
+        if os.path.exists(cand):
+            return cand
+    return "models/best.pt"
+
+
 class HybridAgent:
-    """P2 混合引擎代理（神经网络全局大局观先验 + 专家搜索战术把关）。
+    """P4 升级版强混合引擎代理（纯公共态双头先验 + C++ 全走子 PVS/Star1 战术深搜）。
 
     工作机制：
-    1. 由深度神经网络 (JunqiNet/BC) 提供全盘大局观与翻棋/走子先验概率分布（挑选 Top-K 最优候选）；
-    2. 由专家搜索引擎 (ExpertSearchEngine) 进行浅层战术搜索验证（QSearch + Star1 剪枝），
-       识破敌方埋伏、炸弹陷阱、受困死子并锁定一步吃旗等致命战术；
-    3. 融合网络先验与战术评估分，实现高水平真人翻棋节奏与零战术盲区。
+    1. 由深度神经网络 (JunqiNet) 在纯公共态 (world=None) 下单次前向提供全局走子先验概率；
+    2. 100% 保留全部合法明子移动（杜绝铁路防偷旗/封锁静步被 Top-K 误裁）并精选高优翻棋格；
+    3. 由 C++ 专家搜索引擎执行带根 PVS 零窗口与 Star1 机会节点 alpha 截断的迭代加深验证；
+    4. 采用相对最大概率对数比 `log(P(a)/P_max)` 进行有界融合（上界 < 排长 18 分），兼顾深度战术零漏算与强化学习大局观。
     """
 
-    def __init__(self, model_path: str = "models/bc_best.pt",
-                 search_depth: int = 3, top_k: int = 6,
-                 prior_weight: float = 0.25,
+    def __init__(self, model_path: str | None = None,
+                 search_depth: int = 3, top_k: int = 12,
+                 prior_weight: float = 0.60,
+                 prior_log_scale: float = 6.0,
+                 prior_band: float = 18.0,
+                 time_limit_ms: int = 0,
                  weights: EvalWeights | None = None,
                  device: str | None = None, seed: int | None = None):
         import torch
@@ -486,95 +512,208 @@ class HybridAgent:
         self.device = device
         self.search_depth = max(1, search_depth)
         self.top_k = max(2, top_k)
-        self.prior_weight = prior_weight
+        self.prior_weight = float(prior_weight)
+        self.prior_log_scale = float(prior_log_scale)
+        self.prior_band = float(prior_band)
+        self.time_limit_ms = max(0, int(time_limit_ms))
         self.weights = weights or EvalWeights()
         self.engine = ExpertSearchEngine(weights=self.weights, seed=seed)
         self.rng = random.Random(seed)
 
-        if model_path and os.path.exists(model_path):
-            self.net = JunqiNet.load_from_file(model_path, device=device)
+        resolved_path = model_path if model_path is not None else default_play_model_path()
+        if resolved_path and os.path.exists(resolved_path):
+            self.net = load_net_cached(resolved_path, device)
         else:
             self.net = JunqiNet().to(device)
             self.net.eval()
 
     def choose_actions(self, state: GameState, topn: int = 1,
-                       avoid: set | None = None) -> list[tuple[Action, float]]:
+                       avoid: set | None = None,
+                       history_counts: dict | None = None) -> list[tuple[Action, float]]:
         """综合神经网络先验与专家搜索，返回 [(action, score)] 列表。"""
+        from .core_bridge import encode_state_blob
+        from .search import compute_zobrist
+
         acts = state.legal_actions()
         if not acts or state.is_terminal():
             return []
         if len(acts) == 1:
             return [(acts[0], 1.0)]
 
-        # 1. 获取神经网络先验概率
-        policy_map, nn_val = self.net.predict_state(state, seat=state.turn, device=self.device)
-
-        # 2. 筛选 Top-K 网络候选走法
-        sorted_by_nn = sorted(acts, key=lambda a: policy_map.get(a, 0.0), reverse=True)
-        cand_set = set(sorted_by_nn[:self.top_k])
-
-        # 3. 补充关键战术走法（吃旗、吃子、大子进营候选）
-        #
-        # 与 qsearch 的 P1.C 同源，但**刻意不做"是否真被威胁"的判定**：候选集只影响耗时，
-        # 每个候选随后都会被精确搜索打分，因此这里取"宽进"是可接受的；
-        # 而 qsearch 里必须收紧（否则静步会放大整棵静态搜索的分支）。
-        # rank 阈值：Rank 枚举中 ZHA=20/LEI=21/QI=22 均 ≥ SHI=11，故 `or == ZHA` 冗余；
-        # 实测地雷与军旗不可移动，实际生效集合 = {师长, 军长, 司令, 炸弹}。
+        # 一步吃旗制胜捷径
         for a in acts:
             if a.kind == "move":
                 tgt = state.board.get(a.to)
-                if tgt and tgt.revealed:
-                    cand_set.add(a)
-                elif is_camp(a.to) and not is_camp(a.frm):
-                    mover = state.board.get(a.frm)
-                    if mover and mover.revealed and (mover.rank >= Rank.SHI or mover.rank == Rank.ZHA):
-                        cand_set.add(a)
+                if tgt is not None and tgt.revealed and tgt.rank == Rank.QI:
+                    if topn <= 1:
+                        return [(a, float(WIN_SCORE + 5000.0))]
 
-        candidates = list(cand_set)
+        # 1. 获取神经网络纯公共状态先验概率（注入重复历史计数）
+        policy_map, _ = self.net.predict_state(
+            state, seat=state.turn, history_counts=history_counts,
+            device=self.device, acts=acts,
+        )
 
-        # 4. 对候选走法进行战术评估与打分
-        scored = []
-        for a in candidates:
-            # 重复局面规避：`avoid` 里装的是 `position_key()` 产出的**局面键**，
-            # 因此必须用「走完之后的局面键」去比对（与 Agent / ExpertAgent /
-            # search 根节点 / MCTS / HybridDecisionEngine 同口径）。
-            # 只对走子判定：翻子会永久增加公开信息，其局面键不可能与历史键重合。
-            nxt = state.apply(a) if a.kind == "move" else None
-            if avoid and nxt is not None and position_key(nxt) in avoid:
-                tactical_score = -WIN_SCORE + 100.0
-            elif a.kind == "move":
-                if nxt.is_terminal() and nxt.winner == state.turn:
-                    # 一步制胜（直接吃旗赋予绝对最高斩杀优先级，避免因困毙平分被先验扰乱）
-                    tgt = state.board.get(a.to)
-                    if tgt and tgt.rank == Rank.QI:
-                        tactical_score = WIN_SCORE + 5000.0
-                    else:
-                        tactical_score = WIN_SCORE
-                elif nxt.is_terminal() and nxt.winner == -1:
-                    tactical_score = 0.0
-                elif self.search_depth <= 1:
-                    tactical_score = -evaluate_expert(nxt, nxt.turn, self.weights)
-                else:
-                    _, opp_score, _ = self.engine.search(nxt, max_depth=self.search_depth - 1)
-                    tactical_score = -opp_score
+        root_zkey = compute_zobrist(state)
+        _, tt_move = self.engine.tt.lookup(root_zkey, 0, -WIN_SCORE, WIN_SCORE)
+
+        # 2. 候选组装：100% 保留全部合法 move 走法（根除防工兵偷旗等静步漏筛），仅对暗子翻棋按需精选
+        k_req = max(self.top_k, topn)
+        moves = [a for a in acts if a.kind == "move"]
+        flips = [a for a in acts if a.kind != "move"]
+        cand_set = set(moves)
+        if flips:
+            if k_req >= len(acts):
+                cand_set.update(flips)
             else:
-                # 翻棋几率节点
-                tactical_score = self.engine._evaluate_chance_flip(
-                    state, a, self.search_depth, 0, -WIN_SCORE, WIN_SCORE, set()
-                )
+                max_flips = 4 if moves else 8
+                by_heur = sorted(flips, key=lambda a: self.engine._score_action(a, state, 0, tt_move), reverse=True)
+                by_nn = sorted(flips, key=lambda a: policy_map.get(a, 0.0), reverse=True)
+                cand_set.update(by_heur[:max_flips])
+                cand_set.update(by_nn[:2])
 
-            # 融合先验 log 似然与战术估值分
-            p = max(policy_map.get(a, 1e-4), 1e-4)
-            prior_term = math.log(p) * 20.0  # 约 -100 ~ 0 范围
-            total_score = (1.0 - self.prior_weight) * tactical_score + self.prior_weight * prior_term
+        p_max = max((float(v) for v in policy_map.values()), default=1.0)
+        p_max = max(p_max, 1e-6)
+
+        def _prior_bonus(a: Action) -> float:
+            if self.prior_weight == 0.0:
+                return 0.0
+            p = max(float(policy_map.get(a, 1e-6)), 1e-6)
+            rel_log = math.log(min(1.0, p / p_max))
+            prior_term = max(-self.prior_band, min(0.0, rel_log * self.prior_log_scale))
+            return self.prior_weight * prior_term
+
+        def _order_key(a: Action) -> tuple[int, float]:
+            if tt_move is not None and a == tt_move:
+                return (2, 1e9)
+            h_sc = self.engine._score_action(a, state, 0, tt_move)
+            is_cap = 1 if (a.kind == "move" and (t := state.board.get(a.to)) is not None and t.revealed) else 0
+            return (is_cap, float(policy_map.get(a, 0.0)) * 100.0 + h_sc * 1e-5)
+
+        candidates = sorted(cand_set, key=_order_key, reverse=True)
+        nxt_cache: dict[Action, GameState] = {
+            a: state.apply(a) for a in candidates if a.kind == "move"
+        }
+
+        cs = self.engine._cpp_search_engine() if self.engine.use_cpp_search else None
+        self.engine.stopped = False
+        root_path = {root_zkey}
+        if cs is not None:
+            cs.reset_stats()
+            cs.stopped = False
+            cs.set_root_blob(encode_state_blob(state))
+
+        if self.time_limit_ms > 0:
+            self.engine.deadline = time.perf_counter() + self.time_limit_ms / 1000.0
+            if cs is not None:
+                cs.set_deadline_ms(float(self.time_limit_ms))
+        else:
+            self.engine.deadline = math.inf
+            if cs is not None:
+                cs.set_deadline_ms(0.0)
+
+        exact_scores = topn > 1
+        tactical_map: dict[Action, float] = {}
+        start_d = 1 if self.time_limit_ms > 0 else self.search_depth
+        try:
+            for d in range(start_d, self.search_depth + 1):
+                layer_scores: dict[Action, float] = {}
+                layer_totals: dict[Action, float] = {}
+                best_total_so_far = -math.inf
+                aborted = False
+                for idx, a in enumerate(candidates):
+                    if self.time_limit_ms > 0 and time.perf_counter() >= self.engine.deadline:
+                        self.engine.stopped = True
+                        if cs is not None:
+                            cs.stopped = True
+                    if self.engine.stopped or (cs is not None and cs.stopped):
+                        aborted = True
+                        break
+
+                    nxt = nxt_cache.get(a)
+                    is_avoid = bool(avoid and nxt is not None and position_key(nxt) in avoid)
+                    p_bonus = _prior_bonus(a)
+                    use_window = (not exact_scores) and (not is_avoid) and idx > 0 and best_total_so_far > -WIN_SCORE * 0.5
+                    alpha_needed = (
+                        max(-float(WIN_SCORE), min(float(WIN_SCORE) - 1.0, best_total_so_far - p_bonus - 0.25))
+                        if use_window else -float(WIN_SCORE)
+                    )
+
+                    if is_avoid:
+                        t_score = -WIN_SCORE + 100.0
+                    elif a.kind == "move":
+                        if nxt.is_terminal() and nxt.winner == state.turn:
+                            tgt = state.board.get(a.to)
+                            t_score = (WIN_SCORE + 5000.0) if (tgt and tgt.rank == Rank.QI) else float(WIN_SCORE)
+                        elif nxt.is_terminal() and nxt.winner == -1:
+                            t_score = 0.0
+                        elif nxt.is_terminal():
+                            t_score = -float(WIN_SCORE)
+                        elif use_window and alpha_needed > -WIN_SCORE + 2.0:
+                            t_score = -self.engine._negamax(
+                                nxt, d - 1, 1, -alpha_needed - 1.0, -alpha_needed, set(root_path)
+                            )
+                            if t_score > alpha_needed and not (self.engine.stopped or (cs is not None and cs.stopped)):
+                                t_score = -self.engine._negamax(
+                                    nxt, d - 1, 1, -WIN_SCORE, -alpha_needed, set(root_path)
+                                )
+                        else:
+                            t_score = -self.engine._negamax(
+                                nxt, d - 1, 1, -WIN_SCORE, WIN_SCORE, set(root_path)
+                            )
+                    else:
+                        t_score = self.engine._evaluate_chance_flip(
+                            state, a, d, 0, alpha_needed, WIN_SCORE, set(root_path)
+                        )
+
+                    if d > start_d and (self.engine.stopped or (cs is not None and cs.stopped)):
+                        aborted = True
+                        break
+                    layer_scores[a] = t_score
+                    tot_a = t_score + p_bonus
+                    layer_totals[a] = tot_a
+                    if not is_avoid and tot_a > best_total_so_far:
+                        best_total_so_far = tot_a
+
+                if not aborted or not tactical_map:
+                    tactical_map.update(layer_scores)
+                    if layer_totals and d < self.search_depth:
+                        candidates.sort(key=lambda act: layer_totals.get(act, -math.inf), reverse=True)
+                if aborted:
+                    break
+        finally:
+            self.engine.deadline = math.inf
+            self.engine.stopped = False
+            if cs is not None:
+                cs.set_deadline_ms(0.0)
+                cs.clear_root_path()
+                cs.stopped = False
+
+        scored: list[tuple[Action, float]] = []
+        non_terminal_scores: list[float] = []
+        for a in candidates:
+            tactical_score = tactical_map.get(a, 0.0)
+            total_score = tactical_score + _prior_bonus(a)
             scored.append((a, total_score))
+            if abs(tactical_score) < WIN_SCORE * 0.5:
+                non_terminal_scores.append(total_score)
+
+        if topn > len(scored):
+            tail_anchor = (min(non_terminal_scores) - 1.0) if non_terminal_scores else (
+                (min(s for _, s in scored) - 1.0) if scored else 0.0
+            )
+            priced = {a for a, _ in scored}
+            for a in acts:
+                if a not in priced:
+                    scored.append((a, tail_anchor + _prior_bonus(a)))
 
         scored.sort(key=lambda t: t[1], reverse=True)
         return scored[:topn]
 
-    def select_action(self, state: GameState, avoid: set | None = None) -> Optional[Action]:
+    def select_action(self, state: GameState, avoid: set | None = None,
+                      history_counts: dict | None = None) -> Optional[Action]:
         """返回最优单步决策动作 (统一 Agent 规范)。"""
-        scored = self.choose_actions(state, topn=1, avoid=avoid)
+        scored = self.choose_actions(state, topn=1, avoid=avoid, history_counts=history_counts)
         if scored:
             return scored[0][0]
         acts = state.legal_actions()

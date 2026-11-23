@@ -472,6 +472,32 @@ double ExpertQSearch::_qsearch(JunqiBoard& b, double alpha, double beta, int dep
                         }
                     }
                 }
+                if (!threatened && is_rail_idx(a.frm)) {
+                    static const int drs[4] = {-1, 1, 0, 0};
+                    static const int dcs[4] = {0, 0, 1, -1};
+                    int r0 = a.frm / COLS, c0 = a.frm % COLS;
+                    for (int d = 0; d < 4 && !threatened; ++d) {
+                        int cr = r0, cc = c0;
+                        while (true) {
+                            int nr = cr + drs[d], nc = cc + dcs[d];
+                            if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS) break;
+                            uint8_t nxt = pos_to_idx(nr, nc);
+                            if (!is_rail_idx(nxt) || is_cross_blocked(pos_to_idx(cr, cc), nxt)) break;
+                            const Piece& e = b.cells[nxt];
+                            if (!e.is_empty()) {
+                                if (e.revealed && e.color != my && e.rank != Rank::QI && e.rank != Rank::LEI) {
+                                    BattleResult res = resolve_battle(e.rank, m.rank);
+                                    if (res == BattleResult::ATTACKER_WINS || res == BattleResult::BOTH_DIE) {
+                                        threatened = true;
+                                    }
+                                }
+                                break;
+                            }
+                            cr = nr;
+                            cc = nc;
+                        }
+                    }
+                }
                 if (threatened) {
                     tactical.push_back(a);
                 }

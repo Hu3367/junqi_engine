@@ -322,20 +322,27 @@ double ApkSearchEngine::alpha_beta(
         }
     }
 
-    // 行营驻守机制：翻棋对局中驻营子力无需强行出营送死，若全盘走法均劣于驻守则保持阵地
+    // 行营驻守机制：仅当场上仍有暗子可翻时，评估虚拟翻棋过渡一手（由对手 qsearch 结算拔旗/营外吃子威胁），
+    // 残局无暗子时严禁弃权 Pass，彻底消除对两步必拔旗与捉死子的致盲幻觉。
     Color my_c = board.my_color();
-    bool has_camp_piece = false;
-    for (uint8_t c_idx : CAMPS) {
-        const Piece& cp = board.cells[c_idx];
-        if (!cp.is_empty() && cp.revealed && cp.color == my_c) {
-            has_camp_piece = true;
-            break;
+    if (board.remaining_hidden_count() > 0) {
+        bool has_camp_piece = false;
+        for (uint8_t c_idx : CAMPS) {
+            const Piece& cp = board.cells[c_idx];
+            if (!cp.is_empty() && cp.revealed && cp.color == my_c) {
+                has_camp_piece = true;
+                break;
+            }
         }
-    }
-    if (has_camp_piece) {
-        double stand_pat = eval_apk_pure(board, my_c);
-        if (best_score < stand_pat) {
-            best_score = stand_pat;
+        if (has_camp_piece) {
+            JunqiBoard pass_b = board;
+            pass_b.turn = 1 - pass_b.turn;
+            pass_b.ply += 1;
+            pass_b.quiet += 1;
+            double v_flip = -qsearch(pass_b, -beta, -alpha, qdepth, root_color);
+            if (best_score < v_flip) {
+                best_score = v_flip;
+            }
         }
     }
 

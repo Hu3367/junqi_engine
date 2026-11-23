@@ -22,7 +22,7 @@ import random
 import time
 from collections import Counter, deque
 from multiprocessing import Pool
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import torch
@@ -37,7 +37,7 @@ from .encoder import (ACTION_SPACE_SIZE, NUM_CHANNELS, encode_state_np,
 from .endgame_gen import gen_endgame
 from .eval_gate import run_gate            # P0 修复 R3：统一门控实现（唯一真源）
 from .mcts import MCTS
-from .net import JunqiNet
+from .net import JunqiNet, state_scalars
 from .selfplay import play_game
 from .state import GameState, deal, position_key
 
@@ -68,6 +68,12 @@ OPP_MIX_PRESETS: Dict[str, Dict[str, float]] = {
     "baseline": dict(OPP_MIX),
     "diverse": {"mirror": 0.30, "best": 0.30, "expert": 0.20,
                 "greedy": 0.15, "random": 0.05},
+    # P3 解锁计划（2026-09-18）第 B1 项：去近亲繁殖强化版。
+    # mirror 压到 0.20（用户建议区间 20%~30% 的下沿），expert 提到 0.30
+    # （客观终局 Value 样本的最廉价来源，且提供真实对抗压力），
+    # best（已发布模型 + 池内历史快照）维持 0.30。一次只改这一个变量。
+    "diverse_hard": {"mirror": 0.20, "best": 0.30, "expert": 0.30,
+                     "greedy": 0.15, "random": 0.05},
 }
 
 # 生成/评测夹具分离（2026-09-13 计划修订）：自对弈"生成侧"调稀平局触发器
@@ -99,7 +105,14 @@ ANCHOR_P1_RATIO = 0.30            # 锚定集中 p1_v3 官方客观标签的样�
 ANCHOR_POOL_PER_CLASS = 12000     # 每类回放池样本上限（Win/Draw/Loss 各取）
 ANCHOR_EPOCHS = 3
 ANCHOR_LR = 5e-4
-ANCHOR_VAL_DIR = "datasets/p1_v3"  # 官方客观标签数据集目录（train/val/test 三划分）
+ANCHOR_VAL_DIR = "datasets/p1_v5"  # 官方客观标签数据集目录（train/val/test 三划分）
+# ⚠️ 2026-09-18 数据集迁移：p1_v1~p1_v4 的 Value 标签用了**错误的参考系**
+# （把 list.cfg 的 P1/P2 索引直接与引擎座位号比较，而引擎 seat 0 ≡ 先手方，
+#  故约一半对局的标签整体反向；详见 junqi/dataset.py 的 WINNER_CODE_TO_COLOR）。
+# p1_v5 起改用颜色参考系重导出，同一批冻结 test 局上的纯子力差特征 AUC
+# 由 **0.2946（反转）** 变为 **0.7605（健全）**；该集用
+# `python -m junqi export_dataset --out-dir datasets/p1_v5 --version 5.0.0` 复现。
+# 探针与重锚都必须用 p1_v5：用旧集会把"健康"判成"不达标"（实测旧集上健康头 ≤0.44）。
 # lr 调度（P3 批次 3 第三项）：constant = 已验证基线；cosine = 从 base_lr 余弦衰减到
 # base_lr*LR_FLOOR_RATIO。方案原文写"1e-3 恒定 → 余弦衰减到 3e-4"，但批次 1 已据受控
 # 实验把 base_lr 下调到 1e-4（1e-3 会毁 Value 校准），此时"衰减到 3e-4"反而是升 lr、
@@ -117,9 +130,34 @@ def lr_for_epoch(base_lr: float, ep: int, start_epoch: int, end_epoch: int,
     return float(base_lr) * (floor_ratio + (1.0 - floor_ratio) * 0.5 * (1 + math.cos(math.pi * t)))
 
 
-# Value 验收线（在 p1_v3/test 独立留出集上，指标 = 平衡准确率）
+# Value 验收线（在 datasets/p1_v5/test 独立留出集上；2026-09-18 在新验收集上重建）
+#
+# 为什么三条线是这些数值（全部可在 p1_v5/test 上复算，见 scratch/p3_v5_final_eval.py）：
+#   平衡准确率  随机 = 0.3333；恒预测 Draw = 0.3333（且触发塌缩告警）；
+#              纯子力差符号规则（一行 if）= 0.4276 ⇒ 0.45 要求"至少比单特征规则强"。
+#   MAE        恒预测 Draw = 0.4517 ⇒ 0.55 是值域标定的下限（防止 Value 输出整体跑偏）。
+#   AUC(胜负)  纯子力差符号规则 = 0.7014 ⇒ 0.70 要求"至少不输给单特征规则"。
+#              ⚠️ 这条是 2026-09-18 新增：旧标签参考系 bug 把约一半对局的标签写反，
+#              产出的 Value 头呈**方向反转**（AUC < 0.5），而 accuracy/MAE 都不易察觉。
 VALUE_ACCEPT_MAE = 0.55
 VALUE_ACCEPT_BALANCED_ACC = 0.45
+VALUE_ACCEPT_AUC = 0.70
+
+# 认输安全线（2026-09-18 新增，**独立于上面三条**）
+#
+# 为什么需要单独一条：P3 的认输加速按 value 标量判终局（≤ -0.95 连续 8 回合），
+# 它消费的是**尾部标定**，而上面的 acc/MAE/AUC 都不预测"认输会不会误判"。
+# 忠实模拟（`train_value_distill.resign_tracker_metrics`，用 p1_v5/test 真实逐局）实测：
+#   bc_v5.pt            T=-0.95 触发 20 局，精度 **35.0%**（基率 22.5%）
+#   bc_v5_value.pt      T=-0.95 触发 33 局，精度 36.4%
+#   bc_best.pt          T=-0.95 触发 20 局，精度 20.0%（**低于基率**）
+#   value_v5_head_best  T=-0.95 触发 13 局，精度 76.9%（但其主干见过 62.5% 的测试对局 ⇒ 虚高）
+# ⇒ **当前没有任何干净血缘的基座可用于认输**。故：
+#   · 本线默认只**报告 + 强告警**（不改既有的"基座是否达标"判定）；
+#   · P3 开跑请用 `--no-resign`（或先修尾部标定）；
+#   · 需要硬门槛时用 `--require-resign-safe`。
+VALUE_RESIGN_MIN_PRECISION = 0.90   # 认输是"抄近路"，误判会把终局标签写错
+VALUE_RESIGN_MAX_CUT = 0.15         # 砍掉过多 plies 会让自博弈数据分布异常
 
 
 class ResignTracker:
@@ -161,6 +199,37 @@ def _drop_draw_tail(items: list, final_winner, quiet_idx: int,
     if final_winner is not None and final_winner != -1:
         return items
     return [it for it in items if it[quiet_idx] < cutoff]
+
+
+def summarize_opponent_mix(counts: Dict[str, int],
+                           mix: Dict[str, float]) -> Tuple[Dict[str, float],
+                                                           Dict[str, float],
+                                                           Dict[str, float]]:
+    """把 Worker 回报的对手计数汇总成 (实际占比, best 来源拆分, 与配置偏差pp)。
+
+    纯函数（可单测）。三个返回值的口径：
+      · 实际占比：分母只含 `mix` 的**主键**。为什么必须这样——计数器里还带
+        `best_released` / `best_snapshot` 两个**子键**，它们是 `best` 的细分，
+        若把计数器全部求和，best 会被重复计入分母（本工程曾因"分母口径"出过
+        多次静默错统计，故显式隔离）。
+      · best 来源拆分：占 best 内部的比例（P4.4"真实对手多样性"要求能证明
+        有多少对手是历史快照）。无 best 样本时返回空 dict。
+      · 偏差：实际占比 − 配置占比，单位**百分点**（P4.4 熔断阈值 >10pp）。
+    """
+    main = set(mix)
+    total = sum(v for k, v in counts.items() if k in main)
+    total = max(1, total)
+    actual = {k: round(counts.get(k, 0) / total, 3) for k in sorted(main)}
+    best_total = counts.get("best", 0)
+    subsplit: Dict[str, float] = {}
+    if best_total > 0:
+        subsplit = {
+            "best_released": round(counts.get("best_released", 0) / best_total, 3),
+            "best_snapshot": round(counts.get("best_snapshot", 0) / best_total, 3),
+        }
+    dev = {k: round((counts.get(k, 0) / total - mix.get(k, 0.0)) * 100, 1)
+           for k in sorted(main)}
+    return actual, subsplit, dev
 
 
 def opponent_type_for(r: float, net1_available: bool = True,
@@ -388,7 +457,7 @@ def build_anchor_dataset(buffer: StratifiedReplayBuffer, *,
                          per_class: int = ANCHOR_POOL_PER_CLASS,
                          p1_ratio: float = ANCHOR_P1_RATIO,
                          seed: int = 42) -> dict:
-    """组装重锚数据集：回放池客观终局样本（类均衡抽取）+ p1_v3 官方客观标签。
+    """组装重锚数据集：回放池客观终局样本（类均衡抽取）+ p1_v5 官方客观标签。
 
     两类样本都是**客观终局**标签：池样本来自困毙/拔旗/真死锁/规则和棋（认输局样本
     在生成侧已丢弃），p1 样本来自官方 list.cfg 终局码。不引入任何中间奖励，
@@ -432,32 +501,47 @@ def build_anchor_dataset(buffer: StratifiedReplayBuffer, *,
 
 
 def reanchor_value_head(net: JunqiNet, buffer: StratifiedReplayBuffer, device: str, *,
-                        epochs: int = ANCHOR_EPOCHS, lr: float = ANCHOR_LR,
+                        epochs: int = ANCHOR_EPOCHS, lr: float = 1e-4,
                         batch_size: int = 128, seed: int = 42,
                         p1_dir: str = ANCHOR_VAL_DIR,
                         p1_ratio: float = ANCHOR_P1_RATIO,
                         verbose: bool = True) -> dict:
-    """冻结主干、仅训 Value 头（重锚），对抗联合训练造成的主干特征漂移。
+    """冻结主干与 17 维全局标量旁路，单调非退化地重锚空间 Value 头，对抗联合训练造成的主干特征漂移。
 
-    机制与 value_distilled 离线蒸馏同源（train_value_head_only），数据为
-    池内客观终局样本 + p1_v3 官方标签；返回验证指标供日志与验收使用。
+    2026-11-22 P3 手术 1：
+    - 若基座带 `scalar_skip=True`（已在 p1_v5 全量校准好的 17 维线性旁路），严格冻结 `value_scalar`，
+      仅用 `lr=1e-4, weight_decay=2e-3` 微调空间残差头 `value_head`；
+    - 启用 `keep_init_if_better=True` 与 `select_metric="auc_mae"`：重锚前先测当前头在 `p1_v5/val`
+      的基线，仅当重锚严格改善 `AUC - 0.35 * MAE` 且无塌缩时才更新，从数学上杜绝重锚把好头训坏。
     """
     from .train_value_distill import train_value_head_only
-    data = build_anchor_dataset(buffer, p1_dir=p1_dir, p1_ratio=p1_ratio, seed=seed)
-    res = train_value_head_only(net, data["train"], data["val"], epochs=epochs, lr=lr,
-                                batch_size=batch_size, seed=seed, device=device,
-                                tag="[重锚]", verbose=verbose)
+    eff_ratio = max(float(p1_ratio), 0.50) if getattr(net, "scalar_skip", False) else float(p1_ratio)
+    data = build_anchor_dataset(buffer, p1_dir=p1_dir, p1_ratio=eff_ratio, seed=seed)
+    has_skip = bool(getattr(net, "scalar_skip", False))
+    res = train_value_head_only(
+        net, data["train"], data["val"],
+        epochs=epochs, lr=lr, weight_decay=(2e-3 if has_skip else 1e-4),
+        mse_weight=(0.25 if has_skip else 0.50),
+        batch_size=batch_size, seed=seed, device=device,
+        tag="[重锚]", verbose=verbose,
+        freeze_scalar_skip=has_skip,
+        keep_init_if_better=True,
+        select_metric=("auc_mae" if has_skip else "balanced_acc"),
+        spatial_l2_weight=(0.45 if has_skip else 0.0),
+        label_smoothing=(0.08 if has_skip else 0.0),
+    )
     res["sources"] = data["sources"]
     return res
 
 
 def probe_value_health(net: JunqiNet, device: str, p1_dir: str = ANCHOR_VAL_DIR,
                        split: str = "test") -> dict:
-    """Value 健康度探针：p1_v3/test 独立留出集（9,381 条官方客观标签）。
+    """Value 健康度探针：``{ANCHOR_VAL_DIR}/test`` 独立留出集（9,381 条官方客观标签）。
 
-    指标口径 = 平衡准确率（主）+ MAE + 预测分布 + 塌缩告警。理由：该集和棋占 54%，
-    恒定预测单一类别的 MAE 仅约 0.50，单看 MAE 无法识别塌缩（实测全 Loss 塌缩模型
-    MAE=0.502 < 0.55 阈值）。
+    指标口径 = 平衡准确率（主）+ MAE + 预测分布 + 塌缩告警。理由：该集和棋占 54.8%，
+    恒定预测单一类别的 MAE 仅约 0.45，单看 MAE 无法识别塌缩。
+    ⚠️ 探针集自 2026-09-18 起为 **p1_v5/test**（颜色参考系标签）。旧集 p1_v3/test
+    的标签有一半对局反向，会把健康头判成不达标、把"背下反转标签"的模型判成达标。
     """
     from .train_value_distill import evaluate_value_health
     d = _load_anchor_p1(p1_dir, split)
@@ -465,13 +549,46 @@ def probe_value_health(net: JunqiNet, device: str, p1_dir: str = ANCHOR_VAL_DIR,
 
 
 def value_acceptance(health: dict) -> Tuple[bool, str]:
-    """Value 验收判定：平衡准确率 + MAE 双达标（设计依据见探针注释）。"""
+    """Value 验收判定：平衡准确率 + MAE + 胜负 AUC 三达标且无塌缩。
+
+    `auc` 缺失按 0.0 处理（= 未证明，判不达标），避免旧式 stub 静默放行 ——
+    方向反转的 Value 头正是靠这条被拦住的。
+    """
+    auc = float(health.get("auc", 0.0) or 0.0)
     ok = (health["balanced_acc"] >= VALUE_ACCEPT_BALANCED_ACC
-          and health["mae"] < VALUE_ACCEPT_MAE and not health["collapse_warning"])
+          and health["mae"] < VALUE_ACCEPT_MAE
+          and auc >= VALUE_ACCEPT_AUC
+          and not health["collapse_warning"])
     detail = (f"平衡acc={health['balanced_acc']:.3f} (线 {VALUE_ACCEPT_BALANCED_ACC})，"
               f"MAE={health['mae']:.3f} (线 {VALUE_ACCEPT_MAE})，"
+              f"AUC={auc:.3f} (线 {VALUE_ACCEPT_AUC})，"
               f"塌缩={health['collapse_warning']}")
     return ok, detail
+
+
+def resign_safety(health: dict) -> Tuple[bool, str]:
+    """认输安全性判定（与 `value_acceptance` **解耦**：默认不参与基座达标判定）。
+
+    依据 `health["resign"]`（由 `evaluate_value_health` 忠实模拟 ResignTracker 得到）：
+    触发精度 ≥ `VALUE_RESIGN_MIN_PRECISION`、砍掉的 plies 占比 ≤ `VALUE_RESIGN_MAX_CUT`、
+    且**必须真的会触发**（永不触发意味着自博弈回到判和主导、z=0 样本无信号）。
+    """
+    r = health.get("resign")
+    if not r:
+        return False, "无认输模拟数据（该探针集未提供 resign 指标）"
+    fired = int(r.get("fired", 0))
+    prec = r.get("precision")
+    cut = float(r.get("cut_share", 0.0))
+    if fired == 0:
+        return False, "永不触发（自博弈会退回判和主导，z=0 无信号）"
+    if prec is None or prec < VALUE_RESIGN_MIN_PRECISION:
+        return False, (f"触发 {fired} 局但精度仅 "
+                       f"{'—' if prec is None else f'{prec * 100:.1f}%'}"
+                       f"（线 {VALUE_RESIGN_MIN_PRECISION * 100:.0f}%）⇒ 误判会写错终局")
+    if cut > VALUE_RESIGN_MAX_CUT:
+        return False, f"砍掉 plies {cut * 100:.1f}%（线 {VALUE_RESIGN_MAX_CUT * 100:.0f}%）"
+    return True, (f"触发 {fired} 局、精度 {prec * 100:.1f}%、"
+                  f"砍 plies {cut * 100:.1f}%")
 
 
 # ------------------------------------------------- 权重热启动与 Worker 载入
@@ -545,6 +662,22 @@ def infer_net_architecture(payload) -> Tuple[int, int, int, int]:
     return in_c, channels, num_blocks, val_out
 
 
+def infer_scalar_skip(payload) -> bool:
+    """payload 是否带"显式标量旁路"（2026-09-18 新增的可选架构）。
+
+    优先取 `net.save()` 写入的 `scalar_skip` 元信息；裸 state_dict 则看有没有
+    `value_scalar.*` 键。**旧检查点没有该字段 ⇒ False ⇒ 结构与历史完全一致**，
+    因此老权重仍可严格加载（这是本开关能安全引入的前提）。
+    """
+    if isinstance(payload, dict):
+        if "scalar_skip" in payload:
+            return bool(payload["scalar_skip"])
+        sd = JunqiNet.unwrap_state_dict(payload)
+        if isinstance(sd, dict):
+            return any(str(k).startswith("value_scalar.") for k in sd)
+    return False
+
+
 def build_opponent_net(payload, device: torch.device | str = "cpu"):
     """自博弈 Worker：由主进程传来的权重 payload 构造对手网络。
 
@@ -554,7 +687,8 @@ def build_opponent_net(payload, device: torch.device | str = "cpu"):
     if payload is None:
         return None
     in_c, channels, num_blocks, val_out = infer_net_architecture(payload)
-    net = JunqiNet(in_channels=in_c, num_blocks=num_blocks, channels=channels)
+    net = JunqiNet(in_channels=in_c, num_blocks=num_blocks, channels=channels,
+                   scalar_skip=infer_scalar_skip(payload))
     if val_out == 1:
         net.value_head[6] = nn.Linear(128, 1)
     if not load_weights_into_net(net, payload, role="对手"):
@@ -564,8 +698,40 @@ def build_opponent_net(payload, device: torch.device | str = "cpu"):
     return net
 
 
+def _build_rl_optimizer(net: JunqiNet, lr: float, weight_decay: float = 1e-4,
+                        freeze_scalar_skip: bool = True) -> torch.optim.Optimizer:
+    """构造 P3 差异化参数组优化器：
+    当模型携带已校准的 17 维全局标量旁路 (`scalar_skip=True`) 时，冻结 `value_scalar` 防漂移，
+    并对空间 `value_head` 施加 0.5× 学习率与 2e-3 强正则，使其稳定充当空间阵型残差。
+    """
+    has_skip = bool(getattr(net, "scalar_skip", False)) and freeze_scalar_skip
+    if not has_skip:
+        for p in net.parameters():
+            p.requires_grad = True
+        return torch.optim.AdamW(
+            [{"params": list(net.parameters()), "lr": lr, "lr_mult": 1.0, "weight_decay": weight_decay}]
+        )
+
+    main_params, val_head_params = [], []
+    for name, p in net.named_parameters():
+        if name.startswith("value_scalar"):
+            p.requires_grad = False
+        elif name.startswith("value_head"):
+            p.requires_grad = True
+            val_head_params.append(p)
+        else:
+            p.requires_grad = True
+            main_params.append(p)
+
+    return torch.optim.AdamW([
+        {"params": main_params, "lr": lr, "lr_mult": 1.0, "weight_decay": weight_decay},
+        {"params": val_head_params, "lr": lr * 0.5, "lr_mult": 0.5, "weight_decay": 2e-3},
+    ])
+
+
 def warmstart_candidate(net: JunqiNet, optimizer, path: str, *, device,
-                        lr: float, weight_decay: float = 1e-4):
+                        lr: float, weight_decay: float = 1e-4,
+                        freeze_scalar_skip: bool = False):
     """训练主循环热启动：把检查点权重载入**已存在**的 net。
 
     返回 (net, optimizer)。主干超参一致时就地载入并返回原对象，保证 optimizer
@@ -574,8 +740,9 @@ def warmstart_candidate(net: JunqiNet, optimizer, path: str, *, device,
     """
     tmp = JunqiNet.load_from_file(path, device=device)
     same_arch = (len(tmp.blocks) == len(net.blocks)
-                 and tmp.in_conv[0].out_channels == net.in_conv[0].out_channels)
-    if same_arch:
+                 and tmp.in_conv[0].out_channels == net.in_conv[0].out_channels
+                 and tmp.scalar_skip == net.scalar_skip)   # 2026-09-18：架构开关也算架构
+    if same_arch and not (tmp.scalar_skip and freeze_scalar_skip):
         missing, unexpected = JunqiNet.load_state_dict_into(net, tmp.state_dict())
         real_missing = [k for k in missing
                         if not k.startswith(TOLERATED_MISSING_PREFIXES)]
@@ -585,32 +752,312 @@ def warmstart_candidate(net: JunqiNet, optimizer, path: str, *, device,
         net.to(device)
         return net, optimizer
 
-    print(f"热启动源 {path} 主干超参不一致（blocks={len(tmp.blocks)}, "
-          f"channels={tmp.in_conv[0].out_channels}），重建候选网络与优化器", flush=True)
-    return tmp, torch.optim.AdamW(tmp.parameters(), lr=lr, weight_decay=weight_decay)
+    print(f"热启动源 {path} 架构配置（blocks={len(tmp.blocks)}, "
+          f"channels={tmp.in_conv[0].out_channels}, scalar_skip={tmp.scalar_skip}, "
+          f"freeze_scalar={freeze_scalar_skip}），构建候选网络与差异化优化器", flush=True)
+    opt = (_build_rl_optimizer(tmp, lr=lr, weight_decay=weight_decay, freeze_scalar_skip=True)
+           if freeze_scalar_skip
+           else torch.optim.AdamW(tmp.parameters(), lr=lr, weight_decay=weight_decay))
+    return tmp, opt
+
+
+# --------------------------------------------------- 热启动基座的"实测"选择（P3 入口）
+#
+# 背景（2026-09-18 定证）：旧逻辑是"候选列表里第一个存在的文件就用"，其依据是
+# train_rl 旧注释里的 **0.735 / 0.288** —— 该数是**跨版本泄漏值**（模型训于 p1_v2，
+# 却在 p1_v3/test 上测）。而 `models/value_distilled_v2.pt` 已于 2026-09-17 21:56
+# 被以新 `bc_best.pt` 为基座重建，诚实 val 平衡准确率只有 **0.3247（低于 1/3 随机）**。
+#
+# 为什么这不是"起点弱一点"而是必须先修：P3 的**认输加速**直接用 Value 头输出判定终局
+# （根 Value <= -0.95 连续 8 次己方回合）。Value 头若无判别力，认输要么永不触发
+# （回到判和主导、z=0 样本无信号），要么乱触发；且已实证认输标签进 Value 会形成
+# 自证回路（首轮 500 局准确率 60% -> 16%）。P3 的两次准入失败（2026-09-01 全预测
+# Draw、Epoch 6 Win 预测为 0）原因都是 Value 头塌缩。
+#
+# 故：基座改为**按同一探针的实测结果**选择，而不是按文件名顺序。
+
+WARMSTART_BASE_CANDIDATES: Tuple[str, ...] = (
+    "models/value_v5_scalar.pt",
+    "models/p3_selfplay_best.pt",
+    "models/dual_distill_v1.pt",
+    "models/seedrun/scalar2027.pt",
+    "models/seedrun/scalar2028.pt",
+    "models/seedrun/scalar2029.pt",
+    "models/bc_v5.pt",
+    "models/bc_v5_value.pt",
+)
+# 顺序 = 血缘可信度（第一优先），不是分数排序。
+#
+# ① `value_v5_scalar.pt`（2026-09-18 第二十六批新增，**首选**）：
+#    = p1_v5 上训练的 BC 主干 + **只训的 17 维公共信息标量旁路**（`--scalar-only`）。
+#    实测（p1_v5/test）：平衡acc **0.4853** / MAE **0.4831** / AUC **0.8207**，无塌缩；
+#    干净子集 AUC **0.9394**（旧基座 0.7863）。**多种子（4 seeds）全部过线**，
+#    均值 0.4971 / 0.4878 / 0.8286 ⇒ 按"≥3 seed 均值"规则**就绪**（余量充足）。
+#    同在 `models/seedrun/scalar2027~2029.pt`（同配方不同种子，作回退与证据）。
+#    参考：纯子力差符号规则 acc 0.4276 / AUC 0.7014 —— 本基座在两项上都明显更强。
+#    ⚠️ 认输区在 −0.95 下**触发 0 局**（安全方向：不会写错终局），故开跑仍建议 `--no-resign`。
+#
+# ② `bc_v5.pt` / `bc_v5_value.pt`（第二十四批）：主干只在 p1_v5/train 上训练过，
+#    但过线余量极小（0.4515，仅 +0.0015 平衡acc），多种子复测 5 个 seed 仅 1 个过线
+#    ⇒ 仅作回退。
+#
+# ③ 旧血统（p1_v2 等）的模型**不在本表**，见 `WARMSTART_LEGACY_PROBE_INVALID`。
+# 顺序 = 血缘可信度（第一优先），不是分数排序（跨候选比分会选中血缘虚高的模型）。
+# 为什么 `bc_v5.pt` 排第一（2026-09-18，新验收集 p1_v5 上线后重排）：
+#   它是**标准流程**在修正后数据上的产物 ——
+#   `python -m junqi train_bc --train-npz datasets/p1_v5/train.npz
+#    --val-npz datasets/p1_v5/val.npz --out models/bc_v5.pt`（默认 select_metric=policy_top1），
+#   主干只在 p1_v5/train 上训练过 ⇒ p1_v5/val 与 p1_v5/test 对它是**双重留出**，
+#   验收数字无血缘混淆。实测（真实探针，p1_v5/test）：平衡acc **0.4515**（线 0.45）、
+#   MAE **0.5177**（线 0.55）、AUC **0.7190**（线 0.70）、无塌缩 ⇒ **达标**。
+# 其余候选的注意点：
+#   · `bc_v5_value.pt`：同一次训练但按 Value 平衡acc 选（epoch 7）⇒ test acc 更高
+#     (0.4578) 而 MAE 0.5733 **超线**，故排在后面；
+#   · `value_v5_head_*.pt`：Value 头在 p1_v5 上重训，但**主干**来自旧语料
+#     （bc_best / best），对 p1_v5/test 的 96 局有不同程度的"见过" ⇒ 分数含血缘虚高。
+#     尤其 `value_v5_head_best.pt` 的主干（p1_v2 血统）在本测试集上策略 Top1 虚高到
+#     52.90%，而没见过的 `bc_best`/`bc_v5` 只有 24.90%/27.23%。
+#     ⚠️ 它们只是"过线"的回退候选，不要据其分数认为棋力更强。
+
+# ⚠️ 探针结果对这些模型**无效**，故不进入自动候选表。三组独立证据：
+#
+# 1) `models/best.pt`（p1_v2 血统）：本探针集 `p1_v3/test` 与其训练语料**状态级重叠
+#    83.3%**（同一批 1072 局 `.sav` 反复重导出）。实测：三个 p1_v3 血统候选在探针上
+#    为 0.361 / 0.318 / 0.354，而 p1_v2 血统的 `models/best.pt` 却是 **0.735 / 0.288**
+#    —— 与旧注释那句"实测 0.735 / 0.288"**逐位吻合**，正是那次污染测量。
+#
+# 2) `models_b3/*`、`models_b3opp/*`（2026-09-18 定证）：其 `candidate_latest.pt` 探针
+#    0.6232 / 0.6080 看似达标，但**参数逐位比较**证明主干 + 策略头 + aux_head 与
+#    `models/best.pt` **完全相同**（51/58 张量逐位相等，仅 value_head 不同），
+#    即 Value 头拟合在一份 **p1_v2 血统主干**上。血统链已闭环：运行日志
+#    （`reports/trainrl_b3_adaptive.log:7` 等）记录"从 value_distilled_v2.pt 热启动"，
+#    而 09-14 当时该文件就是 p1_v2 血统那份（`value_distilled_v2_legacy_20260913.pt`
+#    与 `best.pt` **106/106 张量逐位相同**），09-17 才被覆盖。
+#
+# 3) 🔴 **根因已定位并修复（2026-09-18 第二轮）**：上面 ①② 说的"探针虚高"背后是
+#    一个**标签参考系 bug**，不是模型问题 —— `junqi/dataset.py` 旧实现写的是
+#    `val_class = 0 if final_winner == st.turn else 2`，把 `list.cfg` 的 P1/P2 索引
+#    直接与**引擎座位号**比较；而引擎恒从 seat 0 起走、`state.apply` 的"首翻定色"
+#    让 seat 0 ≡ **该文件先手方**，故约一半对局的标签整体写反。
+#    定证（`scratch/p3_label_frame_decision.py`，用"前 6 行公开状态哈希序列"把 npz 局段
+#    精确配回 .sav 文件 —— 注意 split_files 的**顺序**与 npz 行顺序不同，按文件名顺序
+#    硬配会得到错误结论；对照 4 种候选参考系）：
+#      按颜色（P1≡码段1-12='r'）⇒ test/val/train 子力方向 AUC 0.7602/0.8501/0.7820，
+#                                 与引擎自身终局判定 **63/63** 一致；
+#      按座位号（旧实现）      ⇒ 0.2946/0.5675/0.5396，仅 34/63 一致。
+#    修复后重导出 `datasets/p1_v5`（同一批 96 局冻结 test，leak_free），纯子力差特征
+#    在本验收集上 AUC = **0.7605**（旧集 0.2946 反转）。
+#
+#    在**修正后的** p1_v5/test 上，本表 7 个模型与其它旧候选**依然全部不达标**
+#    （多数栽在 MAE 或 AUC 线上：`best.pt` 0.4972 acc / MAE 0.6051 / AUC 0.4374），
+#    故"不得进自动候选表"的结论不变 —— 但理由从"探针不可信"变成"探针可信，
+#    它们确实不健康"。
+#
+# ⇒ 结论：这些模型只能 `--base` 显式指定（会给旧血统告警）。
+WARMSTART_LEGACY_PROBE_INVALID: Tuple[str, ...] = (
+    "models/best.pt",
+    "models_b3/candidate_latest.pt",
+    "models_b3/_candidate_gate.pt",
+    "models_b3/best.pt",
+    "models_b3opp/candidate_latest.pt",
+    "models_b3opp/_candidate_gate.pt",
+    "models_b3opp/best.pt",
+)
+
+
+def select_warmstart_base(candidates, probe, *, require_healthy: bool = False,
+                          require_resign_safe: bool = False):
+    """按**实测** Value 健康度在候选基座中选一个。
+
+    `probe(path) -> dict | None`：None 表示该文件不可加载；否则须含
+    `balanced_acc` / `mae` / `collapse_warning` / `accepted` / `detail`。
+    真实实现由 `_probe_base_value_health` 提供，单测注入 stub 即可离线验证。
+
+    选取策略：按 `candidates` 顺序逐个实测，**首个达标者即采用并提前退出**
+    （探针要跑 9,381 条留出样本，提前退出是必要的成本控制；顺序即优先级，
+    故意把"蒸馏产物"排在"BC 裸模型"之前）。
+
+    ⚠️ **为什么"无达标者"时按顺序取第一个，而不是取准确率最高的那个**：
+    跨候选按分数排序在本工程历史上被**血缘混淆**反复坑过：某个候选的主干若在
+    评测集所属的对局上训练过（各版本语料都由同一批 1072 局 `.sav` 重导出，
+    只是切分不同），它的分数会系统性虚高。实测（2026-09-18）：`best.pt` 血统的
+    主干在 p1_v5/test 上策略 Top1 虚高到 52.90%，而从未见过这批对局的
+    `bc_best`/`bc_v5` 只有 24.90%/27.23%。
+    故：**只用逐候选的通过/不通过判定，不用跨候选的准确率排序**；
+    候选表的顺序编码"血缘可信度"（主干只在当前验收集训练集上训过的排最前）。
+
+    若无达标者：`require_healthy=True` 时抛 `RuntimeError`；否则退化为
+    "顺序上第一个可加载的候选"，并把该退化事实写进返回的 report
+    （调用方负责强告警）。
+
+    返回 `(chosen_path | None, report)`。report 每项含 `exists` / `skipped` /
+    `accepted` / `balanced_acc` / `mae` / `collapse_warning`，
+    未探到的候选标 `skipped=True`（提前退出的那些），便于打印对照表与事后审计。
+    """
+    report: List[Dict[str, Any]] = []
+    first_usable: Optional[str] = None
+
+    for idx, path in enumerate(candidates):
+        if not os.path.exists(path):
+            report.append({"path": path, "exists": False, "skipped": True})
+            continue
+
+        health = probe(path)
+        if health is None:
+            report.append({"path": path, "exists": True, "skipped": False,
+                           "accepted": False, "error": "无法加载"})
+            continue
+
+        row = {
+            "path": path,
+            "exists": True,
+            "skipped": False,
+            "accepted": bool(health.get("accepted")),
+            "balanced_acc": float(health.get("balanced_acc", 0.0)),
+            "mae": float(health.get("mae", float("inf"))),
+            "auc": float(health.get("auc", 0.0) or 0.0),
+            "collapse_warning": bool(health.get("collapse_warning")),
+            "resign": health.get("resign"),
+            "resign_safe": health.get("resign_safe"),
+            "resign_detail": str(health.get("resign_detail", "")),
+            "detail": str(health.get("detail", "")),
+        }
+        # 硬门槛开启时，"达标"含认输安全（默认不含：见 VALUE_RESIGN_MIN_PRECISION 注释）
+        row["accepted"] = bool(row["accepted"]) and (
+            bool(row.get("resign_safe")) if require_resign_safe else True)
+        report.append(row)
+
+        if row["accepted"]:
+            # 提前退出，但**仍把未探候选记为 skipped**：否则 report 会缺行，
+            # 打印出来的对照表看起来像"候选表就这么短"，掩盖了被省略的条目。
+            for rest in candidates[idx + 1:]:
+                report.append({"path": rest, "exists": os.path.exists(rest),
+                               "skipped": True})
+            _print_warmstart_report(report, len(candidates))
+            return path, report
+
+        if first_usable is None:
+            first_usable = path
+
+    _print_warmstart_report(report, len(candidates))
+
+    if first_usable is None:
+        msg = ("无任何可用的热启动基座（候选文件都不存在或均无法加载）。"
+               "请先运行 distill_value 或提供 --base。")
+        if require_healthy:
+            raise RuntimeError(msg)
+        print(f"⚠️ {msg}", flush=True)
+        return None, report
+
+    if require_healthy:
+        raise RuntimeError(
+            f"--require-healthy-base 已开启，但没有基座通过 Value 验收"
+            f"（线：平衡acc ≥ {VALUE_ACCEPT_BALANCED_ACC}、MAE < {VALUE_ACCEPT_MAE}、"
+            f"AUC ≥ {VALUE_ACCEPT_AUC}、无塌缩"
+            + (f"、且认输精度 ≥ {VALUE_RESIGN_MIN_PRECISION}" if require_resign_safe
+               else "") + f"）。"
+            f"已探候选均未达标，顺序上第一个可用者为 {first_usable}。"
+            f"\nℹ️ 验收集自 2026-09-18 起为 {ANCHOR_VAL_DIR}/test（颜色参考系标签）。"
+            f"若候选表里的新基座也全部不达标，可用同一命令重建一个：\n"
+            f"  python -m junqi train_bc --train-npz {ANCHOR_VAL_DIR}/train.npz "
+            f"--val-npz {ANCHOR_VAL_DIR}/val.npz --out <新基座>.pt "
+            f"--select-metric value_balacc\n"
+            f"确需强行走旧基座时，用 --base 显式指定并自行承担风险。")
+    return first_usable, report
+
+
+def _print_warmstart_report(report: List[Dict[str, Any]], total: int) -> None:
+    """打印基座候选的实测对照表（不判定，只呈现证据）。"""
+    print(f"热启动基座实测对照（Value 探针 = {ANCHOR_VAL_DIR}/test 独立留出集）：", flush=True)
+    for row in report:
+        if row.get("skipped"):
+            state = "未探测（已提前退出）" if row.get("exists") else "文件不存在"
+        elif row.get("error"):
+            state = f"❌ {row['error']}"
+        else:
+            mark = "✅达标" if row.get("accepted") else "❌未达标"
+            state = (f"{mark} 平衡acc={row['balanced_acc']:.3f} "
+                     f"MAE={row['mae']:.3f} "
+                     f"AUC={float(row.get('auc') or 0.0):.3f} "
+                     f"塌缩={row['collapse_warning']}")
+            r = row.get("resign")
+            if isinstance(r, dict):
+                prec = r.get("precision")
+                state += (f" | 认输: 触发 {r.get('fired', 0)} 局 "
+                          f"精度 {'—' if prec is None else f'{prec * 100:.0f}%'}"
+                          f"{'✅安全' if row.get('resign_safe') else ' ⚠️不安全'}")
+        print(f"    {row['path']:38s} {state}", flush=True)
+    probed = sum(1 for r in report if not r.get("skipped"))
+    if probed < total:
+        print(f"    （提前退出：已探 {probed}/{total}，其余未探）", flush=True)
+
+
+def _probe_base_value_health(path: str, device: str) -> Optional[dict]:
+    """实测某候选基座的 Value 健康度。
+
+    **在独立的新网络实例上探测**，绝不触碰训练主循环正在用的 net/optimizer
+    —— R1 的教训是"重新绑定 net 会让 optimizer 脱钩、权重零更新"。
+
+    任何异常都吞掉并返回 None（由调用方标记该候选不可用），**不让一个坏文件炸掉
+    整个训练启动**。这里刻意捕获宽泛的 `Exception`：损坏/异构的 `.pt`
+    可以抛出任意类型（实测 `_pickle.UnpicklingError`、`EOFError`、
+    `RuntimeError`、`zipfile.BadZipFile` 都会出现），逐个列举必然漏。
+    `Exception` 不含 `KeyboardInterrupt`/`SystemExit`，故不会吞掉中断。
+    """
+    try:
+        scratch = JunqiNet.load_from_file(path, device=device)
+        scratch.eval()
+        with torch.no_grad():
+            health = probe_value_health(scratch, device)
+    except Exception as exc:            # noqa: BLE001 —— 边界处刻意兜底，理由见上
+        print(f"⚠️ [基座探测] {path} 不可用：{type(exc).__name__}: {exc}", flush=True)
+        return None
+
+    ok, detail = value_acceptance(health)
+    r_ok, r_detail = resign_safety(health)
+    out = dict(health)
+    out["accepted"] = ok
+    out["detail"] = detail
+    out["resign_safe"] = r_ok
+    out["resign_detail"] = r_detail
+    return out
 
 
 # ------------------------------------------------------------- 模块级多进程 Worker
 
 def _selfplay_worker_chunk(job_args):
     """子进程任务：执行 n_games 局自对弈（支持残局课程采样、中盘注入与多样化对手池）。
-    P0 修复（§3.1.5）：子进程内所有随机源由 base_seed 统一派生。"""
+    P0 修复（§3.1.5）：子进程内所有随机源由 base_seed 统一派生。
+
+    P3/B1（2026-09-18）：`opp_net_tag` 把"best 对手"区分为 `best_released`
+    （等于已发布的 best.pt）与 `best_snapshot`（池内历史快照）。P4.4 的
+    "真实对手多样性"门槛要求日志能证明实际占比，且需知道 best 里有多少是
+    历史快照（对手结构去近亲繁殖的量化依据）。5 类主键保持不变，
+    两个子类只是**额外**计数，不改变抽签。
+    """
     (net_dict, opp_net_dict, n_games, sims, c_puct, device_str,
-     base_seed, cur_prob, mid_prob, resign_enabled, opp_mix) = job_args
+     base_seed, cur_prob, mid_prob, resign_enabled, opp_mix,
+     mcts_batch_size, opp_net_tag) = job_args
+    torch.set_num_threads(1)
     random.seed(base_seed)
     np.random.seed(base_seed % (2 ** 32))
     torch.manual_seed(base_seed % (2 ** 31))
     device = torch.device(device_str)
 
-    # P0 修复（R2）：候选权重同样过一遍规范化载入，缺键即 fail fast，
-    # 避免"看似在训练、实际随机初始化"的静默失败。
-    net0 = build_opponent_net(net_dict, device)
-    if net0 is None:
-        raise RuntimeError("自博弈 Worker 无法载入候选网络权重，终止该 worker")
+    # 支持单卡集中推理槽位代理（int 槽位号 -> RemoteJunqiNet）与常规字典载入双模式
+    if isinstance(net_dict, int):
+        from .gpu_infer_server import RemoteJunqiNet
+        net0 = RemoteJunqiNet(slot_id=net_dict)
+    else:
+        net0 = build_opponent_net(net_dict, device)
+        if net0 is None:
+            raise RuntimeError("自博弈 Worker 无法载入候选网络权重，终止该 worker")
 
-    # P0 修复（R2）：对手过去全部命中失败分支 → net1 实为随机网络。
-    # 现在载入失败一律返回 None，由 opponent_type_for 回落到其它对手。
-    net1 = build_opponent_net(opp_net_dict, device)
+    if isinstance(opp_net_dict, int):
+        from .gpu_infer_server import RemoteJunqiNet
+        net1 = RemoteJunqiNet(slot_id=opp_net_dict) if opp_net_dict >= 0 else None
+    else:
+        net1 = build_opponent_net(opp_net_dict, device)
 
     all_p_samples = []
     all_v_samples = []
@@ -638,13 +1085,20 @@ def _selfplay_worker_chunk(job_args):
             from .selfplay import RandomStrategy
             opp_strat = RandomStrategy()
         opp_counter[opp_type] += 1
+        if opp_type == "best":
+            opp_counter[opp_net_tag] += 1      # best_released / best_snapshot（P3/B1）
 
+        # P3 手术 1：仅在同水平对称博弈（mirror / best）中采集无偏终局 Value 样本；
+        # 非对称外部陪练局（expert / greedy / random）只采集 MCTS 策略样本，杜绝弱学生输给强专家导致优势盘面被标负！
+        collect_val = opp_type in ("mirror", "best")
         p_samples, v_samples, pub_v_samples, game_record = play_selfplay_game(
             net0, net1=target_net1, opp_strategy=opp_strat,
             sims=sims, c_puct=c_puct, device=device_str,
             cfg=GENERATION_CFG,
             seed=seed, curriculum_prob=cur_prob, midgame_prob=mid_prob,
-            resign_enabled=resign_enabled
+            resign_enabled=resign_enabled,
+            mcts_batch_size=mcts_batch_size,
+            collect_value=collect_val,
         )
         all_p_samples.extend(p_samples)
         all_v_samples.extend(v_samples)
@@ -705,7 +1159,8 @@ def decide_promotion(stage_stats: Dict[str, dict],
                      min_stage_score: float = 0.30,
                      ref_score: Optional[float] = None,
                      prev_ref_score: Optional[float] = None,
-                     strict_stages: bool = False) -> Tuple[bool, str]:
+                     strict_stages: bool = False,
+                     value_health: Optional[dict] = None) -> Tuple[bool, str]:
     """晋升判定（纯函数，可单测）。stage_stats: {阶段名: {wins,draws,losses,reasons}}，
     必须含 "overall"。晋升条件（全部满足）：
       1. 整体得分 ≥0.5 且“不败率（胜+和）”Wilson 下界 ≥0.5（整体不显著退化）；
@@ -719,6 +1174,10 @@ def decide_promotion(stage_stats: Dict[str, dict],
     overall = stage_stats.get("overall")
     if not overall:
         return False, "缺少 overall 统计"
+    if value_health is not None:
+        v_ok, v_detail = value_acceptance(value_health)
+        if not v_ok:
+            return False, f"Value 健康度硬门槛否决（{v_detail}）"
     _skip = {"overall", "ref_vs_search2"}
     o_score, o_n = _stage_score(overall)
     nonloss_lower = wilson_lower_bound(overall["wins"] + overall["draws"], o_n)
@@ -759,14 +1218,15 @@ def decide_promotion(stage_stats: Dict[str, dict],
 def inloop_gate_decision(stage_stats: Dict[str, dict],
                          inloop_gate_promote: bool = False,
                          ref_score: Optional[float] = None,
-                         prev_ref_score: Optional[float] = None) -> Tuple[bool, str]:
+                         prev_ref_score: Optional[float] = None,
+                         value_health: Optional[dict] = None) -> Tuple[bool, str]:
     """轮内门控晋级判定（纯函数，可单测）。
 
     批次 1b（2026-09-14）默认行为：**只记录、不判定**。理由——轮内门控 n=16 时
     "整体得分 Wilson 下界 > 0.5" 需要得分率 ≥0.75（约 +191 Elo）才有显著性，
     对每轮 +10~30 Elo 的真实进步完全无功效，据此晋升等于用噪声改发布模型。
-    正式晋级协议：`python -m junqi gate --model-a <候选> --model-b models/best.pt     --seeds 100 --promote-to-best`（配对同牌 + Wilson + 三元 SPRT，n=200）。
-    回滚：inloop_gate_promote=True 恢复旧行为。
+    正式晋级协议：`python -m junqi gate --model-a <候选> --model-b models/best.pt --seeds 100 --promote-to-best`（配对同牌 + Wilson + 三元 SPRT，n=200）。
+    回滚：inloop_gate_promote=True 恢复旧行为（同时强制接入 Value 健康度否决门）。
     """
     if not inloop_gate_promote:
         ov = stage_stats.get("overall") or {}
@@ -774,7 +1234,99 @@ def inloop_gate_decision(stage_stats: Dict[str, dict],
         return False, (f"轮内门控仅记录（n={n}，无统计功效）；"
                        f"晋升须经正式 SPRT 门控 --promote-to-best")
     return decide_promotion(stage_stats, ref_score=ref_score,
-                            prev_ref_score=prev_ref_score)
+                            prev_ref_score=prev_ref_score,
+                            value_health=value_health)
+
+
+def check_circuit_breaker(
+    *,
+    loss_vals: Tuple[float, ...],
+    reason_mix: Dict[str, float],
+    decisive_games: int,
+    n_games: int,
+    mix_dev_pp: Dict[str, float],
+    health: Dict[str, Any],
+    baseline_health: Optional[Dict[str, Any]] = None,
+    prev_state: Optional[Dict[str, Any]] = None,
+) -> Tuple[bool, List[str], List[str], Dict[str, Any]]:
+    """P4.4 长期挂机训练自动熔断纯判定函数（对齐 docs/05-ExecutionPlans/P4_EXECUTION_PLAN.md 熔断表）。
+
+    返回: `(tripped, triggers, warnings, next_state)`
+    监控 7 项指标：
+      1. 工程正确性：Loss 含 NaN / Inf 立即熔断；
+      2. repetition 占比：单轮 >=5% 告警；单轮 >=10% 或连续两轮 >=5% 熔断；
+      3. Value 单类预测占比：>=80% 告警；>=90% 熔断；
+      4. Value MAE 恶化（相对启动基线）：上升 >0.02 告警；上升 >0.05 熔断；
+      5. Value 平衡准确率退化（相对启动基线）：下降 >2pp 告警；下降 >5pp 熔断；
+      6. Win/Loss 学习信号：单轮决胜局=0 告警；连续两轮决胜局=0 熔断；
+      7. 对手实际占比偏差：>5pp 告警；大样本轮次（n_games>=120）>10pp（小样本自适应 3σ 容差）熔断。
+    """
+    triggers: List[str] = []
+    warnings: List[str] = []
+    prev = prev_state or {}
+
+    if any(not math.isfinite(float(v)) for v in loss_vals):
+        triggers.append(f"工程异常：训练损失出现非有限值 {loss_vals}")
+
+    rep_rate = float(reason_mix.get("repetition", 0.0))
+    prev_rep_high = bool(prev.get("rep_ge_5pct", False))
+    if rep_rate >= 0.10:
+        triggers.append(f"循环判和率单轮超限 ({rep_rate:.1%} >= 10.0%)")
+    elif rep_rate >= 0.05 and prev_rep_high:
+        triggers.append(f"循环判和率连续两轮 >= 5.0% (本轮 {rep_rate:.1%})")
+    elif rep_rate >= 0.05:
+        warnings.append(f"循环判和率告警 ({rep_rate:.1%} >= 5.0%)")
+
+    pred_counts = health.get("pred_counts") or {}
+    tot_preds = sum(int(v) for v in pred_counts.values())
+    max_prop = float(health.get("max_pred_prop", 0.0))
+    if tot_preds > 0 and max_prop <= 0.0:
+        max_prop = max(int(v) for v in pred_counts.values()) / float(tot_preds)
+    if max_prop >= 0.90:
+        triggers.append(f"Value 严重单类塌缩 (最大类占比 {max_prop:.1%} >= 90.0%)")
+    elif max_prop >= 0.80:
+        warnings.append(f"Value 单类偏置告警 (最大类占比 {max_prop:.1%} >= 80.0%)")
+
+    if baseline_health:
+        base_mae = float(baseline_health.get("mae", 0.0))
+        cur_mae = float(health.get("mae", 0.0))
+        if base_mae > 0.0:
+            mae_rise = cur_mae - base_mae
+            if mae_rise > 0.05:
+                triggers.append(f"Value MAE 相对启动基线恶化超限 (+{mae_rise:.4f} > 0.05, 当前 {cur_mae:.4f})")
+            elif mae_rise > 0.02:
+                warnings.append(f"Value MAE 相对启动基线上升告警 (+{mae_rise:.4f} > 0.02)")
+
+        base_acc = float(baseline_health.get("balanced_acc", 0.0))
+        cur_acc = float(health.get("balanced_acc", 0.0))
+        if base_acc > 0.0:
+            acc_drop = base_acc - cur_acc
+            if acc_drop > 0.05:
+                triggers.append(f"Value 平衡准确率相对启动基线下降超限 (-{acc_drop * 100:.2f}pp > 5.0pp)")
+            elif acc_drop > 0.02:
+                warnings.append(f"Value 平衡准确率下降告警 (-{acc_drop * 100:.2f}pp > 2.0pp)")
+
+    prev_zero_decisive = bool(prev.get("zero_decisive", False))
+    if decisive_games <= 0 and prev_zero_decisive:
+        triggers.append("连续两轮无任何胜负决胜局（Win/Loss 学习信号断绝）")
+    elif decisive_games <= 0:
+        warnings.append("本轮无胜负决胜局（decisive_games=0）")
+
+    if mix_dev_pp:
+        max_dev = max(abs(float(v)) for v in mix_dev_pp.values())
+        # 正式长挂机（n>=120）按严格 10pp 熔断；小样本短轮叠加二项分布 3σ 容差防随机抖动误杀
+        eff_n = max(1, int(n_games))
+        trip_tol = 10.0 if eff_n >= 120 else max(10.0, 100.0 * 3.0 * math.sqrt(0.21 / eff_n))
+        if max_dev > trip_tol:
+            triggers.append(f"对手实际占比偏差超限 (最大偏差 {max_dev:.1f}pp > {trip_tol:.1f}pp)")
+        elif max_dev > 5.0:
+            warnings.append(f"对手实际占比轻微偏差 (最大偏差 {max_dev:.1f}pp > 5.0pp)")
+
+    next_state = {
+        "rep_ge_5pct": rep_rate >= 0.05,
+        "zero_decisive": decisive_games <= 0,
+    }
+    return bool(triggers), triggers, warnings, next_state
 
 
 def _tally_from_report(rep: dict) -> dict:
@@ -818,7 +1370,8 @@ def evaluate_gate(candidate_pt: str, best_pt: str, sims: int,
             continue
         # 每个种子一副牌：run_gate 内部对该种子跑先后手两局（真配对）
         seeds = [seed + i for i in range(len(jsons))]
-        rep = run_gate(spec, spec, seeds=seeds, workers=workers,
+        eff_w = min(workers, max(1, len(seeds) * 2))
+        rep = run_gate(spec, spec, seeds=seeds, workers=eff_w,
                        model_a=candidate_pt, model_b=best_pt,
                        init_states=jsons, device=device)
         stage_stats[name] = _tally_from_report(rep)
@@ -899,7 +1452,8 @@ def should_save_buffer(epoch: int, end_epoch_exclusive: int,
 def save_checkpoint(path: str, net: JunqiNet, optimizer, epoch: int, elo: float,
                     main_rng: random.Random,
                     buffer: Optional[StratifiedReplayBuffer] = None,
-                    save_buffer: bool = True):
+                    save_buffer: bool = True,
+                    anchor_elo: float = 1500.0):
     """完整检查点：网络 + 优化器 + 随机源状态 + 元数据 + （可选）经验池样本。
 
     P3 修订（审查 P1，2026-09-15）：经验池 pickle 实测约 3.8 GB/份，过去每轮
@@ -911,6 +1465,7 @@ def save_checkpoint(path: str, net: JunqiNet, optimizer, epoch: int, elo: float,
         "optimizer": optimizer.state_dict(),
         "epoch": epoch,
         "elo": elo,
+        "anchor_elo": float(anchor_elo),
         "python_rng_state": main_rng.getstate(),
         "torch_rng_state": torch.get_rng_state(),
         "buffer_stats": buffer.stats() if buffer is not None else None,
@@ -919,6 +1474,9 @@ def save_checkpoint(path: str, net: JunqiNet, optimizer, epoch: int, elo: float,
         "in_channels": net.in_channels,
         "num_blocks": len(net.blocks),
         "channels": net.in_conv[0].out_channels,
+        # 2026-09-18：架构开关必须落盘，否则带标量旁路的网络在重载时会被静默降级
+        # （value_scalar.* 变成 missing key，等于丢掉整条价值旁路）。
+        "scalar_skip": bool(getattr(net, "scalar_skip", False)),
     }
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     torch.save(payload, path + ".tmp")
@@ -932,9 +1490,21 @@ def load_checkpoint(path: str, net: JunqiNet,
                     optimizer=None, device: str = "cpu",
                     buffer: Optional[StratifiedReplayBuffer] = None) -> dict:
     """加载完整检查点（自产可信文件，含随机源状态故用完整反序列化）。
-    strict=False：兼容 S2 前的旧检查点（无 aux_head 键）。"""
+    strict=False：兼容 S2 前的旧检查点（无 aux_head 键），并自动补齐 scalar_skip 旁路结构。"""
     ckpt = torch.load(path, map_location=device, weights_only=False)
-    net.load_state_dict(ckpt["net"], strict=False)
+    want_skip = infer_scalar_skip(ckpt)
+    if want_skip and not getattr(net, "scalar_skip", False):
+        from .net import SCALAR_DIM
+        net.scalar_skip = True
+        net.value_scalar = nn.Sequential(
+            nn.Linear(SCALAR_DIM, 32),
+            nn.ReLU(),
+            nn.Linear(32, 3),
+        ).to(device)
+    missing, _unexp = net.load_state_dict(ckpt["net"], strict=False)
+    real_missing = [k for k in missing if not k.startswith(TOLERATED_MISSING_PREFIXES)]
+    if real_missing:
+        raise RuntimeError(f"检查点恢复缺失关键参数: {real_missing[:5]}")
     if optimizer is not None and ckpt.get("optimizer") is not None:
         optimizer.load_state_dict(ckpt["optimizer"])
     if buffer is not None:
@@ -972,7 +1542,9 @@ def play_selfplay_game(net0: JunqiNet, net1: Optional[JunqiNet] = None,
                        resign_threshold: float = -0.95,
                        resign_consecutive: int = 8,
                        resign_min_ply: int = 40,
-                       quiet_tail_cutoff: int = QUIET_TAIL_CUTOFF) -> Tuple[List, List, List, dict]:
+                       quiet_tail_cutoff: int = QUIET_TAIL_CUTOFF,
+                       mcts_batch_size: int = 1,
+                       collect_value: bool = True) -> Tuple[List, List, List, dict]:
     """执行一局自对弈（支持混合对手、课程采样与认输加速），返回
     (policy_samples, value_samples, public_value_samples, game_record)。
     - curriculum_prob > 0 时按概率从残局生成器开始对弈；S2 决胜课程：
@@ -1022,8 +1594,10 @@ def play_selfplay_game(net0: JunqiNet, net1: Optional[JunqiNet] = None,
     else:
         st = deal(rng, cfg)
 
-    mcts0 = MCTS(net0, simulations=sims, c_puct=c_puct, device=device)
-    mcts1 = MCTS(net1 if net1 is not None else net0, simulations=sims, c_puct=c_puct, device=device)
+    mcts0 = MCTS(net0, simulations=sims, c_puct=c_puct, device=device,
+                 batch_size=mcts_batch_size)
+    mcts1 = MCTS(net1 if net1 is not None else net0, simulations=sims,
+                 c_puct=c_puct, device=device, batch_size=mcts_batch_size)
 
     root_records = []
     root_value_records = []
@@ -1098,7 +1672,7 @@ def play_selfplay_game(net0: JunqiNet, net1: Optional[JunqiNet] = None,
     # 客观终局，喂给 Value 头会形成"误判->认输->强化误判"的自证回路
     # （2026-09-13 首轮 500 局实证：认输开启时三分类准确率 60%->16%）。
     # Value 头只吃客观终局（困毙/拔旗/真死锁/规则和棋）标签。
-    if resigned_seat is not None:
+    if resigned_seat is not None or not collect_value:
         value_samples = []
         public_value_samples = []
     else:
@@ -1115,21 +1689,34 @@ def play_selfplay_game(net0: JunqiNet, net1: Optional[JunqiNet] = None,
 def train_epoch(net: JunqiNet, buffer: StratifiedReplayBuffer,
                 optimizer: torch.optim.Optimizer,
                 batch_size: int = 128, steps_per_epoch: int = 50,
-                device: str = "cpu") -> Tuple[float, float, float, float]:
+                device: str = "cpu",
+                anchor_net: Optional[JunqiNet] = None,
+                policy_kl_weight: float = 0.0,
+                p1_train_data: Optional[dict] = None,
+                p1_val_mix: float = 0.5,
+                spatial_l2_weight: float = 0.45,
+                value_kl_weight: float = 0.30) -> Tuple[float, float, float, float]:
     """从分层回放池中执行一个 Epoch 的联合优化。
-    返回 (loss, p_loss, v_loss, aux_loss)；S2 新增辅助回归损失（监督 material_diff，
-    目标直接取自编码器通道 25，无需额外存储）与公共/世界双模式 Value 混合采样。"""
-    net.train()
+    P3 手术 1 & 2 增强：
+    1. 支持 `anchor_net` 策略信任域护栏 `policy_kl_weight * KL(anchor || student)`，防止初期冲淡蒸馏战术；
+    2. 支持在每步 Value 批中混入 `p1_val_mix` 比例的 `p1_v5/train` 官方客观终局样本，锚定全局分布；
+    3. 保持冻结 `value_scalar` 参数的 eval/无梯度状态。
+    """
+    nn.Module.train(net, True)
+    if getattr(net, "scalar_skip", False) and not any(p.requires_grad for p in net.value_scalar.parameters()):
+        nn.Module.train(net.value_scalar, False)
+
     total_loss, total_p_loss, total_v_loss, total_aux_loss = 0.0, 0.0, 0.0, 0.0
     actual_steps = 0
+    p1_len = len(p1_train_data["y"]) if (p1_train_data and len(p1_train_data.get("y", ())) > 0) else 0
 
     for _ in range(steps_per_epoch):
         p_batch = buffer.sample_policy_batch(batch_size)
         v_batch = buffer.sample_value_batch(batch_size)
-        if not p_batch or not v_batch:
+        if not p_batch or (not v_batch and p1_len == 0):
             break
 
-        # 1. Policy Forward
+        # 1. Policy Forward + 可选蒸馏基座 KL 信任域护栏
         p_states = torch.from_numpy(np.stack([item[0] for item in p_batch])).float().to(device)
         p_masks = torch.from_numpy(np.stack([item[1] for item in p_batch])).bool().to(device)
         p_targets = torch.from_numpy(np.stack([item[2] for item in p_batch])).float().to(device)
@@ -1139,24 +1726,63 @@ def train_epoch(net: JunqiNet, buffer: StratifiedReplayBuffer,
         log_probs = F.log_softmax(p_logits, dim=-1)
         p_loss = -torch.sum(p_targets * log_probs, dim=-1).mean()
 
-        # 2. Value Forward（S2：forward_with_aux 同步输出辅助回归值）
-        v_states = torch.from_numpy(np.stack([item[0] for item in v_batch])).float().to(device)
-        v_targets = torch.tensor([item[1] for item in v_batch], dtype=torch.long).to(device)
+        if anchor_net is not None and policy_kl_weight > 0.0:
+            with torch.no_grad():
+                ref_logits, _ = anchor_net(p_states, legal_mask=p_masks)
+                ref_probs = F.softmax(ref_logits, dim=-1)
+            kl_guard = (ref_probs * (torch.log(ref_probs.clamp_min(1e-9)) - log_probs)).sum(dim=-1).mean()
+            p_loss = p_loss + float(policy_kl_weight) * kl_guard
+
+        # 2. Value Forward（融合对称自博弈客观样本 + p1_v5/train 官方客观样本）
+        if p1_len > 0 and p1_val_mix > 0.0:
+            n_p1 = int(round(batch_size * min(1.0, float(p1_val_mix)))) if v_batch else batch_size
+            n_sp = max(0, batch_size - n_p1)
+            p1_idx = np.random.randint(0, p1_len, size=max(1, n_p1))
+            xs_parts = [p1_train_data["x"][p1_idx]]
+            ys_parts = [p1_train_data["y"][p1_idx]]
+            if n_sp > 0 and v_batch:
+                sp_sub = v_batch[:n_sp]
+                xs_parts.append(np.stack([item[0] for item in sp_sub]))
+                ys_parts.append(np.array([item[1] for item in sp_sub], dtype=np.int64))
+            v_states = torch.from_numpy(np.concatenate(xs_parts, axis=0)).float().to(device)
+            v_targets = torch.from_numpy(np.concatenate(ys_parts, axis=0)).long().to(device)
+        else:
+            v_states = torch.from_numpy(np.stack([item[0] for item in v_batch])).float().to(device)
+            v_targets = torch.tensor([item[1] for item in v_batch], dtype=torch.long).to(device)
 
         _, v_out, aux_out = net.forward_with_aux(v_states)
         if v_out.shape[-1] == 3:
-            v_loss = F.cross_entropy(v_out, v_targets)
+            if getattr(net, "scalar_skip", False):
+                # 有界空间残差保护：防止线性 value_head 在有限样本硬标签上输出膨胀淹没 value_scalar
+                v_ce = F.cross_entropy(v_out, v_targets, label_smoothing=0.08)
+                v_loss = 0.50 * v_ce
+                if anchor_net is not None and value_kl_weight > 0.0:
+                    with torch.no_grad():
+                        _, ref_v = anchor_net(v_states)
+                        ref_v_probs = F.softmax(ref_v, dim=-1)
+                    v_log_probs = F.log_softmax(v_out, dim=-1)
+                    v_kl = (ref_v_probs * (torch.log(ref_v_probs.clamp_min(1e-9)) - v_log_probs)).sum(dim=-1).mean()
+                    v_loss = v_loss + float(value_kl_weight) * v_kl
+                if spatial_l2_weight > 0.0:
+                    with torch.no_grad():
+                        vs_part = net.value_scalar(state_scalars(net._align_channels(v_states)))
+                    vh_part = v_out - vs_part
+                    v_loss = v_loss + float(spatial_l2_weight) * (vh_part ** 2).mean()
+            else:
+                v_loss = F.cross_entropy(v_out, v_targets)
         else:
             v_scalar = torch.where(v_targets == 0, 1.0, torch.where(v_targets == 2, -1.0, 0.0))
             v_loss = F.mse_loss(v_out.squeeze(-1), v_scalar)
 
         # 3. 辅助回归损失：material_diff 已广播在编码器通道 25，直接读取作监督目标。
-        # 属监督信号而非奖励塑形：不改变终局回报，仅为价值头提供密集锚定。
         aux_targets = v_states[:, 25, 0, 0]
         aux_loss = F.mse_loss(aux_out, aux_targets)
 
         loss = p_loss + v_loss + AUX_LOSS_WEIGHT * aux_loss
         loss.backward()
+        torch.nn.utils.clip_grad_norm_(
+            [p for p in net.parameters() if p.requires_grad], max_norm=3.0
+        )
         optimizer.step()
 
         total_loss += loss.item()
@@ -1189,7 +1815,15 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
                  opp_preset: str = "baseline",
                  inloop_gate_promote: bool = False,
                  buffer_save_every: int = 5,
-                 lr_schedule: str = "constant") -> JunqiNet:
+                 lr_schedule: str = "constant",
+                 base: Optional[str] = None,
+                 require_healthy_base: bool = False,
+                 require_resign_safe: bool = False,
+                 mcts_batch_size: int = 1,
+                 gpu_selfplay: bool = True,
+                 policy_kl_weight: float = 0.20,
+                 gate_sims: Optional[int] = None,
+                 circuit_breaker: bool = True) -> JunqiNet:
     """深度强化学习自对弈训练主闭环（V2.3 + S0/S1/S2 整改）。
 
     candidate/best 分离（§3.1.3）：net 是持续训练的候选模型，门控失败不回滚；
@@ -1199,8 +1833,12 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
     S2：公共模式 Value 样本与世界模式叶子约 1:1 混合；决胜课程与中盘注入；
     温度表上调；辅助回归头监督 material_diff；热启动优先 value_distilled.pt（若存在）。
     P3 修订（2026-09-14，据 docs/SELFPLAY_DATA_QUALITY_EXPERIMENTS_20260914.md 及其验证）：
-    默认学习率降至 1e-4；热启动优先 value_distilled_v2.pt；每轮联合训练后追加
-    "冻结主干、仅训 Value 头"的重锚；Value 验收改用 p1_v3/test 独立留出集的平衡准确率。
+    默认学习率降至 1e-4；每轮联合训练后追加
+    "冻结主干、仅训 Value 头"的重锚；Value 验收改用 p1_v5/test 独立留出集的平衡准确率。
+    P3 入口修复（2026-09-18）：热启动基座**按实测 Value 健康度选择**
+    （`select_warmstart_base` + `--base` / `--require-healthy-base`），
+    不再按文件名顺序取第一个存在的文件 —— 旧顺序的首选文件其选择依据是
+    跨版本泄漏值，且该文件已被重建为诚实值 0.3247（低于 1/3 随机）。
     """
     if device is None:
         device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -1208,11 +1846,16 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
     print(f"计算设备: {device.upper()} | 并发 Workers: {workers} | 随机种子: {seed}")
     print(f"自博弈认输: {'开启 (threshold=-0.95 x8 回合)' if resign_enabled else '关闭（回滚开关，Value 重校准模式）'}")
     print(f"学习率: {lr} | 每轮 Value 重锚: {'开启' if reanchor_enabled else '关闭（--no-reanchor）'}"
-          f" | Value 验收探针: p1_v3/test 平衡准确率 ≥{VALUE_ACCEPT_BALANCED_ACC}")
+          f" | Value 验收探针: {ANCHOR_VAL_DIR}/test 平衡acc ≥{VALUE_ACCEPT_BALANCED_ACC}"
+          f" / MAE <{VALUE_ACCEPT_MAE} / AUC ≥{VALUE_ACCEPT_AUC}")
     if opp_preset not in OPP_MIX_PRESETS:
         raise ValueError(f"未知对手配比预置: {opp_preset}（可选 {sorted(OPP_MIX_PRESETS)}）")
     opp_mix = OPP_MIX_PRESETS[opp_preset]
     print(f"对手配比预置: {opp_preset} -> {opp_mix}")
+    print(f"MCTS 叶子批宽: {mcts_batch_size}"
+          + ("（串行，等价基线）" if mcts_batch_size <= 1
+             else "（波式批处理；batch>1 为近似，见 docs/05-ExecutionPlans/"
+                  "P3_SELFPLAY_UNLOCK_PLAN_2026-09-18.md 的 B2 验收）"))
     print(f"学习率调度: {lr_schedule}" + ("" if lr_schedule == "constant"
           else f"（{lr} -> {lr * LR_FLOOR_RATIO:.2e} 余弦衰减）"))
     print(f"Policy 分桶权重模式: {pool_weights}"
@@ -1240,6 +1883,7 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
     buffer.policy_weight_mode = pool_weights
     start_epoch = 1
     current_elo = 1500.0
+    anchor_elo = 1500.0
     if fresh and os.path.exists(ckpt_path):
         os.remove(ckpt_path)
     bc_path = os.path.join("models", "bc_best.pt")
@@ -1263,57 +1907,123 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
         else:
             print(f"--rebase-baseline 需要 {bc_path}，文件不存在，跳过基线重建")
     if os.path.exists(ckpt_path):
-        # 断点续训：恢复候选权重 + 优化器 + 随机源 + 经验池（§3.1.3）
-        ckpt = load_checkpoint(ckpt_path, net, optimizer, device=device, buffer=buffer)
+        # 断点续训：先按检查点自描述超参（含 scalar_skip）对齐网络与优化器，防止参数组失配崩溃
+        ckpt_peek = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+        ck_in = int(ckpt_peek.get("in_channels", NUM_CHANNELS))
+        ck_blocks = int(ckpt_peek.get("num_blocks", 6))
+        ck_ch = int(ckpt_peek.get("channels", 128))
+        ck_skip = infer_scalar_skip(ckpt_peek)
+        if (ck_in != net.in_channels or ck_blocks != len(net.blocks)
+                or ck_ch != net.in_conv[0].out_channels
+                or ck_skip != getattr(net, "scalar_skip", False)):
+            net = JunqiNet(in_channels=ck_in, num_blocks=ck_blocks,
+                           channels=ck_ch, scalar_skip=ck_skip).to(device)
+            optimizer = _build_rl_optimizer(net, lr=lr, weight_decay=1e-4, freeze_scalar_skip=True)
+        del ckpt_peek
+        try:
+            ckpt = load_checkpoint(ckpt_path, net, optimizer, device=device, buffer=buffer)
+        except ValueError:
+            # 兼容从旧式单参数组检查点无缝切换到差异化冻结参数组
+            ckpt = load_checkpoint(ckpt_path, net, optimizer=None, device=device, buffer=buffer)
+            optimizer = _build_rl_optimizer(net, lr=lr, weight_decay=1e-4, freeze_scalar_skip=True)
         start_epoch = int(ckpt.get("epoch", 0)) + 1
         current_elo = float(ckpt.get("elo", 1500.0))
+        anchor_elo = float(ckpt.get("anchor_elo", 1500.0))
         try:
             main_rng.setstate(ckpt["python_rng_state"])
             torch.set_rng_state(ckpt["torch_rng_state"])
         except (KeyError, TypeError):
             pass
         print(f"已从检查点续训: epoch {start_epoch} 起，Elo={current_elo:.1f}，恢复经验池: {buffer.stats()}")
-    elif (vd_path := next((p for p in ("models/value_distilled_v2.pt",
-                                        "models/value_distilled.pt")
-                           if os.path.exists(p)), None)) is not None:
-        # S2：专家价值蒸馏预热产物优先（价值头已有锚定，避免冷启动塌缩）
-        # P3 修订（2026-09-14）：优先 value_distilled_v2.pt —— 独立留出集（p1_v3/test）
-        # 实测平衡准确率 0.735 / MAE 0.288，而 value_distilled.pt 为 0.318 / 0.599
-        # （84% 预测画和棋的塌缩头）。旧接线只认 value_distilled.pt。
-        print(f"无检查点，从价值蒸馏模型热启动候选: {vd_path}")
-        # P0 修复（R1）：就地载入，禁止重新绑定 net，否则 optimizer 脱钩
-        net, optimizer = warmstart_candidate(net, optimizer, vd_path,
-                                             device=device, lr=lr, weight_decay=1e-4)
-        if not os.path.exists(best_path):
-            net.save(best_path)
-    elif os.path.exists(bc_path):
-        # S0：热启动优先 bc_best（策略头可用），避免继承旧缺陷 best.pt 的塌缩权重；
-        # 发布基线保持既有 best.pt，仅在晋升时更新。
-        print(f"无检查点，从行为克隆模型热启动候选: {bc_path}")
-        # S2 提示：BC 价值头未校准（靶场开局 MAE≈1.0），直接自对弈初期会变弱；
-        # 建议先跑 `python -m junqi distill_value` 生成 value_distilled.pt 再训练。
-        if not os.path.exists(os.path.join("models", "value_distilled.pt")):
-            print("⚠️ 未检测到 value_distilled.pt：建议先执行 distill_value 蒸馏预热，"
-                  "否则候选初期棋力可能弱于旧版模型（BC 价值头未锚定）")
-        # P0 修复（R1）：就地载入，禁止重新绑定 net
-        net, optimizer = warmstart_candidate(net, optimizer, bc_path,
-                                             device=device, lr=lr, weight_decay=1e-4)
-        if not os.path.exists(best_path):
-            net.save(best_path)
-    elif os.path.exists(best_path):
-        print(f"无检查点，从已发布模型热启动候选: {best_path}")
-        # P0 修复（R1）：同上
-        net, optimizer = warmstart_candidate(net, optimizer, best_path,
-                                             device=device, lr=lr, weight_decay=1e-4)
     else:
-        net.save(best_path)
+        # P3 入口修复（2026-09-18）：基座改为**按实测 Value 健康度选择**。
+        # 旧逻辑（"候选表里第一个存在的文件就用"）的依据是跨版本泄漏值，
+        # 且首选文件已被重建为诚实值 0.3247（低于 1/3 随机）。详见本文件
+        # 上方「热启动基座的实测选择」注释块。
+        if base:
+            chosen = base
+            print(f"热启动基座由 --base 显式指定: {chosen}（跳过健康度探测）", flush=True)
+            if os.path.basename(base) in WARMSTART_LEGACY_PROBE_INVALID:
+                print(f"⚠️ --base 指向**旧血统**模型：它的主干曾在本工程历史语料上训练，"
+                      f"而历史语料与当前验收集（{ANCHOR_VAL_DIR}/test）的 96 局存在"
+                      f"状态级重叠 ⇒ 其探针分**被系统性虚高**（实测 `models/best.pt` 血统"
+                      f"策略 Top1 虚高到 52.90%，而没见过的基座只有 ~25%）。"
+                      f"更关键的是它们**在修正后的验收集上全部不达标**。"
+                      f"若要用它做基座，请自行确认其价值头在真正未见分布上的表现。",
+                      flush=True)
+        else:
+            chosen, warm_report = select_warmstart_base(
+                WARMSTART_BASE_CANDIDATES,
+                lambda p: _probe_base_value_health(p, device),
+                require_healthy=require_healthy_base,
+                require_resign_safe=require_resign_safe,
+            )
+            # 认输安全是**独立**判据：默认不阻止启动，但必须响亮地提醒 ——
+            # 误判的认输会把该局终局写错（实测 bc_v5.pt 在 T=-0.95 时精度仅 35%）。
+            ch_row = next((r for r in warm_report
+                           if r.get("path") == chosen and not r.get("skipped")), None)
+            if chosen is not None and ch_row is not None:
+                if ch_row.get("resign_safe"):
+                    print(f"✅ 认输安全性：{ch_row.get('resign_detail')}", flush=True)
+                else:
+                    print(f"\n⚠️⚠️ **认输安全性未达标**：{ch_row.get('resign_detail')}\n"
+                          f"    当前基座 ({chosen}) 的 Value 头在认输阈值邻域不可信 ⇒"
+                          f" 若开启认输加速（默认开启），会**写错终局标签**、毒化 z 样本。\n"
+                          f"    ⇒ P3 开跑请显式加 `--no-resign`，或先修尾部标定；"
+                          f"需要硬门槛请用 `--require-resign-safe`。\n", flush=True)
+
+        if chosen is None:
+            print("⚠️ 无任何可用热启动基座（候选文件均不存在）——"
+                  "候选网络将保持随机初始化；强烈建议先跑 distill_value 生成价值锚点。",
+                  flush=True)
+        else:
+            # P0 修复（R1）：就地载入或同步重建差异化优化器（冻结 scalar_skip 防漂移）
+            net, optimizer = warmstart_candidate(net, optimizer, chosen,
+                                                 device=device, lr=lr, weight_decay=1e-4,
+                                                 freeze_scalar_skip=True)
     if not os.path.exists(best_path):
         net.save(best_path)
 
+    # 加载冻结基座副本用于 Policy KL 信任域护栏，以及 p1_v5/train 客观样本用于步内 Value 锚定
+    anchor_net: Optional[JunqiNet] = None
+    if policy_kl_weight > 0.0 and os.path.exists(best_path):
+        try:
+            anchor_net = JunqiNet.load_from_file(best_path, device=device)
+            nn.Module.train(anchor_net, False)
+            for p in anchor_net.parameters():
+                p.requires_grad = False
+        except Exception:
+            anchor_net = None
+
+    p1_tr_cache: Optional[dict] = None
+    try:
+        p1_tr_cache = _load_anchor_p1(ANCHOR_VAL_DIR, "train")
+    except Exception:
+        p1_tr_cache = None
+
     pool_models: List[str] = [best_path]
+    if os.path.isdir(pool_dir):
+        snaps = sorted(
+            (os.path.join(pool_dir, fn) for fn in os.listdir(pool_dir) if fn.endswith(".pt")),
+            key=os.path.getmtime,
+        )
+        for sp in snaps[-7:]:
+            if sp not in pool_models:
+                pool_models.append(sp)
     gate_seed = seed * 90000 + 7                       # 门控固定种子，跨轮可比（§7）
     end_epoch = start_epoch + epochs
     accept_streak = 0                                  # Value 验收连续达标轮数（P3 修订）
+    cb_state: Dict[str, Any] = {}
+    baseline_health: Optional[dict] = None
+    if circuit_breaker:
+        try:
+            baseline_health = probe_value_health(net, device)
+            print(f"启动熔断基线快照({ANCHOR_VAL_DIR}/test) | "
+                  f"平衡acc={baseline_health['balanced_acc']:.4f} "
+                  f"MAE={baseline_health['mae']:.4f} "
+                  f"AUC={float(baseline_health.get('auc') or 0.0):.4f}", flush=True)
+        except Exception:
+            baseline_health = None
 
     def _prev_ref_score() -> Optional[float]:
         """从 elo_history.jsonl 读取上一轮 ref_vs_search2（用于晋升不退化硬条件）。"""
@@ -1330,39 +2040,82 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
 
     for ep in range(start_epoch, end_epoch):
         t0 = time.time()
+        use_gpu_srv = bool(gpu_selfplay and str(device).startswith("cuda") and workers > 1)
+        mode_desc = f"单卡集中推理 ({device.upper()})" if use_gpu_srv else "CPU 子进程独立推理"
         print(f"\n==================== Epoch {ep} ====================", flush=True)
-        print(f"执行多进程自对弈采样 ({games_per_epoch} 局, 并发 {workers} 进程, MCTS Sims={sims})...", flush=True)
+        print(f"执行多进程自对弈采样 ({games_per_epoch} 局, 并发 {workers} 进程, "
+              f"MCTS Sims={sims}, Batch={mcts_batch_size}, 模式={mode_desc})...", flush=True)
 
-        # 准备子进程任务（Worker 运行在 CPU 避免 CUDA 上下文争用）
         chunk_size = max(1, games_per_epoch // workers)
-        jobs = []
+        worker_specs = []
         for w in range(workers):
             n_g = chunk_size if w < workers - 1 else games_per_epoch - chunk_size * (workers - 1)
             if n_g > 0:
-                # S1 修复：无条件注入已发布模型权重（池快照 >1 时随机选一个），
-                # 使 Worker 的 25% "best 对抗"分支真实生效。
                 opp_path = main_rng.choice(pool_models)
-                opp_dict = torch.load(opp_path, map_location="cpu", weights_only=True)
-
+                opp_tag = ("best_released"
+                           if os.path.abspath(opp_path) == os.path.abspath(best_path)
+                           else "best_snapshot")
                 w_seed = seed * 1_000_000 + ep * 10_000 + w * 500
+                worker_specs.append((n_g, opp_path, opp_tag, w_seed))
+
+        if use_gpu_srv and worker_specs:
+            import multiprocessing as mp
+            from .gpu_infer_server import GPUInferenceServer, init_gpu_worker
+
+            slot_models: Dict[int, JunqiNet] = {0: net}
+            path_to_slot: Dict[str, int] = {}
+            next_slot = 1
+            jobs = []
+            for n_g, opp_path, opp_tag, w_seed in worker_specs:
+                abs_p = os.path.abspath(opp_path)
+                if abs_p not in path_to_slot:
+                    opp_payload = torch.load(opp_path, map_location="cpu", weights_only=False)
+                    opp_net = build_opponent_net(opp_payload, device=device)
+                    if opp_net is not None:
+                        slot_models[next_slot] = opp_net
+                        path_to_slot[abs_p] = next_slot
+                        next_slot += 1
+                    else:
+                        path_to_slot[abs_p] = -1
                 jobs.append((
-                    net.state_dict(), opp_dict, n_g, sims, 0.6, "cpu", w_seed,
-                    curriculum_prob, midgame_prob, resign_enabled, opp_mix
+                    0, path_to_slot[abs_p], n_g, sims, 0.6, "cpu", w_seed,
+                    curriculum_prob, midgame_prob, resign_enabled, opp_mix,
+                    mcts_batch_size, opp_tag,
                 ))
 
-        if workers > 1:
-            with Pool(workers) as pool:
-                results = pool.map(_selfplay_worker_chunk, jobs)
+            ctx = mp.get_context("spawn")
+            with GPUInferenceServer(slot_models, num_workers=len(jobs), device=device) as gpu_srv:
+                with ctx.Pool(processes=len(jobs), initializer=init_gpu_worker,
+                              initargs=gpu_srv.worker_initargs()) as pool:
+                    results = pool.map(_selfplay_worker_chunk, jobs)
+                gs = gpu_srv.stats_summary()
+            print(f"GPU集中推理遥测 | 批次: {gs['batches']} | 评估局面: {gs['states']} | "
+                  f"均批宽: {gs['avg_batch_states']} | 纯GPU耗时: {gs['gpu_forward_sec']}s | "
+                  f"端到端吞吐: {gs['states_per_wall_sec']} 局面/s", flush=True)
         else:
-            results = [_selfplay_worker_chunk(j) for j in jobs]
+            jobs = []
+            for n_g, opp_path, opp_tag, w_seed in worker_specs:
+                opp_dict = torch.load(opp_path, map_location="cpu", weights_only=False)
+                jobs.append((
+                    net.state_dict(), opp_dict, n_g, sims, 0.6, "cpu", w_seed,
+                    curriculum_prob, midgame_prob, resign_enabled, opp_mix,
+                    mcts_batch_size, opp_tag,
+                ))
+            if workers > 1 and len(jobs) > 1:
+                with Pool(len(jobs)) as pool:
+                    results = pool.map(_selfplay_worker_chunk, jobs)
+            else:
+                results = [_selfplay_worker_chunk(j) for j in jobs]
 
         opp_mix_total = Counter()
         reason_total = Counter()
         decisive_games = 0
         total_plies = 0
         n_finished = 0
+        new_p_added = 0
         for p_samples, v_samples, opp_counts, game_records in results:
             opp_mix_total.update(opp_counts)
+            new_p_added += len(p_samples)
             for s in p_samples:
                 buffer.add_policy(s)
             for s in v_samples:
@@ -1374,31 +2127,43 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
                 total_plies += rec.get("plies", 0)
                 n_finished += 1
 
-        opp_total_games = max(1, sum(opp_mix_total.values()))
-        opponent_mix = {k: round(v / opp_total_games, 3)
-                        for k, v in sorted(opp_mix_total.items())}
+        # ⚠️ opp_mix_total 同时含 5 个主键与 best 的 2 个子键（best_released/
+        # best_snapshot）；汇总口径见 summarize_opponent_mix 的 docstring
+        # （分母只取主键，否则 best 被重复计入）。
+        opponent_mix, opp_mix_subsplit, mix_dev = summarize_opponent_mix(
+            opp_mix_total, opp_mix)
         decisive_rate = decisive_games / max(n_finished, 1)
         reason_mix = {k: round(v / max(n_finished, 1), 3)
                       for k, v in reason_total.most_common()}
         print(f"自对弈完成 | 总 Policy 样本: {buffer.total_policy_samples()}, 总 Value 样本: {buffer.total_value_samples()} | 实际对手占比: {opponent_mix}", flush=True)
+        if opp_mix_subsplit:
+            print(f"  best 对手来源拆分（占 best 内部比例）: {opp_mix_subsplit}", flush=True)
+        # P4.4 门槛口径：配置与实际偏差 >10pp 视为不合格，这里显式给出偏差供熔断/审计
+        print(f"  对手占比 vs 配置偏差 (pp): {mix_dev}", flush=True)
         print(f"对局质量 | 决胜率: {decisive_rate:.1%} ({decisive_games}/{n_finished}) | "
               f"平均局长: {total_plies / max(n_finished, 1):.0f} 手 | 终局原因分布: {reason_mix}", flush=True)
 
-        # 网络参数优化（GPU 训练）
+        # 网络参数优化（GPU 训练，按本轮新增样本 ~2x 回放比封顶步数防过拟合）
         cur_lr = lr_for_epoch(lr, ep, start_epoch, end_epoch, schedule=lr_schedule)
         for _g in optimizer.param_groups:
-            _g["lr"] = cur_lr
-        print(f"优化神经网络参数 (Policy + Value + Aux on {device.upper()}, lr={cur_lr:.2e})...",
+            _g["lr"] = cur_lr * float(_g.get("lr_mult", 1.0))
+        target_steps = min(120, max(25, (max(new_p_added, batch_size * 10) * 2) // batch_size))
+        print(f"优化神经网络参数 (Policy + Value + Aux on {device.upper()}, "
+              f"lr={cur_lr:.2e}, steps={target_steps}, kl_guard={policy_kl_weight})...",
               flush=True)
         loss, p_loss, v_loss, aux_loss = train_epoch(
             net, buffer, optimizer, batch_size=batch_size,
-            steps_per_epoch=max(20, buffer.total_policy_samples() // batch_size),
-            device=device
+            steps_per_epoch=target_steps,
+            device=device,
+            anchor_net=anchor_net,
+            policy_kl_weight=policy_kl_weight,
+            p1_train_data=p1_tr_cache,
+            p1_val_mix=0.50,
         )
         print(f"优化完成 | 总 Loss: {loss:.4f} (Policy: {p_loss:.4f}, Value: {v_loss:.4f}, Aux: {aux_loss:.4f})", flush=True)
 
         # 每轮 Value 重锚（P3 修订 2026-09-14）：联合训练漂移主干特征 → Value 头失准。
-        # 冻结主干、仅训 Value 头（池客观终局样本 + p1_v3 官方客观标签），成本约 2-3s/轮。
+        # 冻结主干、仅训 Value 头（池客观终局样本 + p1_v5 官方客观标签），成本约 2-3s/轮。
         anchor_res = None
         if reanchor_enabled:
             try:
@@ -1412,11 +2177,12 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
             except (RuntimeError, FileNotFoundError) as exc:
                 print(f"⚠️ Value 重锚跳过：{type(exc).__name__}: {exc}", flush=True)
 
-        # Value 健康度探针：p1_v3/test 独立留出集（9,381 条官方客观标签，未参与早停）
+        # Value 健康度探针：p1_v5/test 独立留出集（9,381 条官方客观标签，未参与早停）
         health = probe_value_health(net, device)
         health_ok, health_detail = value_acceptance(health)
         accept_streak = accept_streak + 1 if health_ok else 0
-        print(f"Value 健康探针(p1_v3/test) | 平衡acc={health['balanced_acc']:.3f} "
+        print(f"Value 健康探针({ANCHOR_VAL_DIR}/test) | 平衡acc={health['balanced_acc']:.3f} "
+              f"AUC={float(health.get('auc') or 0.0):.3f} "
               f"MAE={health['mae']:.3f} 原始acc={health['class_acc']:.3f} "
               f"预测分布={health['pred_counts']} 塌缩={health['collapse_warning']} | "
               f"验收 {'✅达标' if health_ok else '❌未达标'} 连续 {accept_streak} 轮（{health_detail}）",
@@ -1434,52 +2200,76 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
         # 门控评测（§3.1.4 重设计）：候选落盘后与已发布 best 对抗
         cand_pt = os.path.join(out_dir, "_candidate_gate.pt")
         net.save(cand_pt)
-        print(f"执行门控评测 (候选 vs 已发布 best，每阶段/方向 {eval_games} 局)..." )
-        stage_stats, ref_score = evaluate_gate(
-            cand_pt, best_path, sims=sims, games_per_side=eval_games,
-            seed=gate_seed, workers=workers, ref_games=ref_games,
-            device=device)
-        ov = stage_stats["overall"]
-        ov_score, _ = _stage_score(ov)
-        print(f"门控总体: 胜 {ov['wins']} / 和 {ov['draws']} / 负 {ov['losses']} | 得分 {ov_score:.3f}", flush=True)
-        for name in (*GATE_STAGES, "random"):
-            sc, n = _stage_score(stage_stats[name])
-            print(f"  阶段 {name:<8} 得分 {sc:.3f} ({n} 局) 终局原因: {stage_stats[name]['reasons']}", flush=True)
-        if ref_score is not None:
-            print(f"  参考 vs search2: 得分 {ref_score:.3f}（仅记录）", flush=True)
+        eff_gate_sims = sims if gate_sims is None else max(1, int(gate_sims))
+        if eval_games > 0:
+            print(f"执行门控评测 (候选 vs 已发布 best，每阶段/方向 {eval_games} 局, gate_sims={eff_gate_sims})...")
+            stage_stats, ref_score = evaluate_gate(
+                cand_pt, best_path, sims=eff_gate_sims, games_per_side=eval_games,
+                seed=gate_seed, workers=workers, ref_games=ref_games,
+                device=device)
+            ov = stage_stats["overall"]
+            ov_score, _ = _stage_score(ov)
+            print(f"门控总体: 胜 {ov['wins']} / 和 {ov['draws']} / 负 {ov['losses']} | 得分 {ov_score:.3f}", flush=True)
+            for name in (*GATE_STAGES, "random"):
+                sc, n = _stage_score(stage_stats[name])
+                print(f"  阶段 {name:<8} 得分 {sc:.3f} ({n} 局) 终局原因: {stage_stats[name]['reasons']}", flush=True)
+            if ref_score is not None:
+                print(f"  参考 vs search2: 得分 {ref_score:.3f}（仅记录）", flush=True)
 
-        promote, reason = inloop_gate_decision(
-            stage_stats, inloop_gate_promote=inloop_gate_promote,
-            ref_score=ref_score, prev_ref_score=_prev_ref_score())
-        if not inloop_gate_promote:
-            print(f"轮内门控：{reason}", flush=True)
-        if promote:
-            print(f"🎉 晋升成功：{reason} → 更新 best.pt", flush=True)
-            net.save(best_path)
-            snapshot_path = os.path.join(pool_dir, f"step_ep{ep}.pt")
-            net.save(snapshot_path)
-            pool_models.append(snapshot_path)
-            if len(pool_models) > 8:
-                pool_models.pop(0)
+            promote, reason = inloop_gate_decision(
+                stage_stats, inloop_gate_promote=inloop_gate_promote,
+                ref_score=ref_score, prev_ref_score=_prev_ref_score(),
+                value_health=health)
+            if not inloop_gate_promote:
+                print(f"轮内门控：{reason}", flush=True)
+            # C9 + 锚定口径修正：候选对已发布基准 (anchor_elo) 直接换算当轮真实相对 Elo，
+            # 仅在 promote=True 更新 best.pt 时同步抬升 anchor_elo，杜绝未晋升轮次的累加伪漂移。
+            prev_elo = current_elo
+            current_elo = elo_update_from_score(anchor_elo, ov_score, stage_stats["overall"]["games"])
+            if promote:
+                anchor_elo = current_elo
+                print(f"🎉 晋升成功：{reason} → 更新 best.pt (新基准 Elo={anchor_elo:.1f})", flush=True)
+                net.save(best_path)
+                snapshot_path = os.path.join(pool_dir, f"step_ep{ep}.pt")
+                net.save(snapshot_path)
+                pool_models.append(snapshot_path)
+                if len(pool_models) > 8:
+                    pool_models.pop(0)
+            else:
+                # §3.1.3：门控失败不回滚候选训练进度，仅不更新发布模型
+                print(f"⚠️ 未达晋升条件：{reason}（候选训练进度保留，不回滚）", flush=True)
+            print(f"Elo 评估（vs 基准 {anchor_elo:.1f}）：上轮 {prev_elo:.1f} → 本轮 {current_elo:.1f} "
+                  f"（得分率 {ov_score:.3f}，n={stage_stats['overall']['games']}）", flush=True)
         else:
-            # §3.1.3：门控失败不回滚候选训练进度，仅不更新发布模型
-            print(f"⚠️ 未达晋升条件：{reason}（候选训练进度保留，不回滚）", flush=True)
-        # C9 修复：Elo 与晋升解耦（每轮都更新，恢复曲线信号），但必须用标准公式
-        # 由"对已发布基准的得分率"换算，而不是与对手无关的线性随机游走。
-        # 基准侧沿用当前 current_elo（同一血脉的等级分），得分率来自本轮门控 overall。
-        prev_elo = current_elo
-        current_elo = elo_update_from_score(current_elo, ov_score, stage_stats["overall"]["games"])
-        print(f"Elo 更新（vs 已发布基准）：{prev_elo:.1f} → {current_elo:.1f} "
-              f"（得分率 {ov_score:.3f}，n={stage_stats['overall']['games']}）", flush=True)
+            empty_s = {"wins": 0, "draws": 0, "losses": 0, "games": 0, "reasons": {}}
+            stage_stats = {k: dict(empty_s) for k in (*GATE_STAGES, "random", "overall")}
+            ov = stage_stats["overall"]
+            ov_score, ref_score = 0.5, None
+            promote, reason = False, "轮内门控已跳过 (eval_games=0)"
+            print(f"跳过轮内门控 (eval_games=0)；保持估算 Elo={current_elo:.1f}", flush=True)
 
-        # 每轮保存完整检查点（无论是否晋升）
-        # P1 瘦身（审查 P1）：经验池 pickle 约 3.8 GB/份，按节流判据落盘
-        save_buf = should_save_buffer(ep, end_epoch, buffer_save_every)
+        cb_tripped, cb_triggers, cb_warnings = False, [], []
+        if circuit_breaker:
+            cb_tripped, cb_triggers, cb_warnings, cb_state = check_circuit_breaker(
+                loss_vals=(loss, p_loss, v_loss, aux_loss),
+                reason_mix=reason_mix,
+                decisive_games=decisive_games,
+                n_games=n_finished,
+                mix_dev_pp=mix_dev,
+                health=health,
+                baseline_health=baseline_health,
+                prev_state=cb_state,
+            )
+            for w_msg in cb_warnings:
+                print(f"⚠️ [P4.4 熔断预警] {w_msg}", flush=True)
+
+        # 每轮保存完整检查点（熔断触发时强制完整落盘经验池以保留故障现场）
+        save_buf = True if cb_tripped else should_save_buffer(ep, end_epoch, buffer_save_every)
         if not save_buf:
             print(f"跳过经验池落盘（每 {buffer_save_every} 轮一次），"
                   f"仅保存网络/优化器状态", flush=True)
         save_checkpoint(ckpt_path, net, optimizer, ep, current_elo, main_rng, buffer,
-                        save_buffer=save_buf)
+                        save_buffer=save_buf, anchor_elo=anchor_elo)
 
         elapsed = time.time() - t0
         log_entry = {
@@ -1494,6 +2284,7 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
             "inloop_gate_promote": inloop_gate_promote,
             "value_health": {
                 "balanced_acc": round(health["balanced_acc"], 4),
+                "auc": round(float(health.get("auc") or 0.0), 4),
                 "mae": round(health["mae"], 4),
                 "class_acc": round(health["class_acc"], 4),
                 "pred_counts": health["pred_counts"],
@@ -1518,15 +2309,45 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
                              for k, v in stage_stats.items() if k != "ref_vs_search2"},
             "gate_reasons": ov["reasons"],
             "opponent_mix": opponent_mix,
+            # P3/B1：best 内部来源拆分 + 与配置的偏差（pp），供 P4.4 熔断直接消费
+            "opponent_mix_subsplit": opp_mix_subsplit,
+            "opponent_mix_deviation_pp": mix_dev,
+            "mcts_batch_size": mcts_batch_size,
             "ref_vs_search2": None if ref_score is None else round(ref_score, 3),
             "promoted": promote,
             "gate_decision": reason,
+            "gate_sims": eff_gate_sims,
+            "anchor_elo": round(anchor_elo, 1),
             "elo": round(current_elo, 1),
+            "circuit_broken": cb_tripped,
+            "circuit_triggers": cb_triggers,
+            "circuit_warnings": cb_warnings,
             "time_sec": round(elapsed, 1),
         }
         with open(elo_log_path, "a", encoding="utf-8") as f:
             f.write(json.dumps(log_entry, ensure_ascii=False) + "\n")
         print(f"Epoch {ep} 耗时: {elapsed:.1f}s | 当前估算 Elo: {current_elo:.1f}", flush=True)
+
+        if cb_tripped:
+            fault_path = os.path.join(out_dir, "circuit_breaker_fault.json")
+            fault_payload = {
+                "epoch": ep,
+                "triggers": cb_triggers,
+                "warnings": cb_warnings,
+                "baseline_health": baseline_health,
+                "current_health": log_entry["value_health"],
+                "reason_mix": reason_mix,
+                "opponent_mix": opponent_mix,
+                "opponent_mix_deviation_pp": mix_dev,
+                "checkpoint_preserved": ckpt_path,
+                "best_preserved": best_path,
+            }
+            with open(fault_path, "w", encoding="utf-8") as f:
+                json.dump(fault_payload, f, ensure_ascii=False, indent=2)
+            print(f"\n🛑 [P4.4 自动熔断触发] 第 {ep} 轮检测到异常：{cb_triggers}\n"
+                  f"    已完整保留候选检查点、经验池与故障现场快照: {fault_path}（未清空进度、未触碰 best.pt），安全暂停训练。",
+                  flush=True)
+            break
 
     return net
 
@@ -1556,7 +2377,7 @@ def main():
     parser.add_argument("--no-reanchor", action="store_true",
                         help="P3 修订回滚开关：关闭每轮 Value 重锚（此时仅低学习率起作用）")
     parser.add_argument("--anchor-p1-ratio", type=float, default=ANCHOR_P1_RATIO,
-                        help="重锚数据集中 p1_v3 官方客观标签占比（默认 0.30）")
+                        help="重锚数据集中 p1_v5 官方客观标签占比（默认 0.30）")
     parser.add_argument("--pool-weights", type=str, default="fixed",
                         choices=("fixed", "adaptive"),
                         help="Policy 分桶权重模式：fixed=已验证基线；adaptive=√桶容量（修复池失衡）")
@@ -1572,6 +2393,18 @@ def main():
                              "晋升改由正式 SPRT 门控裁定）")
     parser.add_argument("--rebase-baseline", action="store_true",
                         help="S0：用 bc_best.pt 重建发布基线（旧 best 备份），并清空候选进度")
+    parser.add_argument("--base", type=str, default=None,
+                        help="显式指定热启动基座权重路径（跳过 Value 健康度探测）。"
+                             "不指定时按实测 Value 健康度在候选表中自动选择")
+    parser.add_argument("--require-healthy-base", action="store_true",
+                        help="硬门槛：无基座通过 Value 验收"
+                             "（平衡acc≥0.45、MAE<0.55、AUC≥0.70、无塌缩）时直接报错，"
+                             "而不是退化为'准确率最高的那个'")
+    parser.add_argument("--require-resign-safe", action="store_true",
+                        help="硬门槛：基座的**认输安全性**也必须达标"
+                             f"（忠实模拟 ResignTracker，触发精度 ≥{VALUE_RESIGN_MIN_PRECISION}、"
+                             f"砍 plies ≤{VALUE_RESIGN_MAX_CUT * 100:.0f}%、且会触发）。"
+                             "默认只告警：当前没有任何干净血缘基座达标 ⇒ 认输应保持关闭")
 
     args = parser.parse_args()
     run_training(
@@ -1596,6 +2429,9 @@ def main():
         opp_preset=args.opp_preset,
         inloop_gate_promote=args.inloop_gate_promote,
         lr_schedule=args.lr_schedule,
+        base=args.base,
+        require_healthy_base=args.require_healthy_base,
+        require_resign_safe=args.require_resign_safe,
     )
 
 

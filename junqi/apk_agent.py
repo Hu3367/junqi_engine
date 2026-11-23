@@ -54,12 +54,25 @@ class ApkNativeAgent:
         self.qsearch_depth = qsearch_depth if qsearch_depth is not None else self.cfg_dict.get("qsearch_depth", 16)
 
         self.w = weights or EvalWeights.apk_weights()
-        # 使用 1:1 对齐 APK 的原生极简搜索引擎
+        # 使用 1:1 对齐 APK 的原生极简搜索引擎（优先持久化复用 C++ 置换表）
         self.engine = ApkSearchEngine(tt_size_power=tt_size_power, seed=seed)
+        self._cpp_engine = None
+        if is_cpp_available():
+            try:
+                import junqi_core
+                c_seed = (int(seed) & 0xFFFFFFFFFFFFFFFF) if seed is not None else 2026
+                self._cpp_engine = junqi_core.ApkSearchEngine(int(tt_size_power), c_seed)
+            except Exception:
+                self._cpp_engine = None
         self.rng = random.Random(seed)
 
     @property
     def nodes(self) -> int:
+        if self._cpp_engine is not None:
+            try:
+                return int(self._cpp_engine.get_stats().nodes)
+            except Exception:
+                pass
         return self.engine.stats.nodes
 
     def choose_actions(self, state: GameState, topn: int = 1,
@@ -71,16 +84,37 @@ class ApkNativeAgent:
         if len(acts) == 1:
             return [(acts[0], 0.0)]
 
-        if topn <= 1 and not avoid and is_cpp_available():
-            best_act, best_score, s_dict = search_apk_auto(
-                state,
-                level=self.level,
-                depth=self.depth,
-                time_limit_ms=self.time_limit_ms,
-                qsearch_depth=self.qsearch_depth,
-                prefer_cpp=True,
-            )
-            return [(best_act or acts[0], best_score)]
+        if self._cpp_engine is not None:
+            try:
+                from .core_bridge import cpp_action_to_py, state_to_cpp
+                from .state import position_key
+                from .zobrist import compute_zobrist
+                cpp_board = state_to_cpp(state)
+                best_c, best_sc = self._cpp_engine.search(
+                    cpp_board,
+                    level=self.level,
+                    depth_override=self.depth if self.depth is not None else -1,
+                    time_limit_ms_override=self.time_limit_ms if self.time_limit_ms is not None else -1,
+                    qsearch_depth_override=self.qsearch_depth if self.qsearch_depth is not None else -1,
+                )
+                c_stats = self._cpp_engine.get_stats()
+                if c_stats.root_scores:
+                    scored_cpp: List[Tuple[Action, float]] = []
+                    for c_act, sc in c_stats.root_scores:
+                        py_a = cpp_action_to_py(c_act)
+                        adj = float(sc)
+                        if avoid and py_a.kind == "move":
+                            nxt = state.apply(py_a)
+                            if position_key(nxt) in avoid or compute_zobrist(nxt) in avoid:
+                                adj = -300_000.0
+                        scored_cpp.append((py_a, adj))
+                    if avoid:
+                        scored_cpp.sort(key=lambda t: t[1], reverse=True)
+                    return scored_cpp[:max(1, topn)]
+                py_best = cpp_action_to_py(best_c)
+                return [(py_best, float(best_sc))]
+            except Exception:
+                self._cpp_engine = None
 
         best_act, best_score, stats = self.engine.search(
             state,

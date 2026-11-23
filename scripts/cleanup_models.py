@@ -2,14 +2,20 @@
 """models/ 目录清理工具（默认 dry-run）。
 
 ⚠️ 安全性改造（2026-09-15 审查）：
-  原实现的删除模式包含 `*_distilled.pt` / `*_latest.pt`，会连带删除
-  `models/value_distilled_v2.pt` —— 那正是 P3 修订后 `train_rl` 热启动链
-  **首选**的健康 Value 头（p1_v3/test 平衡准确率 0.735）；一旦删掉，训练会
-  静默退回 `bc_best.pt`（价值头未校准，靶场开局 MAE≈1.0），候选初期反而变弱。
+  原实现的删除模式包含 `*_distilled.pt` / `*_latest.pt`，会连带删除候选文件；
+  一旦删掉热启动链上的文件，训练会静默退回未校准的价值头。
   本版改动：
-    1. PROTECTED_EXACT 显式保护热启动链与发布链上的必需文件；
+    1. PROTECTED_EXACT / KEEP_PATTERNS 显式保护热启动链与发布链上的必需文件；
     2. **默认只打印计划**，必须显式加 `--yes` 才真正删除；
     3. 同时报告被忽略的大目录（pool/、evidence_*/），避免"清完还是 8GB"的困惑。
+
+⚠️⚠️ 2026-09-18 更正（**别再相信 "0.735"**）：本文件旧注释称
+`models/value_distilled_v2.pt` 是"首选健康 Value 头（p1_v3/test 平衡准确率 0.735）"。
+那个 0.735 是在**错误标签参考系**的 p1_v3/test 上量的（约一半对局标签反向，
+详见 `junqi/dataset.py::WINNER_CODE_TO_COLOR` 与 docs/CHANGELOG.md 第二十四批）。
+在修正后的 `datasets/p1_v5/test` 上，它的真实成绩是 **平衡acc 0.384 / MAE 0.611**
+（不达标）。当前真正过线的基座是 `models/bc_v5.pt`（0.4515 / 0.5177 / AUC 0.7190）。
+本脚本仍不删任何历史权重（只保护），但**不要**据旧注释挑"健康"模型。
 """
 import argparse
 import fnmatch
@@ -22,8 +28,8 @@ PROTECTED_EXACT = {
     "best.pt",                  # 发布模型（唯一晋级出口写入）
     "bc_best.pt",               # --rebase-baseline 与 S0 热启动基线
     "bc_best_history.json",
-    "value_distilled_v2.pt",    # P3 热启动链首选（健康 Value 头）
-    "value_distilled.pt",       # 热启动链备选
+    "value_distilled_v2.pt",    # P3 热启动候选（实测未达标，但仍是顺序第一个干净血统候选）
+    "value_distilled.pt",       # 热启动候选（探针报塌缩告警）
     "MANIFEST.jsonl",           # 模型注册表
     "elo_history.jsonl",        # 训练曲线（含晋级判据依赖的 ref_vs_search2）
 }
@@ -41,6 +47,9 @@ DELETE_PATTERNS = [
 KEEP_PATTERNS = [
     "candidate_latest.pt",      # 断点续训入口
     "search_distilled_*.pt",    # P2 蒸馏产物
+    # 2026-09-18：当前 P3 热启动候选（主干只在 p1_v5/train 上训过；bc_v5.pt 实测过线）
+    "bc_v5*.pt",
+    "value_v5*.pt",
 ]
 
 

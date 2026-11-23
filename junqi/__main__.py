@@ -15,8 +15,8 @@ import sys
 def main(argv=None):
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
-    parser = argparse.ArgumentParser(prog="junqi", description="军棋翻棋推演引擎")
-    sub = parser.add_subparsers(dest="cmd", required=True)
+    parser = argparse.ArgumentParser(prog="junqi", description="军棋翻棋推演引擎（不带子命令默认启动 gui）")
+    sub = parser.add_subparsers(dest="cmd", required=False)
 
     sub.add_parser("calc", help="交互式局面计算器")
     sub.add_parser("gui", help="人机对战图形界面")
@@ -84,7 +84,7 @@ def main(argv=None):
     tr.add_argument("--no-reanchor", action="store_true",
                     help="P3 修订回滚开关：关闭每轮 Value 重锚（此时仅低学习率起作用）")
     tr.add_argument("--anchor-p1-ratio", type=float, default=0.30,
-                    help="重锚数据集中 p1_v3 官方客观标签占比（默认 0.30）")
+                    help="重锚数据集中 p1_v5 官方客观标签占比（默认 0.30）")
     tr.add_argument("--pool-weights", type=str, default="fixed",
                     choices=("fixed", "adaptive"),
                     help="Policy 分桶权重：fixed=已验证基线；adaptive=√桶容量（修复池失衡）")
@@ -92,9 +92,10 @@ def main(argv=None):
                     choices=("constant", "cosine"),
                     help="学习率调度：constant=已验证基线；cosine=余弦衰减到 base/5（1e-4→2e-5）")
     tr.add_argument("--opp-preset", type=str, default="baseline",
-                    choices=("baseline", "diverse"),
+                    choices=("baseline", "diverse", "diverse_hard"),
                     help="对手配比预置：baseline=mirror .5/expert .1（已验证基线）；"
-                         "diverse=mirror .3/expert .2（批次 3 对手结构）")
+                         "diverse=mirror .3/expert .2（批次 3 对手结构）；"
+                         "diverse_hard=mirror .2/expert .3（去近亲繁殖强化版，2026-09-18）")
     tr.add_argument("--inloop-gate-promote", action="store_true",
                     help="回滚开关：恢复轮内 n=16 门控晋升判定（默认降级为只记录，"
                          "晋升改由正式 SPRT 门控裁定）")
@@ -106,6 +107,27 @@ def main(argv=None):
                     help="2026-09-13 回滚开关：关闭自博弈认输（Value 重校准模式）")
     tr.add_argument("--rebase-baseline", action="store_true",
                     help="S0：用 bc_best.pt 重建发布基线（旧 best 备份），并清空候选进度")
+    tr.add_argument("--base", type=str, default=None,
+                    help="显式指定热启动基座权重路径（跳过 Value 健康度探测）。"
+                         "不指定时按实测 Value 健康度在候选表中自动选择")
+    tr.add_argument("--require-healthy-base", action="store_true",
+                    help="硬门槛：无基座通过 Value 验收（平衡acc≥0.45、MAE<0.55、无塌缩）"
+                         "时直接报错，而不是退化为'准确率最高的那个'")
+    tr.add_argument("--mcts-batch-size", type=int, default=1,
+                    help="MCTS 波式叶子批宽（P3/B2，2026-09-18）：1=串行（默认，"
+                         "与改动前逐位等价）；>1 把同一波的 N 个叶子合成一次 "
+                         "predict_batch 前向，实测 sims=60 时 batch=8 提速约 2.9×。"
+                         "⚠️ batch>1 是近似（PUCT 选择顺序改变）：实测 batch=16 会让"
+                         "访问分布明显扁平化（熵 2.37→3.10），建议 4~8。"
+                         "回滚：--mcts-batch-size 1")
+    tr.add_argument("--no-gpu-selfplay", action="store_true",
+                    help="回滚开关：关闭主进程单卡集中推理队列，退回 CPU 子进程独立推理")
+    tr.add_argument("--policy-kl-weight", type=float, default=0.20,
+                    help="P3 策略信任域护栏权重（默认 0.20）：向热启动基座施加 KL 正则，防初期低访问噪声冲刷蒸馏战术")
+    tr.add_argument("--gate-sims", type=int, default=None,
+                    help="轮内记录门控的 MCTS 模拟次数（默认跟随 --sims；可设如 48 以省出算力给高模拟自博弈）")
+    tr.add_argument("--no-circuit-breaker", action="store_true",
+                    help="P4.4 回滚开关：关闭训练主循环自动熔断保护（默认开启自动监控暂停与故障现场保存）")
 
     dv = sub.add_parser("distill_value", help="S2: 专家价值蒸馏预热（仅训练价值头）")
     dv.add_argument("--base", default="models/bc_best.pt", help="基座模型路径")
@@ -125,6 +147,9 @@ def main(argv=None):
     dv.add_argument("--time-limit-ms", type=int, default=300, help="专家搜索单步时间预算（毫秒）")
     dv.add_argument("--workers", type=int, default=0, help="专家打标并行进程数 (0=单进程/自动)")
     dv.add_argument("--sync-pool", action="store_true", help="蒸馏成功后同步更新对手池权重 models/pool/value_distilled.pt")
+    dv.add_argument("--scalar-only", action="store_true",
+                    help="只训**显式标量旁路**（需基座带 --scalar-skip 旁路）："
+                         "实测 test AUC 0.8145 / 干净子集 0.9132，远高于与 value_head 合训")
     dv.add_argument("--device", default=None, help="计算设备")
 
     g = sub.add_parser("gate", help="P0: 统计严谨的模型晋级评测门控（配对同牌/座位互换/Wilson+SPRT）")
@@ -169,6 +194,42 @@ def main(argv=None):
     ds.add_argument("--tac-min-spread", type=float, default=0.0,
                     help="教师置信度过滤阈值：根分值 max−median 低于此值的局面不参与训练（0=不过滤）。教师没意见时学不到东西，只会把策略推向均匀分布")
     ds.add_argument("--device", default=None, help="计算设备")
+
+    lt = sub.add_parser("label_teacher",
+                        help="P2: 从 p1_v5 提取去重公共局面并用 C++ 专家教师多进程精确打标落盘 (.npz)")
+    lt.add_argument("--out-dir", default="datasets/p2_teacher_v1", help="输出教师数据集目录")
+    lt.add_argument("--p1-dir", default="datasets/p1_v5", help="源 p1 数据集目录（需含 split_files）")
+    lt.add_argument("--sav-dir", default=None, help=".sav 复盘目录（默认自动定位 军旗复盘）")
+    lt.add_argument("--train-states", type=int, default=15000, help="训练集抽样去重局面数")
+    lt.add_argument("--val-states", type=int, default=2000, help="验证集抽样去重局面数")
+    lt.add_argument("--depth", type=int, default=4, help="C++ 专家教师最大搜索深度")
+    lt.add_argument("--time-limit-ms", type=int, default=400, help="教师单步时间预算（毫秒）")
+    lt.add_argument("--workers", type=int, default=min(16, max(1, (os.cpu_count() or 4) - 4)),
+                    help="多进程并行打标进程数")
+    lt.add_argument("--seed", type=int, default=2026, help="随机种子")
+    lt.add_argument("--max-games", type=int, default=None, help="限制最多读取局数（冒烟调试用）")
+
+    dd = sub.add_parser("distill_dual",
+                        help="P2: 基于离线教师数据集执行方案 B 温度校准的 Policy-Value 双头协同蒸馏")
+    dd.add_argument("--teacher-dir", default="datasets/p2_teacher_v1", help="离线教师打标数据集目录")
+    dd.add_argument("--p1-dir", default="datasets/p1_v5", help="官方终局验证集所在 p1 目录")
+    dd.add_argument("--base", default="models/value_v5_scalar.pt", help="热启动干净基座权重路径")
+    dd.add_argument("--out", default="models/dual_distill_v1.pt", help="输出候选模型路径（严禁写 best.pt）")
+    dd.add_argument("--epochs", type=int, default=16, help="训练轮数")
+    dd.add_argument("--batch-size", type=int, default=256, help="批大小")
+    dd.add_argument("--backbone-lr", type=float, default=1e-4, help="ResNet 主干学习率")
+    dd.add_argument("--policy-lr", type=float, default=3e-4, help="Policy 头学习率")
+    dd.add_argument("--value-lr", type=float, default=1e-4, help="空间 Value 头学习率")
+    dd.add_argument("--scalar-lr", type=float, default=1e-5, help="17 维标量旁路微调学习率")
+    dd.add_argument("--temperature", type=float, default=20.0, help="方案 B 教师软分布温度（默认 20.0）")
+    dd.add_argument("--tac-min-spread", type=float, default=12.0, help="战术展布阈值 max-median（默认 12.0）")
+    dd.add_argument("--human-blend", type=float, default=0.20, help="非败着人类动作融合比例")
+    dd.add_argument("--anchor-weight", type=float, default=0.15, help="基座策略 KL 信任域权重")
+    dd.add_argument("--value-weight", type=float, default=0.60, help="Value 联合损失权重")
+    dd.add_argument("--teacher-val-blend", type=float, default=0.35, help="Value 监督中教师战术分融合权重")
+    dd.add_argument("--patience", type=int, default=5, help="早停耐心轮数")
+    dd.add_argument("--seed", type=int, default=2026, help="随机种子")
+    dd.add_argument("--device", default=None, help="计算设备 (cuda/cpu)")
 
     sub.add_parser("test", help="运行单元测试")
 
@@ -224,10 +285,18 @@ def main(argv=None):
     tbc.add_argument("--epochs", type=int, default=15, help="训练轮数")
     tbc.add_argument("--batch-size", type=int, default=256, help="批大小")
     tbc.add_argument("--lr", type=float, default=1e-3, help="初始学习率")
+    tbc.add_argument("--value-weight", type=float, default=0.5,
+                     help="Value 损失权重（提高可让主干/头更偏价值；P3 入口判据是 Value 健康度）")
     tbc.add_argument("--blocks", type=int, default=6, help="ResNet 块数")
     tbc.add_argument("--channels", type=int, default=128, help="隐藏通道数")
     tbc.add_argument("--device", default=None, help="设备")
     tbc.add_argument("--seed", type=int, default=2026, help="随机种子")
+    tbc.add_argument("--scalar-skip", action="store_true",
+                     help="启用显式标量旁路（17 维公共信息标量直连 Value 头）")
+    tbc.add_argument("--select-metric", default="policy_top1",
+                     choices=("policy_top1", "value_balacc", "value_accept"),
+                     help="检查点选择依据：policy_top1（默认）、value_balacc，"
+                          "或 value_accept（acc 优先、MAE 并列打破）")
 
     bm = sub.add_parser("benchmark", help="P3.2: 运行固定残局靶场评测与多维指标看板输出")
     bm.add_argument("--model", default="models/bc_best.pt", help="待评测模型路径")
@@ -240,6 +309,8 @@ def main(argv=None):
     ebc.add_argument("--out", default="reports/p2_bc_report.md", help="输出 Markdown 报告路径")
 
     args = parser.parse_args(argv)
+    if args.cmd is None:
+        args.cmd = "gui"
 
     if args.cmd == "calc":
         from .calculator import Calculator
@@ -281,14 +352,22 @@ def main(argv=None):
                      opp_preset=args.opp_preset,
                      inloop_gate_promote=args.inloop_gate_promote,
                      lr_schedule=args.lr_schedule,
-                     buffer_save_every=args.buffer_save_every)
+                     buffer_save_every=args.buffer_save_every,
+                     base=args.base,
+                     require_healthy_base=args.require_healthy_base,
+                     mcts_batch_size=args.mcts_batch_size,
+                     gpu_selfplay=not args.no_gpu_selfplay,
+                     policy_kl_weight=args.policy_kl_weight,
+                     gate_sims=args.gate_sims,
+                     circuit_breaker=not args.no_circuit_breaker)
     elif args.cmd == "distill_value":
         if getattr(args, "p1_dir", None):
             from .train_value_distill import train_value_from_p1_dataset
             train_value_from_p1_dataset(p1_dir=args.p1_dir, base_model=args.base,
                                         out_path=args.out, epochs=args.epochs,
                                         batch_size=args.batch_size, lr=args.lr,
-                                        seed=args.seed, device=args.device)
+                                        seed=args.seed, device=args.device,
+                                        scalar_only=args.scalar_only)
         else:
             from .train_value_distill import train_value_distill
             train_value_distill(base_model=args.base, out_path=args.out,
@@ -335,6 +414,28 @@ def main(argv=None):
                              workers=args.workers, device=args.device,
                              anchor_weight=args.anchor_weight,
                              tac_min_spread=args.tac_min_spread)
+    elif args.cmd == "label_teacher":
+        from .p2_dual_distill import build_teacher_dataset
+        build_teacher_dataset(
+            out_dir=args.out_dir, p1_dir=args.p1_dir, sav_dir=args.sav_dir,
+            train_states=args.train_states, val_states=args.val_states,
+            depth=args.depth, time_limit_ms=args.time_limit_ms,
+            workers=args.workers, seed=args.seed, max_games=args.max_games,
+        )
+    elif args.cmd == "distill_dual":
+        from .p2_dual_distill import train_dual_distill
+        train_dual_distill(
+            teacher_dir=args.teacher_dir, p1_dir=args.p1_dir,
+            base_model=args.base, out_path=args.out,
+            epochs=args.epochs, batch_size=args.batch_size,
+            backbone_lr=args.backbone_lr, policy_lr=args.policy_lr,
+            value_lr=args.value_lr, scalar_lr=args.scalar_lr,
+            temperature=args.temperature, tac_min_spread=args.tac_min_spread,
+            human_blend=args.human_blend, anchor_weight=args.anchor_weight,
+            value_loss_weight=args.value_weight,
+            teacher_val_blend=args.teacher_val_blend,
+            patience=args.patience, seed=args.seed, device=args.device,
+        )
     elif args.cmd == "test":
         import unittest
         suite = unittest.defaultTestLoader.discover("tests")
@@ -402,8 +503,10 @@ def main(argv=None):
         from .train_bc import train_bc
         train_bc(train_npz=args.train_npz, val_npz=args.val_npz, out_path=args.out,
                  epochs=args.epochs, batch_size=args.batch_size, lr=args.lr,
+                 value_weight=args.value_weight,
                  num_blocks=args.blocks, channels=args.channels, device=args.device,
-                 seed=args.seed)
+                 seed=args.seed, select_metric=args.select_metric,
+                 scalar_skip=args.scalar_skip)
     elif args.cmd == "eval_bc":
         from .eval_bc import evaluate_test_set, generate_p2_report
         res = evaluate_test_set(model_path=args.model, test_npz=args.test_npz)

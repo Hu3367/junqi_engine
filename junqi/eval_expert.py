@@ -14,29 +14,51 @@ from typing import TYPE_CHECKING, Optional
 
 from .analysis import fortress_score, is_dead_draw
 from .config import EvalWeights
-from .rules import (ATTACKER_WINS, BOTH_DIE, CAMPS, COMPOSITION, HQS,
-                    NEIGHBORS, PLAY_POSITIONS, RANK_CN, Rank, battle,
-                    is_camp, is_hq, is_rail, other)
+from .rules import (ATTACKER_WINS, BOTH_DIE, CAMPS, COMPOSITION, CROSS_BLOCKED,
+                    DIRS, HQS, NEIGHBORS, PLAY_POSITIONS, RANK_CN, Rank, battle,
+                    in_board, is_camp, is_hq, is_rail, other)
 
 if TYPE_CHECKING:
     from .state import GameState, Piece
 
 
-# 基础子力标称分
+# 基础子力标称分（对齐方案 B 百元分制）
 DEFAULT_PIECE_VALUES: dict[Rank, float] = {
-    Rank.SI: 100.0,
-    Rank.JUN: 90.0,
-    Rank.SHI: 75.0,
-    Rank.LV: 60.0,
-    Rank.TUAN: 45.0,
-    Rank.YING: 35.0,
-    Rank.LIAN: 25.0,
+    Rank.SI: 140.0,
+    Rank.JUN: 112.0,
+    Rank.SHI: 78.0,
+    Rank.LV: 52.0,
+    Rank.TUAN: 39.0,
+    Rank.YING: 31.0,
+    Rank.LIAN: 24.0,
     Rank.PAI: 18.0,
-    Rank.GONG: 42.0,
-    Rank.ZHA: 52.0,
+    Rank.GONG: 43.0,
+    Rank.ZHA: 58.0,
     Rank.LEI: 30.0,
     Rank.QI: 50.0,
 }
+
+
+def iter_direct_attack_targets(board: dict, pos: tuple[int, int]):
+    """枚举 pos 处棋子一步可直接触达的占据格（公路一步 ∪ 铁路四向直线首碰格）。"""
+    for np in NEIGHBORS[pos]:
+        if np in board:
+            yield np
+    if is_rail(pos):
+        r0, c0 = pos
+        for dr, dc in ((-1, 0), (1, 0), (0, 1), (0, -1)):
+            cr, cc = r0, c0
+            while True:
+                nr, nc = cr + dr, cc + dc
+                nxt = (nr, nc)
+                if not (0 <= nr < 12 and 0 <= nc < 5) or not is_rail(nxt):
+                    break
+                if frozenset(((cr, cc), nxt)) in CROSS_BLOCKED:
+                    break
+                if nxt in board:
+                    yield nxt
+                    break
+                cr, cc = nr, nc
 
 
 def _get_alive_counts(state: GameState, my: Optional[str] = None) -> tuple[dict[tuple[str, Rank], int], dict[tuple[str, Rank], int]]:
@@ -213,8 +235,19 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
     else:
         if opp_has_si or opp_has_jun:
             my_piece_values[Rank.ZHA] += 10.0
+        else:
+            opp_combat_vals = [opp_piece_values[rk] for (clr, rk), cnt in opp_counts.items()
+                               if cnt > 0 and rk not in (Rank.LEI, Rank.QI, Rank.ZHA)]
+            cap = (max(opp_combat_vals) if opp_combat_vals else opp_piece_values.get(Rank.PAI, 18.0)) * 0.95
+            my_piece_values[Rank.ZHA] = min(my_piece_values[Rank.ZHA], cap)
+
         if my_has_si or my_has_jun:
             opp_piece_values[Rank.ZHA] += 10.0
+        else:
+            my_combat_vals = [my_piece_values[rk] for (clr, rk), cnt in my_counts.items()
+                              if cnt > 0 and rk not in (Rank.LEI, Rank.QI, Rank.ZHA)]
+            cap = (max(my_combat_vals) if my_combat_vals else my_piece_values.get(Rank.PAI, 18.0)) * 0.95
+            opp_piece_values[Rank.ZHA] = min(opp_piece_values[Rank.ZHA], cap)
 
     # 计算存活物质总分 (棋盘明子 + 暗子池期望份额)
     my_material = sum(my_piece_values[rk] * cnt for (clr, rk), cnt in my_counts.items())
@@ -237,11 +270,18 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
                 score += w.camp_occ * 0.85
             if pc.rank == Rank.ZHA:
                 score += 12.0  # 己方炸弹在营：绝对免死堡垒与前沿核威慑
-            # 行营辐射拓荒期权：营内子对周围暗子拥有就近单向扑杀特权 (每暗子折现 6% 占营分)
-            adjacent_hidden = sum(1 for np in NEIGHBORS[pos]
-                                  if (h := board_get(np)) is not None and not h.revealed)
+            # 行营辐射拓荒与友军联防协同：营内子邻接暗子享 6% 期权，翻出己方机动子享 16% 联防加分
             if pc.rank not in (Rank.LEI, Rank.QI):
-                score += (w.camp_occ * 0.06) * adjacent_hidden
+                adjacent_hidden = 0
+                adjacent_friendly = 0
+                for np in NEIGHBORS[pos]:
+                    h = board_get(np)
+                    if h is not None:
+                        if not h.revealed:
+                            adjacent_hidden += 1
+                        elif h.color == my and h.rank not in (Rank.LEI, Rank.QI):
+                            adjacent_friendly += 1
+                score += (w.camp_occ * 0.06) * adjacent_hidden + (w.camp_occ * 0.16) * adjacent_friendly
             # 行营围杀压力：营内子对能击杀或兑掉的邻接敌明子施加围杀压力 (杜绝小子在营里对大子产生假围杀加分)
             siege = sum(1 for np in NEIGHBORS[pos]
                         if (e := board_get(np)) is not None and e.revealed and e.color == opp
@@ -258,10 +298,17 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
                 score -= w.camp_occ * 0.85
             if pc.rank == Rank.ZHA:
                 score -= 12.0  # 敌方炸弹入营：敌核武固若金汤，严重威胁己方
-            adjacent_hidden = sum(1 for np in NEIGHBORS[pos]
-                                  if (h := board_get(np)) is not None and not h.revealed)
             if pc.rank not in (Rank.LEI, Rank.QI):
-                score -= (w.camp_occ * 0.06) * adjacent_hidden
+                adjacent_hidden = 0
+                adjacent_friendly = 0
+                for np in NEIGHBORS[pos]:
+                    h = board_get(np)
+                    if h is not None:
+                        if not h.revealed:
+                            adjacent_hidden += 1
+                        elif h.color == opp and h.rank not in (Rank.LEI, Rank.QI):
+                            adjacent_friendly += 1
+                score -= (w.camp_occ * 0.06) * adjacent_hidden + (w.camp_occ * 0.16) * adjacent_friendly
             siege = sum(1 for np in NEIGHBORS[pos]
                         if (e := board_get(np)) is not None and e.revealed and e.color == my
                         and battle(pc.rank, e.rank) in (ATTACKER_WINS, BOTH_DIE))
@@ -329,9 +376,9 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
             my_max = max(p.rank for _, p in my_reach)
             opp_max = max(p.rank for _, p in opp_reach)
             if my_max > opp_max:
-                empty_camps_score += w.camp_occ * 0.10
+                empty_camps_score += w.camp_occ * (0.45 if my_max >= Rank.SHI else 0.25)
             elif opp_max > my_max:
-                empty_camps_score -= w.camp_occ * 0.10
+                empty_camps_score -= w.camp_occ * (0.45 if opp_max >= Rank.SHI else 0.25)
 
     score += empty_camps_score
 
@@ -408,65 +455,77 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
             opp_guard_mines = sum(1 for pos, pc in revealed_opp if pc.rank == Rank.LEI and pos in NEIGHBORS[flag_pos])
             score -= guard_bonus * opp_guard_mines
 
-    # 5.2 相邻吃子威胁与后手火力护航 (Battery Support)
-    def has_battery_support(defender_pos, defender_color, defender_rank, attacker_rank):
-        for np in NEIGHBORS[defender_pos]:
-            guard = board_get(np)
-            if guard is not None and guard.revealed and guard.color == defender_color:
-                if guard.rank == Rank.ZHA or guard.rank >= attacker_rank:
-                    return True
-        return False
+    # 5.2 公路+铁路吃子威胁与后手火力护航 (Battery Support)
+    def eval_capture_gain(atk_pos, atk_rank: Rank, atk_v: float,
+                          def_pos, def_color: str, def_rank: Rank,
+                          def_pv: dict[Rank, float]) -> float:
+        res = battle(atk_rank, def_rank)
+        v = def_pv[def_rank]
+        if res == ATTACKER_WINS:
+            has_sup = False
+            best_trade_v = -1.0
+            for gpos in NEIGHBORS[def_pos]:
+                if gpos == atk_pos:
+                    continue
+                g = board_get(gpos)
+                if g is None or not g.revealed or g.color != def_color:
+                    continue
+                if g.rank in (Rank.LEI, Rank.QI):
+                    continue  # 地雷/军旗不可移动反吃（防枚举值 21/22 > SI=13 误判）
+                if g.rank != Rank.ZHA and atk_rank != Rank.ZHA and g.rank > atk_rank:
+                    has_sup = True
+                    break
+                if g.rank == Rank.ZHA or g.rank == atk_rank:
+                    gv = def_pv[g.rank]
+                    if best_trade_v < 0.0 or gv < best_trade_v:
+                        best_trade_v = gv
+            if has_sup:
+                net = v - atk_v
+                return net * 0.5 if net > 0.0 else 0.0
+            if best_trade_v >= 0.0:
+                net = v + best_trade_v - atk_v
+                return min(v, net) * 0.7 if net > 0.0 else 0.0
+            return v
+        if res == BOTH_DIE:
+            if v > atk_v:
+                return (v - atk_v) + v * 0.25
+            if v == atk_v:
+                return v * 0.35
+            if is_camp(atk_pos):
+                return v * 0.40
+            return 0.0
+        return 0.0
 
     for pos, e in revealed_opp:
         if e.rank in (Rank.QI, Rank.LEI):  # 地雷与军旗无法移动主动吃子
             continue
         best_gain = 0.0
-        for np in NEIGHBORS[pos]:
+        atk_v = opp_piece_values[e.rank]
+        for np in iter_direct_attack_targets(state.board, pos):
             if is_camp(np):  # 营内绝对免死
                 continue
             m = board_get(np)
             if m is None or not m.revealed or m.color != my or m.rank == Rank.QI:
                 continue
-            res = battle(e.rank, m.rank)
-            v = my_piece_values[m.rank]
-            if has_battery_support(np, my, m.rank, e.rank):
-                if e.rank > m.rank:
-                    continue  # 敌大吃我小会被反杀 (如敌师长吃我旅长，后有军长反吃) -> 敌不敢吃，无实质威胁
-                elif e.rank == m.rank:
-                    best_gain = max(best_gain, v * 0.2)
-                else:
-                    best_gain = max(best_gain, v * 0.5)
-            else:
-                if res == ATTACKER_WINS:
-                    best_gain = max(best_gain, v)
-                elif res == BOTH_DIE:
-                    best_gain = max(best_gain, v * 0.5)
+            gain = eval_capture_gain(pos, e.rank, atk_v, np, my, m.rank, my_piece_values)
+            if gain > best_gain:
+                best_gain = gain
         score -= (w.attack_camp if is_camp(pos) else w.threat) * best_gain
 
     for pos, m in revealed_mine:
         if m.rank in (Rank.QI, Rank.LEI):
             continue
         best_gain = 0.0
-        for np in NEIGHBORS[pos]:
+        atk_v = my_piece_values[m.rank]
+        for np in iter_direct_attack_targets(state.board, pos):
             if is_camp(np):
                 continue
             e = board_get(np)
             if e is None or not e.revealed or e.color != opp or e.rank == Rank.QI:
                 continue
-            res = battle(m.rank, e.rank)
-            v = opp_piece_values[e.rank]
-            if has_battery_support(np, opp, e.rank, m.rank):
-                if m.rank > e.rank:
-                    continue
-                elif m.rank == e.rank:
-                    best_gain = max(best_gain, v * 0.2)
-                else:
-                    best_gain = max(best_gain, v * 0.5)
-            else:
-                if res == ATTACKER_WINS:
-                    best_gain = max(best_gain, v)
-                elif res == BOTH_DIE:
-                    best_gain = max(best_gain, v * 0.5)
+            gain = eval_capture_gain(pos, m.rank, atk_v, np, opp, e.rank, opp_piece_values)
+            if gain > best_gain:
+                best_gain = gain
         score += (w.attack_camp if is_camp(pos) else w.attack) * best_gain
 
     # 6. 死区势能 (Fortress Score，仅当有明军旗暴露时计算死区)
@@ -485,12 +544,14 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
             damping = 0.75 if total_gong <= 1 else 0.85
             score *= damping
 
-    # 6.2 40 步无吃子限步时钟衰减
-    # 当连续多手未吃子且逐步逼近判和时限（40步）时，非吃旗性物质优势随时间按二次方强力衰减归零
-    limit_quiet = getattr(state.cfg, "no_capture_draw_plies", 40)
-    if limit_quiet > 0 and state.quiet >= max(10, limit_quiet // 2):
-        progress = min(1.0, state.quiet / limit_quiet)
-        score *= max(0.05, (1.0 - progress) ** 2)
+    # 6.2 无吃子限步时钟连续平滑衰减（起点 C1 连续为 1.0，杜绝 34->35 断崖诱导送子自杀）
+    limit_quiet = getattr(state.cfg, "no_capture_draw_plies", 70)
+    if limit_quiet > 0:
+        start_q = max(10, (limit_quiet * 7) // 10)
+        if state.quiet > start_q:
+            span = max(1, limit_quiet - start_q)
+            u = min(1.0, (state.quiet - start_q) / span)
+            score *= max(0.25, 1.0 - 0.75 * u * u)
 
     # 7. 暗子时差与节奏 (Hidden Tempo)
     my_active = sum(1 for p, pc in revealed_mine if pc.rank not in (Rank.LEI, Rank.QI))

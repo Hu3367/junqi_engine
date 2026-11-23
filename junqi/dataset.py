@@ -29,7 +29,11 @@ from torch.utils.data import Dataset
 
 # R6：唯一权威数据集目录与最低可接受版本。
 # v3.0.0 = 2026-09-13 修正 code 24 标签口径后重新生成（760/95/96 局切分）。
-DEFAULT_P1_DIR = "datasets/p1_v3"
+# ⚠️ 2026-09-18 迁移到 v5.0.0：p1_v1~p1_v4 的 Value 标签用了错误的**参考系**
+# （把 list.cfg 的 P1/P2 索引当引擎座位号比较 ⇒ 约一半对局标签反向，详见
+#  `WINNER_CODE_TO_COLOR` 与 docs/CHANGELOG.md 第二十四批）。任何默认路径都必须
+# 指向修正后的数据集，否则"用默认参数跑一遍"就会静默产出反向的 Value 头。
+DEFAULT_P1_DIR = "datasets/p1_v5"
 MIN_P1_VERSION = (3, 0, 0)
 
 import sys
@@ -159,6 +163,11 @@ class DatasetStats:
     frozen_test_files: list = None    # 本次导出被强制排除出 train/val 的冻结 test 局
     frozen_test_missing: list = None  # 冻结清单里在本语料中找不到的文件（应为空）
     leak_free: bool = False           # True = 已按冻结 test 清单排除（train/val ∩ canonical test = ∅）
+    # --- 标签参考系（2026-09-18 根因修复，provenance 关键字段）---
+    # "color"      ：P1 ≡ 身份表码段 1-12（'r'）、P2 ≡ 13-24（'b'），与 `seat_color` 比对（正确，p1_v5+）
+    # "seat_index" ：把 list.cfg 的 P1/P2 索引直接与引擎座位号比较（**错误**，p1_v1~p1_v4：
+    #                引擎 seat 0 ≡ 先手方，只有"先手方恰为 P1"时才对，其余约一半对局标签反向）
+    label_frame: str = "color"
 
 
 def compute_file_sha256(filepath: str) -> str:
@@ -321,6 +330,17 @@ def load_list_cfg_metadata(cfg_path: str = "军旗复盘/list.cfg") -> dict[str,
     return records
 
 
+# `list.cfg` 的 winner 字段是"文件名前后顺序"的 P1/P2 索引（1=P1、2=P2），
+# 与引擎座位号**不同源**：引擎恒从 seat 0 起走，且 `state.apply` 的"首翻定色"
+# 让 **seat 0 ≡ 该文件先手方**。唯一稳定的桥接是**棋子颜色**：
+# 身份表码段 1-12（`replay.board_from_table` 记为 'r'）≡ P1，码段 13-24（'b'）≡ P2。
+# 实测（2026-09-18，scratch/p3_label_frame_decision.py，精确局段映射）：
+#   按颜色定标签 ⇒ test/val/train 子力方向 AUC = 0.7602 / 0.8501 / 0.7820，
+#   并与引擎自身终局判定 **63/63** 完全一致；
+#   按座位号（2026-09-18 前的实现）⇒ 0.2946 / 0.5675 / 0.5396，仅 34/63 一致。
+WINNER_CODE_TO_COLOR = {1: "r", 2: "b"}
+
+
 def terminal_label_from_meta(reason_code: int, winner_code: int) -> tuple[str, int]:
     """P1 标签规则（AI_TRAINING_AND_HUMAN_PLAY_PLAN.md §6 权威口径）。
 
@@ -383,6 +403,16 @@ def process_single_game(game: SavGame, cfg: RuleConfig,
     is_decided_winner = False
     is_rule_draw = False
     final_winner = -1
+    # ⚠️ 2026-09-18 根因修复：标签参考系必须用**棋子颜色**，不能用座位号。
+    # `list.cfg` 的 winner 是"文件名前后顺序"的 P1/P2 索引，而引擎恒从 seat 0 起走、
+    # 且 `state.apply` 的"首翻定色"让 seat 0 ≡ **该文件先手方**；两者只有在
+    # "先手方恰好是 P1"时才重合（实测约占一半，故旧实现在其余对局上把标签整体写反）。
+    # 唯一稳定的桥接是颜色：身份表码段 1-12（`board_from_table` 记为 'r'）≡ P1、
+    # 码段 13-24（'b'）≡ P2。
+    # 实测证据（scratch/p3_label_frame_decision.py，精确局段映射，2026-09-18）：
+    #   按颜色 ⇒ test/val/train 子力方向 AUC 0.7602/0.8501/0.7820，与引擎独立终局
+    #   判定 63/63 一致；按座位号（旧实现）⇒ 0.2946/0.5675/0.5396，仅 34/63 一致。
+    final_winner_color: Optional[str] = None
 
     if has_meta:
         label_kind, final_winner = terminal_label_from_meta(
@@ -390,15 +420,22 @@ def process_single_game(game: SavGame, cfg: RuleConfig,
             int(meta_record.get("winner", 3)))
         is_decided_winner = label_kind == "decided"
         is_rule_draw = label_kind == "draw"
+        if is_decided_winner:
+            final_winner_color = WINNER_CODE_TO_COLOR.get(
+                int(meta_record.get("winner", 3)))
     else:
-        # 回退到无元数据时的纯引擎判定
+        # 回退到无元数据时的纯引擎判定。此时 `game.winner` 是**引擎座位号**，
+        # 故同样换算成颜色再比较，保持与 meta 分支同一参考系。
         is_decided_winner = game.winner in (0, 1) and not game.stopped_on_event
         is_rule_draw = game.winner == -1 and not game.stopped_on_event
         final_winner = game.winner
+        if is_decided_winner and game.final_state is not None:
+            final_winner_color = game.final_state.seat_color[game.winner]
 
     from collections import Counter
     from .state import position_key
     seen_counts = Counter([position_key(st)])
+    row_colors: list = []                  # 每手行动方的颜色（供无 meta 路径回填标签）
 
     for i, (a, b, c) in enumerate(game.moves):
         if (a, b, c) == SPECIAL_EVENT:
@@ -435,14 +472,26 @@ def process_single_game(game: SavGame, cfg: RuleConfig,
         target_val = 0.0
         val_class = -1
         if is_decided_winner:
-            has_val = True
-            val_class = 0 if final_winner == st.turn else 2
-            target_val = 1.0 if final_winner == st.turn else -1.0
+            # 行动方的颜色：首翻那一手由"被翻开的子"定色（与 state.apply 同规则），
+            # 其余手直接读 seat_color。
+            my_color = st.seat_color[st.turn]
+            if my_color is None and act.kind == "flip":
+                my_color = st.board[act.frm].color
+            if my_color is None or final_winner_color is None:
+                # 颜色未定 ⇒ 无法确定"该手行棋方是胜方还是负方"，不猜、不赋标签。
+                # （无 meta 的引擎路径在这一步常常还没定色，由循环后的回填补齐。）
+                has_val = False
+            else:
+                has_val = True
+                won = my_color == final_winner_color
+                val_class = 0 if won else 2
+                target_val = 1.0 if won else -1.0
         elif is_rule_draw:
             has_val = True
             val_class = 1
             target_val = 0.0
 
+        row_colors.append(my_color if is_decided_winner else None)
         samples.append({
             "state": tensor,
             "mask": mask,
@@ -455,6 +504,22 @@ def process_single_game(game: SavGame, cfg: RuleConfig,
 
         st = st.apply(act)
         seen_counts[position_key(st)] += 1
+
+    # 无 meta（纯引擎判定）时，胜者的**颜色**要等"首翻定色"发生才知道 —— 常见情况是
+    # 循环结束前 `final_winner_color` 仍为 None。此时用终局状态的 seat_color 回填，
+    # 否则这些局会整局丢掉 Value 标签（历史行为是直接拿座位号比，故不会丢；
+    # 换成颜色参考系后必须显式处理这一步）。
+    if is_decided_winner and final_winner_color is None and game.winner in (0, 1):
+        final_winner_color = st.seat_color[game.winner]
+        if final_winner_color is not None:
+            for s, c in zip(samples, row_colors):
+                if c is None:
+                    s["has_value"], s["val_class"], s["value"] = False, -1, 0.0
+                else:
+                    won = c == final_winner_color
+                    s["has_value"] = True
+                    s["val_class"] = 0 if won else 2
+                    s["value"] = 1.0 if won else -1.0
 
     return samples
 
@@ -647,6 +712,7 @@ def export_replay_dataset(sav_dir: str, out_dir: str = DEFAULT_P1_DIR,
         frozen_test_files=sorted(frozen_set),
         frozen_test_missing=frozen_missing,
         leak_free=bool(frozen_set),
+        label_frame="color",
     )
 
     for split_name, entries in splits.items():

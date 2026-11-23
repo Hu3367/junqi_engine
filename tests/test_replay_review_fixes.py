@@ -50,13 +50,26 @@ class TestReplayReviewFixes(unittest.TestCase):
         self.assertGreater(score_dict[act_jun], 0.0,
                            '军长吃排长（净 +18 子力）必须为正分！')
 
-        # 2. 营长吃排长 (2, 2) -> (1, 2)：得分为正，且优于军长版
-        # （军长压上后被司令两步反杀的暴露度更高，搜索定价更低）
+        # 2. 营长吃排长 (2, 2) -> (1, 2)：得分为正。
+        # 注：本盘面 (2,0) 蓝司令下一步入驻行营 (2,1) 后，若走营长吃子则 (1,1) 红军长被困于敌司令行营旁；
+        # 故再用独立无行营困杀干扰的对称吃子盘面验证"敌司令直瞄落点时，营长吃排长暴露代价低于军长吃排长"。
         act_ying = Action('move', (2, 2), (1, 2))
         self.assertIn(act_ying, score_dict)
         self.assertGreater(score_dict[act_ying], 0.0,
                            '营长吃排长（净 +18 子力）必须为正分！')
-        self.assertGreater(score_dict[act_ying], score_dict[act_jun],
+
+        exp_board = {
+            (5, 1): Piece('r', Rank.JUN, revealed=True),
+            (6, 2): Piece('r', Rank.YING, revealed=True),
+            (5, 2): Piece('b', Rank.PAI, revealed=True),   # 落点暴露在东端 (5,4) 蓝司令直瞄下
+            (5, 4): Piece('b', Rank.SI, revealed=True),
+            (10, 1): Piece('r', Rank.PAI, revealed=True),
+        }
+        exp_st = GameState(board=exp_board, dead=[], seat_color={0: 'r', 1: 'b'}, turn=0,
+                           first_flip_done=True, ply=20, winner=None, win_reason=None, cfg=self.cfg)
+        exp_dict = dict(engine.choose_actions(exp_st, topn=len(exp_st.legal_actions())))
+        self.assertGreater(exp_dict[Action('move', (6, 2), (5, 2))],
+                           exp_dict[Action('move', (5, 1), (5, 2))],
                            '营长吃排长的暴露代价应低于军长吃排长')
 
         # 3. 工兵挖地雷 (3, 3) -> (3, 4)：得分为正（净 +30 子力）

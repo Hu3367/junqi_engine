@@ -275,8 +275,14 @@ double ExpertSearch::chance_flip_(JunqiBoard& b, uint8_t pos, int depth, int ply
                          return a[2] > b[2];
                      });
 
-    constexpr double v_max = 600.0;
-    constexpr double v_min = -600.0;
+    double max_pv = 0.0;
+    for (double v : w.piece) max_pv = std::max(max_pv, v);
+    if (max_pv <= 0.0) max_pv = 135.0;
+    const double v_bound = (total_hidden <= 6)
+                               ? static_cast<double>(EXPERT_WIN_SCORE)
+                               : std::max(600.0, max_pv * 8.0);
+    const double v_max = v_bound;
+    const double v_min = -v_bound;
     double expected_value = 0.0;
     double remaining_prob = 1.0;
 
@@ -420,17 +426,27 @@ double ExpertSearch::negamax_(JunqiBoard& b, int depth, int ply_depth,
 
 // ---------------------------------------------------------------- 顶层入口
 
+void ExpertSearch::set_root_blob(const std::string& blob) {
+    JunqiBoard b = board_from_blob(blob);
+    base_path_.clear();
+    base_path_.push_back(b.compute_zobrist());
+}
+
+void ExpertSearch::clear_root_path() {
+    base_path_.clear();
+}
+
 double ExpertSearch::negamax_blob(const std::string& blob, int depth, int ply_depth,
                                   double alpha, double beta) {
     JunqiBoard b = board_from_blob(blob);
-    path_.clear();
+    path_ = base_path_;
     return negamax_(b, depth, ply_depth, alpha, beta);
 }
 
 double ExpertSearch::chance_flip_blob(const std::string& blob, int pos, int depth,
                                       int ply_depth, double alpha, double beta) {
     JunqiBoard b = board_from_blob(blob);
-    path_.clear();
+    path_ = base_path_;
     return chance_flip_(b, static_cast<uint8_t>(pos), depth, ply_depth, alpha, beta);
 }
 

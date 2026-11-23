@@ -191,10 +191,14 @@ class TestOutcomeBucketConsistency(unittest.TestCase):
 
 
 class TestDefaultDatasetVersion(unittest.TestCase):
-    """R6：默认数据集必须指向修正后的 p1_v3。"""
+    """R6：默认数据集必须指向**当前口径正确**的数据集。
 
-    def test_default_dir_is_p1_v3(self):
-        self.assertEqual(DEFAULT_P1_DIR.replace("\\", "/"), "datasets/p1_v3")
+    2026-09-18 随标签参考系修复迁移 p1_v3 → p1_v5：R6 的意图（默认不得指向旧口径）
+    不变，只是"正确的那一份"换了版本 —— p1_v3 的 Value 标签约一半对局反向。
+    """
+
+    def test_default_dir_is_current_corrected_dataset(self):
+        self.assertEqual(DEFAULT_P1_DIR.replace("\\", "/"), "datasets/p1_v5")
 
     def test_min_version_is_3(self):
         self.assertEqual(tuple(MIN_P1_VERSION), (3, 0, 0))

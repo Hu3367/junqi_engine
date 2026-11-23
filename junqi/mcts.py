@@ -1,14 +1,12 @@
-"""神经网络引导的蒙特卡洛树搜索（MCTS with Policy-Value Net - V2.2 P0 修复版）。
+"""对称公共信息随机博弈蒙特卡洛树搜索（Stochastic MCTS with Explicit Chance Nodes）。
 
-核心修复：
-1. 修复 D1 缺陷：确定化世界沿模拟路径传播，叶子节点以世界模式（world != None）编码送网；
-2. 根节点采用 K=4 采样世界平均先验；
-3. Dirichlet 探索噪声修复（自适应 alpha = 10.0 / num_actions）；
-4. 支持返回叶子节点世界模式样本供 Value 学习；
-5. P0 修复：终局价值统一为“走子者（叶子轮次方）视角”（_terminal_value），
-   修复 apply() 切换 turn 导致的胜局反号（强制吃旗被传播成 -1）；
-6. P0 修复：选择阶段按当前采样世界的合法动作过滤子节点（ISMCTS 可用性语义），
-   展开阶段子节点取并集不覆盖，消除跨世界树复用造成的非法模拟。
+架构说明（对齐 AI_TRAINING_AND_HUMAN_PLAY_PLAN.md §2.2 2026-11-22 正本清源修订）：
+1. 军棋翻棋中未翻暗子不可移动、不可被攻击且对双方对称未知，公共状态即完备马尔可夫状态；
+2. 全树（根节点与叶节点）统一采用纯公共状态（world=None）送入双头网络，消除采样世界 OOD 失真；
+3. 走子动作（move）确定性转移至下一决策节点；翻棋动作（flip）通过显式机会节点（outcomes 字典）
+   按公开剩余池 `state.remaining_types()` 精确概率无偏抽样 `(color, rank)`，并路由至各自独立的
+   公开后继决策节点，彻底根除跨翻牌结果混用同一子节点的策略混淆（Strategy Fusion）；
+4. 同时支持串行精确搜索（batch_size=1）与虚拟损失波式叶子批处理（batch_size>1）。
 """
 from __future__ import annotations
 
@@ -21,20 +19,24 @@ from typing import Dict, List, Optional, Set, Tuple
 import numpy as np
 import torch
 
-from .encoder import action_to_index, encode_state_np
+from .encoder import action_to_index
 from .net import JunqiNet
-from .state import Action, GameState, position_key
+from .rules import Rank
+from .state import Action, GameState, Piece, position_key
 
 
 class MCTSNode:
-    """MCTS 树节点。"""
-    __slots__ = ("prior", "visit_count", "value_sum", "children", "is_expanded")
+    """随机博弈树节点：既承载父决策点上的动作边统计 (Q, N, P)，
+    对 move 直接充当后继决策节点，对 flip 通过 outcomes 路由至具体翻牌结果对应的后继决策节点。
+    """
+    __slots__ = ("prior", "visit_count", "value_sum", "children", "outcomes", "is_expanded")
 
     def __init__(self, prior: float = 0.0):
         self.prior: float = prior
         self.visit_count: int = 0
         self.value_sum: float = 0.0
         self.children: Dict[Action, MCTSNode] = {}
+        self.outcomes: Dict[Tuple[str, Rank], MCTSNode] = {}
         self.is_expanded: bool = False
 
     @property
@@ -49,15 +51,7 @@ class MCTSNode:
 
 
 def tree_repetition_limit(state: GameState, default: int = 3) -> int:
-    """树内重复判和阈值：跟随对局规则 `cfg.repetition_draw_count`。
-
-    C6 修复（2026-09-15）：原实现在 MCTS 树内把阈值写死为 `>= 3`，而对局层
-    （含自博弈生成夹具 GENERATION_CFG）已经把它放宽到 4。两侧口径不一致会让
-    "搜索主动规避的循环"与"对局真正判和的循环"对不上：搜索可能在第 3 次就
-    把一条其实还能走的线判死，也可能反过来漏掉即将触发的判和。
-
-    阈值下限夹到 2（阈值为 1 意味着任何回访立刻判和，搜索无法展开）。
-    """
+    """树内重复判和阈值：跟随对局规则 `cfg.repetition_draw_count`（下限夹到 2）。"""
     cfg = getattr(state, "cfg", None)
     n = getattr(cfg, "repetition_draw_count", None) if cfg is not None else None
     try:
@@ -70,10 +64,8 @@ def tree_repetition_limit(state: GameState, default: int = 3) -> int:
 def _terminal_value(state: GameState) -> float:
     """终局价值：走子者（叶子轮次方）视角，+1 胜 / -1 负 / 0 和。
 
-    关键约定：GameState.apply() 在判定胜者后会将 turn 切换给对手，
-    因此终局态下 winner == 1 - state.turn（走子者）。反向传播约定
-    leaf_turn = 1 - state.turn，与此处视角严格一致。
-    修复回归：旧版误用 state.turn 判视角，一步吃旗被传播成 -1。
+    GameState.apply() 在判定胜者后会将 turn 切换给对手，
+    因此终局态下走子者为 `1 - state.turn`。
     """
     if state.winner is None or state.winner == -1:
         return 0.0
@@ -81,20 +73,74 @@ def _terminal_value(state: GameState) -> float:
     return 1.0 if state.winner == mover else -1.0
 
 
+VIRTUAL_VALUE = 1.0
+
+
+def _backpropagate(search_path, value: float, leaf_state: GameState) -> None:
+    """反向传播（串行与波式共用同一套算术）。"""
+    leaf_turn = leaf_state.turn if not leaf_state.is_terminal() else (1 - leaf_state.turn)
+    for p_node, act, turn in reversed(search_path):
+        step_val = value if turn == leaf_turn else -value
+        p_node.visit_count += 1
+        child_node = p_node.children[act]
+        child_node.visit_count += 1
+        child_node.value_sum += step_val
+
+
+def _expand_node(node: MCTSNode, acts_curr, policy_map) -> None:
+    """展开决策节点（幂等：已存在动作保留既有统计）。"""
+    for a in acts_curr:
+        if a not in node.children:
+            node.children[a] = MCTSNode(prior=policy_map.get(a, 1e-4))
+    node.is_expanded = True
+
+
+def _step_stochastic(state: GameState, edge_node: MCTSNode, act: Action,
+                     rng: random.Random) -> Tuple[GameState, MCTSNode]:
+    """执行一步随机博弈转移：
+    - move：确定性调用 `state.apply(act)`，返回 `(nxt, edge_node)`；
+    - flip：严守公共信息边界，绝不窥探 `state.board[act.frm]` 的隐藏底牌，
+            而是按 `state.remaining_types()` 精确分布抽样 `(clr, rk)`，构造公开后继态并路由至
+            `edge_node.outcomes[(clr, rk)]` 专属决策节点。
+    """
+    if act.kind != "flip":
+        return state.apply(act), edge_node
+
+    rem = state.remaining_types()
+    if rem:
+        items = list(rem.items())
+        keys = [k for k, _ in items]
+        weights = [cnt for _, cnt in items]
+        chosen_key = rng.choices(keys, weights=weights, k=1)[0]
+        tmp = state.copy()
+        tmp.board[act.frm] = Piece(chosen_key[0], chosen_key[1], revealed=False)
+        nxt = tmp.apply(act)
+    else:
+        # 极端手工构造残缺盘面（剩余池已空但棋盘仍有暗格）的安全回退
+        nxt = state.apply(act)
+        flipped = nxt.board[act.frm]
+        chosen_key = (flipped.color, flipped.rank)
+
+    out_node = edge_node.outcomes.get(chosen_key)
+    if out_node is None:
+        out_node = MCTSNode(prior=1.0)
+        edge_node.outcomes[chosen_key] = out_node
+    return nxt, out_node
+
+
 class MCTS:
-    """PUCT 树搜索控制器（参数严格对齐非完全信息翻棋黄金探索区间）。"""
+    """随机博弈 PUCT 树搜索控制器（纯公共状态推理 + 显式翻棋机会节点）。"""
 
     def __init__(self, net: JunqiNet, simulations: int = 100,
                  c_puct: float = 0.6, dirichlet_eps: float = 0.20,
-                 device: torch.device | str = "cpu"):
+                 device: torch.device | str = "cpu",
+                 batch_size: int = 1):
         self.net = net
         self.simulations = simulations
         self.c_puct = c_puct
         self.dirichlet_eps = dirichlet_eps
         self.device = device
-        # P2：能力探测——只有网络暴露 `acts` 形参（或 **kwargs）时，叶子评估
-        # 才复用 MCTS 已算好的合法动作列表，避免破坏旧的 predict_state 契约
-        # （测试替身/第三方网络可能仍是原签名）。
+        self.batch_size = max(1, int(batch_size))
         try:
             params = inspect.signature(net.predict_state).parameters
             self._predict_accepts_acts = (
@@ -103,23 +149,26 @@ class MCTS:
                        for p in params.values()))
         except (TypeError, ValueError):
             self._predict_accepts_acts = False
+        self._can_batch = hasattr(net, "predict_batch")
+        if self.batch_size > 1 and not self._can_batch:
+            self.batch_size = 1
 
     def search(self, root_state: GameState, temperature: float = 1.0,
                add_noise: bool = False, rng: Optional[random.Random] = None,
                history_counts: Optional[dict] = None,
-               avoid: Optional[Set] = None) -> Tuple[Action, np.ndarray, Dict[Action, float], List[Tuple[np.ndarray, int]], Optional[float]]:
-        """执行 MCTS 搜索。
+               avoid: Optional[Set] = None,
+               _debug_out_root: Optional[list] = None
+               ) -> Tuple[Action, np.ndarray, Dict[Action, float], List[Tuple[np.ndarray, int]], Optional[float]]:
+        """执行 Stochastic MCTS 搜索。
         返回: (选定动作, 访问概率分布 pi_vec [3650], 动作访问分布 dict,
-               叶子状态样本列表 [(world_state_arr, seat)], 根走子方视角期望值 root_value)
-
-        root_value = 子节点 value_sum 的访问量加权均值（子节点 Q 已是根走子方
-        视角，见反向传播约定），供自博弈认输判定使用；强制单着等无法产生
-        树统计的情形返回 None。
+               空列表 []（已废除离策略假想世界叶子样本）, 根走子方视角期望值 root_value)
         """
         rng = rng or random.Random()
         root = MCTSNode(prior=1.0)
-        acts = root_state.legal_actions()
+        if _debug_out_root is not None:
+            _debug_out_root.append(root)
 
+        acts = root_state.legal_actions()
         if not acts or root_state.is_terminal():
             raise ValueError("无合法走法或已终局")
         if len(acts) == 1:
@@ -128,152 +177,184 @@ class MCTS:
             pi_vec[action_to_index(acts[0])] = 1.0
             return acts[0], pi_vec, pi_dict, [], None
 
-        has_hidden = bool(root_state.hidden_positions())
-        # C6：树内重复判和阈值跟随对局规则（自博弈生成夹具会放宽到 4）
         rep_limit = tree_repetition_limit(root_state)
 
-        # 1. 根节点展开：采用 K=4 个采样世界平均先验
-        if has_hidden:
-            sample_k = 4
-            root_worlds = [root_state.sample_world(rng, reveal=False) for _ in range(sample_k)]
+        # 1. 根节点展开：纯公共状态（world=None）单次先验评估
+        batch_items = [(root_state, root_state.turn, None, history_counts)]
+        if self._can_batch:
+            policy_map, _ = self.net.predict_batch(batch_items, device=self.device)[0]
+        elif self._predict_accepts_acts:
+            policy_map, _ = self.net.predict_state(
+                root_state, seat=root_state.turn, world=None,
+                history_counts=history_counts, device=self.device, acts=acts
+            )
         else:
-            sample_k = 1
-            root_worlds = [None]
+            policy_map, _ = self.net.predict_state(
+                root_state, seat=root_state.turn, world=None,
+                history_counts=history_counts, device=self.device
+            )
 
-        # 批量推理计算 K 个世界的策略先验（传入 history_counts 激活重复通道 36/37）
-        batch_items = [(root_state, root_state.turn, w, history_counts) for w in root_worlds]
-        batch_results = self.net.predict_batch(batch_items, device=self.device)
-
-        acc_priors = {a: 0.0 for a in acts}
-        for policy_map, _ in batch_results:
-            for a in acts:
-                acc_priors[a] += policy_map.get(a, 1e-4)
-
-        # P3 性能：avoid 命中判定原先在"先验压制"和"严格过滤"两处各算一次，
-        # 每次都要 `position_key(root_state.apply(a))`（apply 复制全盘 + 排序 50 子）。
-        # 这里只算一遍并复用。
         avoid_hit: Set[Action] = set()
         if avoid:
             avoid_hit = {a for a in acts
-                         if position_key(root_state.apply(a)) in avoid}
+                         if a.kind == "move" and position_key(root_state.apply(a)) in avoid}
 
         for a in acts:
-            prior_val = acc_priors[a] / sample_k
-            # 若动作导致命中 avoid 集合，大幅压低先验促使搜索其它路径
+            prior_val = policy_map.get(a, 1e-4)
             if a in avoid_hit:
                 prior_val = 1e-6
             root.children[a] = MCTSNode(prior=prior_val)
         root.is_expanded = True
 
-        # 2. 添加 Dirichlet 探索噪声
-        # P0 修复（§3.1.5）：不再使用全局 np.random，改由实验种子派生的 rng 派生
-        # 独立的 numpy Generator，保证固定种子下噪声可复现。
+        # 2. 添加 Dirichlet 探索噪声（由实验种子 rng 派生确定性 Generator）
         if add_noise and len(root.children) > 1:
             num_acts = len(root.children)
-            alpha_val = 0.15
-            alphas = [alpha_val] * num_acts
+            alphas = [0.15] * num_acts
             np_rng = np.random.default_rng(rng.randrange(1 << 31))
             dir_samples = np_rng.dirichlet(alphas)
-            for (act, child), d in zip(root.children.items(), dir_samples):
+            for (_act, child), d in zip(root.children.items(), dir_samples):
                 child.prior = (1.0 - self.dirichlet_eps) * child.prior + self.dirichlet_eps * float(d)
 
         leaf_samples: List[Tuple[np.ndarray, int]] = []
 
-        # 3. 模拟主循环
-        for _ in range(self.simulations):
-            # 每次模拟采样一个确定化世界并在搜索路径中完整传播
-            if has_hidden:
-                world = root_state.sample_world(rng, reveal=False)
-                sim_state = root_state.instantiate(world)
-            else:
-                world = None
-                sim_state = root_state
-
+        def _sim_once() -> None:
+            """单次串行模拟：选择（含翻棋机会节点抽样分叉） → 公共态展开/评估 → 反传。"""
             node = root
-            state = sim_state
+            state = root_state
             sim_history = Counter(history_counts) if history_counts else Counter()
             sim_history[position_key(state)] += 1
             search_path: List[Tuple[MCTSNode, Action, int]] = []
 
-            # 3.1 选择阶段 (Select)
-            # P0 修复：子节点是在其他采样世界中展开的，某世界下合法的明子动作
-            # 在另一世界可能不存在。选择时必须按当前世界的合法动作过滤，
-            # 否则 GameState.apply()（不校验合法性）会产生非法模拟并污染统计。
             while node.is_expanded and not state.is_terminal():
+                if not node.children:
+                    break
                 parent_visits = node.visit_count
-                legal_acts = set(state.legal_actions())
-                best_act, best_child = None, None
+                best_act, best_edge = None, None
                 best_score = -float("inf")
 
-                for act, child in node.children.items():
-                    if act not in legal_acts:
-                        continue      # 该动作在当前世界非法，跳过（可用性过滤）
-                    score = child.ucb_score(parent_visits, self.c_puct)
+                for act, edge in node.children.items():
+                    score = edge.ucb_score(parent_visits, self.c_puct)
                     if score > best_score:
                         best_score = score
                         best_act = act
-                        best_child = child
+                        best_edge = edge
 
                 if best_act is None:
-                    # 当前世界在此节点无可用子动作：跳出选择，按叶子处理并补展开
                     break
 
                 search_path.append((node, best_act, state.turn))
-                state = state.apply(best_act)
+                state, node = _step_stochastic(state, best_edge, best_act, rng)
                 pk = position_key(state)
                 sim_history[pk] += 1
-                if sim_history[pk] >= rep_limit:      # C6：跟随 cfg，不再写死 3
+                if sim_history[pk] >= rep_limit:
                     state.winner, state.win_reason = -1, "repetition"
-                node = best_child
 
-            # 3.2 展开与评估阶段 (Expand & Evaluate)
             value = 0.0
             if state.is_terminal():
-                # P0 修复：终局价值统一走子者视角（原公式因 apply 切换 turn 而反号）
                 value = _terminal_value(state)
             else:
                 acts_curr = state.legal_actions()
                 if acts_curr:
-                    # P2：把已经算好的合法动作传进去，避免 predict_state 内部
-                    # 再遍历一次棋盘（legal_actions 是热路径上的主要开销之一）
                     if self._predict_accepts_acts:
-                        policy_map, v = self.net.predict_state(
-                            state, seat=state.turn, world=world,
+                        pol_leaf, v = self.net.predict_state(
+                            state, seat=state.turn, world=None,
                             history_counts=sim_history, device=self.device,
                             acts=acts_curr)
                     else:
-                        policy_map, v = self.net.predict_state(
-                            state, seat=state.turn, world=world,
+                        pol_leaf, v = self.net.predict_state(
+                            state, seat=state.turn, world=None,
                             history_counts=sim_history, device=self.device)
-                    # P0 修复：子节点取跨世界并集——已存在的子节点保留统计量与先验，
-                    # 仅补充当前世界新增的合法动作；禁止覆盖（会丢弃其他世界的访问统计）。
-                    for a in acts_curr:
-                        if a not in node.children:
-                            node.children[a] = MCTSNode(prior=policy_map.get(a, 1e-4))
-                    node.is_expanded = True
+                    _expand_node(node, acts_curr, pol_leaf)
                     value = v
 
-                    # 收集世界模式叶子样本（上限抽样）
-                    if len(leaf_samples) < 8:
-                        leaf_arr = encode_state_np(state, seat=state.turn, world=world, history_counts=sim_history)
-                        leaf_samples.append((leaf_arr, state.turn))
+            _backpropagate(search_path, value, state)
 
-            # 3.3 反向传播阶段 (Backpropagate)
-            for p_node, act, turn in reversed(search_path):
-                leaf_turn = state.turn if not state.is_terminal() else (1 - state.turn)
-                step_val = value if turn == leaf_turn else -value
-                p_node.visit_count += 1
-                child_node = p_node.children[act]
-                child_node.visit_count += 1
-                child_node.value_sum += step_val
+        def _select_leaf(virtual: Dict[Tuple[MCTSNode, Action], Tuple[int, float]]):
+            """波式选择（含虚拟损失与翻棋机会节点抽样）：返回 (path, state, sim_history, leaf_node)。"""
+            node = root
+            state = root_state
+            sim_history = Counter(history_counts) if history_counts else Counter()
+            sim_history[position_key(state)] += 1
+            path: List[Tuple[MCTSNode, Action, int]] = []
 
-        # 4. 计算动作访问分布（Q 值视图）
+            while node.is_expanded and not state.is_terminal():
+                if not node.children:
+                    break
+                parent_visits = node.visit_count
+                best_act, best_edge = None, None
+                best_score = -float("inf")
+                for act, edge in node.children.items():
+                    vk = virtual.get((node, act))
+                    if vk is None:
+                        score = edge.ucb_score(parent_visits, self.c_puct)
+                    else:
+                        v_n, v_val = vk
+                        q = (edge.value_sum + v_val) / (edge.visit_count + v_n)
+                        u = (self.c_puct * edge.prior
+                             * math.sqrt(max(1, parent_visits))
+                             / (1 + edge.visit_count + v_n))
+                        score = q + u
+                    if score > best_score:
+                        best_score = score
+                        best_act = act
+                        best_edge = edge
+                if best_act is None:
+                    break
+                path.append((node, best_act, state.turn))
+                prev = virtual.get((node, best_act), (0, 0.0))
+                virtual[(node, best_act)] = (prev[0] + 1, prev[1] - VIRTUAL_VALUE)
+                state, node = _step_stochastic(state, best_edge, best_act, rng)
+                pk = position_key(state)
+                sim_history[pk] += 1
+                if sim_history[pk] >= rep_limit:
+                    state.winner, state.win_reason = -1, "repetition"
+            return path, state, sim_history, node
+
+        # 3. 模拟主循环
+        if self.batch_size <= 1:
+            for _ in range(self.simulations):
+                _sim_once()
+        else:
+            done = 0
+            while done < self.simulations:
+                width = min(self.batch_size, self.simulations - done)
+                virtual: Dict[Tuple[MCTSNode, Action], Tuple[int, float]] = {}
+                picked = [_select_leaf(virtual) for _ in range(width)]
+
+                pending = []
+                values = [0.0] * width
+                for k, (_path, state, _hist, _node) in enumerate(picked):
+                    if state.is_terminal():
+                        values[k] = _terminal_value(state)
+                        continue
+                    acts_curr = state.legal_actions()
+                    if not acts_curr:
+                        continue
+                    pending.append((k, state, acts_curr))
+
+                if pending:
+                    items = [(picked[k][1], picked[k][1].turn, None, picked[k][2])
+                             for k, _st, _ac in pending]
+                    try:
+                        results = self.net.predict_batch(items, device=self.device)
+                    except (AttributeError, TypeError):
+                        results = [self.net.predict_state(
+                            st, seat=st.turn, world=None, history_counts=h,
+                            device=self.device)
+                            for (st, _s, _w, h) in items]
+                    for (k, _state, acts_curr), (pol_leaf, v) in zip(pending, results):
+                        values[k] = v
+                        _expand_node(picked[k][3], acts_curr, pol_leaf)
+
+                for k, (path, state, _hist, _node) in enumerate(picked):
+                    _backpropagate(path, values[k], state)
+                done += width
+
+        # 4. 计算动作访问分布
         acts_list = list(root.children.keys())
         visits = np.array([root.children[a].visit_count for a in acts_list], dtype=np.float32)
         q_vals = np.array([root.children[a].q_value for a in acts_list], dtype=np.float32)
 
-        # 严格 avoid 过滤：当存在非 avoid 动作时，彻底封锁导致重复判和的走法
-        # （复用上面已算好的 avoid_hit，不再重复 apply + position_key）
         if avoid:
             avoid_indices = [i for i, a in enumerate(acts_list) if a in avoid_hit]
             if len(avoid_indices) < len(acts_list):
@@ -282,7 +363,6 @@ class MCTS:
                     q_vals[idx] = -999.0
 
         if temperature <= 1e-3:
-            # 极低温度：Q 值优先、访问量决胜。
             best_idx = int(np.lexsort((visits, q_vals))[-1])
             probs = np.zeros_like(visits)
             probs[best_idx] = 1.0
@@ -293,15 +373,33 @@ class MCTS:
             if probs.sum() == 0:
                 probs[np.argmax(q_vals)] = 1.0
 
+        # KataGo 风格自博弈策略目标去噪（仅在 add_noise=True 的训练采样态激活）：
+        # 1. 落子抽样仍按相位温度 probs 保持探索多样性；
+        # 2. 写入回放池的 pi_vec 始终采用 T=1.0 真实访问占比（拒绝 T>1 人为拉平熵增），
+        #    并剪除因根 Dirichlet 噪声强推但实测 Q 值明显劣于最优着（< best_q - 0.15）的败着访问。
+        if add_noise and visits.max() > 0:
+            target_visits = visits.copy()
+            best_idx = int(np.lexsort((target_visits, q_vals))[-1])
+            best_q = float(q_vals[best_idx])
+            best_n = float(target_visits[best_idx])
+            for idx_i in range(len(target_visits)):
+                if (idx_i != best_idx
+                        and 0.0 < target_visits[idx_i] < best_n
+                        and q_vals[idx_i] < best_q - 0.15):
+                    target_visits[idx_i] = 0.0
+            t_sum = float(target_visits.sum())
+            target_probs = (target_visits / t_sum) if t_sum > 0 else probs
+        else:
+            target_probs = probs
+
         pi_vec = np.zeros(3650, dtype=np.float32)
         pi_dict = {}
-        for a, p in zip(acts_list, probs):
-            pi_dict[a] = float(p)
-            pi_vec[action_to_index(a)] = float(p)
+        for a, p_act, p_tgt in zip(acts_list, probs, target_probs):
+            pi_dict[a] = float(p_act)
+            pi_vec[action_to_index(a)] = float(p_tgt)
 
         chosen_act = rng.choices(acts_list, weights=probs.tolist(), k=1)[0]
 
-        # 根走子方视角期望值：子节点 Q（已是根走子方视角）按访问量加权平均
         total_visits = sum(c.visit_count for c in root.children.values())
         root_value = None
         if total_visits > 0:

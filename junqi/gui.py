@@ -66,12 +66,20 @@ CELLS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file_
 REASON_CN = {
     "flag": "军旗被扛",
     "immobilized": "无棋可走",
-    "no_capture": "连续40步未吃子，判和",
+    "no_capture": "连续70步未吃子，判和",
     "max_plies": "总步数用尽，判和",
     "repetition": "相同局面循环出现，判和",
     "draw_agreement": "双方协议和棋",
     "draw": "判定和棋",
     "resign": "认输",
+}
+
+# P4 人机对弈算力档位预设（按时间预算自适应迭代加深，最高支持 20s 大师长考）
+DIFFICULTY_PRESETS = {
+    1: {"label": "快",   "max_depth": 6,  "time_ms": 400,   "qdepth": 12, "k_worlds": 4,  "samples": 4, "apk_level": "beginner"},
+    2: {"label": "标准", "max_depth": 10, "time_ms": 1800,  "qdepth": 16, "k_worlds": 4,  "samples": 6, "apk_level": "intermediate"},
+    3: {"label": "深算", "max_depth": 14, "time_ms": 5000,  "qdepth": 18, "k_worlds": 8,  "samples": 8, "apk_level": "advanced"},
+    4: {"label": "大师", "max_depth": 20, "time_ms": 20000, "qdepth": 20, "k_worlds": 12, "samples": 8, "apk_level": "advanced"},
 }
 
 
@@ -99,9 +107,51 @@ def piece_label(piece: Piece) -> str:
     return f"{COLOR_CN[piece.color]}{RANK_CN[piece.rank]}"
 
 
+def decide_draw_offer(ai_win_pct: float, draw_pct: float, ai_loss_pct: float,
+                      ai_expert_score: float = 0.0) -> tuple[bool, str]:
+    """P4.3 智能求和仲裁纯函数：综合校准胜率分布与客观子力态势裁定是否接受玩家求和。
+
+    - 若 AI 处于明显优势（AI 胜率 > 56% 或客观专家分 > +90 且胜率 > 42%），礼貌拒绝；
+    - 若和棋概率 >= 48%、AI 劣势（负率 >= 50% 或专家分 <= -45）或局势均势，欣然接受和棋。
+    """
+    if ai_win_pct > 56.0 or (ai_expert_score > 90.0 and ai_win_pct > 42.0):
+        return False, f"AI 评估自身占据优势（胜率 {ai_win_pct:.1f}%，态势 {ai_expert_score:+.0f}），拒绝和棋"
+    if draw_pct >= 48.0 or ai_loss_pct >= 50.0 or ai_win_pct <= 48.0 or ai_expert_score <= -45.0:
+        return True, f"AI 评估局势均衡或趋和（AI胜率 {ai_win_pct:.1f}%，和率 {draw_pct:.1f}%），同意和棋"
+    return False, f"AI 认为仍有争胜空间（胜率 {ai_win_pct:.1f}%），暂不接受和棋"
+
+
+def evaluate_ai_proactive_endgame(ply: int, quiet: int,
+                                  ai_win_pct: float, draw_pct: float, ai_loss_pct: float,
+                                  ai_expert_score: float,
+                                  lost_streak: int,
+                                  draw_already_offered: bool) -> tuple[str, int]:
+    """P4.3 AI 主动认输与僵持提和纯判定函数。
+    返回 `(action, new_lost_streak)`，其中 `action` ∈ `("none", "resign", "offer_draw")`。
+    """
+    is_hopeless = (
+        ply >= 40
+        and ai_loss_pct >= 84.0
+        and ai_win_pct <= 4.5
+        and ai_expert_score <= -300.0
+    )
+    new_streak = (lost_streak + 1) if is_hopeless else 0
+    if new_streak >= 3:
+        return "resign", new_streak
+
+    if (not draw_already_offered
+            and quiet >= 40
+            and draw_pct >= 60.0
+            and abs(ai_expert_score) <= 65.0):
+        return "offer_draw", new_streak
+
+    return "none", new_streak
+
+
 class GuiApp:
-    def __init__(self, root: tk.Tk):
+    def __init__(self, root: tk.Tk, interactive_prompts: bool = True):
         self.root = root
+        self.interactive_prompts = interactive_prompts
         root.title("军棋翻棋 · 人机对战")
         root.configure(bg=BG)
         # 初始窗口尺寸与屏幕居中
@@ -169,20 +219,26 @@ class GuiApp:
 
         tk.Label(p, text="军 棋 对 战", font=FONT_TITLE, bg=BG,
                  fg="#2F5D1E").pack(pady=(0, 4))
-        self.status = tk.Label(p, text="", font=FONT, bg=BG, fg="#333",
-                               wraplength=PANEL_W - 20, justify="left")
-        self.status.pack(pady=2)
+        # 固定高度状态容器：杜绝 1~3 行提示切换引起下方全部控件上下跳动与重绘残影
+        status_box = tk.Frame(p, bg=BG, width=PANEL_W - 16, height=64)
+        status_box.pack(fill="x", pady=2)
+        status_box.pack_propagate(False)
+        self.status = tk.Label(status_box, text="", font=FONT_S, bg=BG, fg="#333",
+                               wraplength=PANEL_W - 20, justify="left", anchor="nw")
+        self.status.pack(fill="both", expand=True)
 
         row = tk.Frame(p, bg=BG)
         row.pack(pady=4)
-        tk.Button(row, text="新局", font=FONT, width=5,
+        tk.Button(row, text="新局", font=FONT, width=4,
                   command=self.new_game).pack(side="left", padx=2)
-        tk.Button(row, text="悔棋", font=FONT, width=5,
+        tk.Button(row, text="悔棋", font=FONT, width=4,
                   command=self.undo).pack(side="left", padx=2)
-        tk.Button(row, text="提示", font=FONT, width=5,
+        tk.Button(row, text="提示", font=FONT, width=4,
                   command=self.ask_hint).pack(side="left", padx=2)
-        tk.Button(row, text="求和", font=FONT, width=5,
+        tk.Button(row, text="求和", font=FONT, width=4,
                   command=self.offer_draw).pack(side="left", padx=2)
+        tk.Button(row, text="认输", font=FONT, width=4, fg="#A61C1C",
+                  command=self.resign_game).pack(side="left", padx=2)
 
         row2 = tk.Frame(p, bg=BG)
         row2.pack(pady=2)
@@ -193,27 +249,29 @@ class GuiApp:
         tk.Button(row2, text="复盘点评", font=FONT_S, bg="#E8F8F5",
                   command=self.open_replay_window).pack(side="left", padx=3)
 
-        self.ai_engine = tk.StringVar(value="apk")
+        self.ai_engine = tk.StringVar(value="expert")
+        self._agent_cache: dict = {}
         adv_engine = tk.Frame(p, bg=BG)
         adv_engine.pack(pady=2, fill="x", padx=6)
         tk.Label(adv_engine, text="AI引擎:", font=FONT_S, bg=BG).grid(row=0, column=0, rowspan=2, sticky="w", padx=(0, 4))
-        tk.Radiobutton(adv_engine, text="原生APK", variable=self.ai_engine, value="apk",
-                       font=FONT_S, bg=BG).grid(row=0, column=1, sticky="w")
         tk.Radiobutton(adv_engine, text="专家搜索", variable=self.ai_engine, value="expert",
+                       font=FONT_S, bg=BG).grid(row=0, column=1, sticky="w")
+        tk.Radiobutton(adv_engine, text="混合智能", variable=self.ai_engine, value="hybrid",
                        font=FONT_S, bg=BG).grid(row=0, column=2, sticky="w", padx=(4, 0))
         tk.Radiobutton(adv_engine, text="P4混合智能", variable=self.ai_engine, value="p4_hybrid",
                        font=FONT_S, bg=BG).grid(row=1, column=1, sticky="w")
-        tk.Radiobutton(adv_engine, text="混合智能", variable=self.ai_engine, value="hybrid",
+        tk.Radiobutton(adv_engine, text="原生APK", variable=self.ai_engine, value="apk",
                        font=FONT_S, bg=BG).grid(row=1, column=2, sticky="w", padx=(4, 0))
 
         adv = tk.Frame(p, bg=BG)
         adv.pack(pady=2)
-        tk.Label(adv, text="搜索算力:", font=FONT_S, bg=BG).pack(side="left")
-        for text, d, k in (("快", 1, 4), ("标准", 2, 6), ("深算", 3, 4)):
-            tk.Radiobutton(adv, text=text, variable=self.depth, value=d,
-                            font=FONT_S, bg=BG,
-                            command=lambda d=d, k=k: self.samples.set(k)
-                            ).pack(side="left", padx=2)
+        tk.Label(adv, text="算力:", font=FONT_S, bg=BG).pack(side="left")
+        for d_lvl, spec in DIFFICULTY_PRESETS.items():
+            tk.Radiobutton(
+                adv, text=spec["label"], variable=self.depth, value=d_lvl,
+                font=FONT_S, bg=BG,
+                command=lambda k=spec["samples"]: self.samples.set(k),
+            ).pack(side="left", padx=1)
 
         seed_row = tk.Frame(p, bg=BG)
         seed_row.pack(pady=2)
@@ -252,6 +310,7 @@ class GuiApp:
     # ------------------------------------------------------------- 对局控制
 
     def new_game(self, human_seat: int | None = None):
+        was_busy = getattr(self, "busy", False)
         if human_seat is not None:
             self.human_seat = human_seat
         seed_text = self.seed_var.get().strip()
@@ -283,7 +342,27 @@ class GuiApp:
         self.last_action = None
         self.last_action_seat = None
         self.last_action_desc = ""
+        self._ai_lost_streak = 0
+        self._ai_draw_offered = False
         self.pos_seen = Counter([position_key(self.state)])   # 可观察局面计数（循环判和）
+        # 新局清理跨局启发式与重置信念跟踪器；若旧后台线程仍在搜索则安全通知停止并换新缓存（防并发数据竞争）
+        cache = getattr(self, "_agent_cache", {})
+        if was_busy:
+            for ag in cache.values():
+                eng_inner = getattr(ag, "engine", None)
+                if eng_inner is not None:
+                    eng_inner.stopped = True
+                    cs = getattr(eng_inner, "_cpp_search", None)
+                    if cs is not None:
+                        cs.stopped = True
+            cache.clear()
+        else:
+            for ag in cache.values():
+                if hasattr(ag, "reset"):
+                    ag.reset()
+                eng_inner = getattr(ag, "engine", None)
+                if eng_inner is not None and hasattr(eng_inner, "clear_heuristics"):
+                    eng_inner.clear_heuristics()
         self.gen = getattr(self, "gen", 0) + 1
         self.refresh()
         if self.state.turn != self.human_seat:
@@ -315,6 +394,8 @@ class GuiApp:
         self.last_action = None
         self.last_action_seat = None
         self.last_action_desc = ""
+        self._ai_lost_streak = 0
+        self._ai_draw_offered = False
         self._rebuild_seen()
         self.refresh()
 
@@ -406,22 +487,33 @@ class GuiApp:
             move_rec.update(ai_meta)
         self.record["moves"].append(move_rec)
         self.state = st.apply(act)
+        # 同步推进活跃信念跟踪器（P4.1 闭环）
+        for ag in getattr(self, "_agent_cache", {}).values():
+            tracker = getattr(ag, "tracker", None)
+            if tracker is not None and hasattr(tracker, "on_action"):
+                tracker.on_action(act, st, self.state)
         self.pos_seen[position_key(self.state)] += 1
         self.last_action = act
         self.last_action_seat = st.turn
         self.last_action_desc = desc
         self.selected = self.pending_flip = self.hint_action = None
-        self.log("move", f"{'你' if st.turn == self.human_seat else 'AI'}: {desc}")
+        extra_tag = ""
+        if ai_meta and ai_meta.get("reached_depth"):
+            extra_tag = f" [d={ai_meta['reached_depth']}, {ai_meta.get('elapsed_s', 0.0):.1f}s]"
+        self.log("move", f"{'你' if st.turn == self.human_seat else 'AI'}{extra_tag}: {desc}")
         self.refresh()
         if self.state.is_terminal():
             self.save_record()
+            return
+        if self._check_ai_proactive_endgame():
             return
         if self.state.turn != self.human_seat:
             self.root.after(300, self.ai_move)
 
     def save_record(self):
         import hashlib
-        model_p = "models/best.pt" if os.path.exists("models/best.pt") else "models/bc_best.pt"
+        from .ai import default_play_model_path
+        model_p = default_play_model_path()
         model_sha = None
         if os.path.exists(model_p):
             try:
@@ -477,52 +569,128 @@ class GuiApp:
 
     # ------------------------------------------------------------- AI
 
+    def _get_configured_agent(self, engine_type: str, diff_level: int, seed: int):
+        """获取或跨步复用搜索引擎实例，并按当前算力档位动态注入深度与毫秒时间预算。"""
+        from .ai import ExpertAgent, HybridAgent, NNAgent, default_play_model_path
+        from .apk_agent import ApkNativeAgent
+        from .hybrid_engine import HybridDecisionEngine
+
+        spec = DIFFICULTY_PRESETS.get(diff_level, DIFFICULTY_PRESETS[2])
+        max_d = spec["max_depth"]
+        budget_ms = spec["time_ms"]
+        qdepth = spec["qdepth"]
+        k_worlds = spec["k_worlds"]
+        mp = default_play_model_path()
+
+        cache = getattr(self, "_agent_cache", None)
+        if cache is None:
+            cache = {}
+            self._agent_cache = cache
+
+        agent = cache.get(engine_type)
+        if engine_type == "expert":
+            if agent is None:
+                agent = ExpertAgent(
+                    SearchConfig(depth=max_d, time_limit_ms=budget_ms, qsearch_depth=qdepth),
+                    weights=self.weights, seed=seed
+                )
+                cache[engine_type] = agent
+            else:
+                agent.cfg = SearchConfig(depth=max_d, time_limit_ms=budget_ms, qsearch_depth=qdepth)
+                agent.engine.qsearch_depth = qdepth
+        elif engine_type == "hybrid":
+            # 混合引擎每个候选分别深搜，顶层深度映射为 3 / 5 / 7 / 10 + 共享时间预算
+            h_depth = {1: 3, 2: 5, 3: 7, 4: 10}.get(diff_level, 5)
+            if agent is None:
+                agent = HybridAgent(
+                    model_path=mp, search_depth=h_depth, top_k=10,
+                    time_limit_ms=budget_ms, weights=self.weights, seed=seed
+                )
+                cache[engine_type] = agent
+            else:
+                agent.search_depth = h_depth
+                agent.time_limit_ms = budget_ms
+                agent.engine.qsearch_depth = qdepth
+        elif engine_type == "p4_hybrid":
+            p4_depth = {1: 3, 2: 5, 3: 7, 4: 10}.get(diff_level, 5)
+            if agent is None:
+                agent = HybridDecisionEngine(
+                    model_path=mp, k_worlds=k_worlds, candidate_k=12,
+                    tactical_depth=p4_depth, time_limit_ms=budget_ms,
+                    weights=self.weights, seed=seed
+                )
+                cache[engine_type] = agent
+            else:
+                agent.k_worlds = k_worlds
+                agent.tactical_depth = p4_depth
+                agent.time_limit_ms = budget_ms
+                agent.engine.qsearch_depth = qdepth
+        elif engine_type == "apk":
+            apk_lvl = spec["apk_level"]
+            apk_d = {1: 3, 2: 5, 3: 7, 4: 10}.get(diff_level, 5)
+            if agent is None:
+                agent = ApkNativeAgent(
+                    level=apk_lvl, depth=apk_d, time_limit_ms=budget_ms,
+                    qsearch_depth=qdepth, seed=seed
+                )
+                cache[engine_type] = agent
+            else:
+                agent.level = apk_lvl
+                agent.depth = apk_d
+                agent.time_limit_ms = budget_ms
+                agent.qsearch_depth = qdepth
+        elif engine_type == "nn":
+            sims = {1: 30, 2: 80, 3: 160, 4: 400}.get(diff_level, 80)
+            agent = NNAgent(model_path=mp, simulations=sims, seed=seed)
+        else:
+            agent = Agent(SearchConfig(depth=min(4, diff_level + 1), samples=spec["samples"]),
+                          weights=self.weights, seed=seed)
+        return agent, spec
+
+    def _run_agent_decision(self, engine_type: str, st: GameState, diff_level: int,
+                            seed: int, avoid: set, topn: int):
+        t0 = time.perf_counter()
+        agent, spec = self._get_configured_agent(engine_type, diff_level, seed)
+        reached_depth = None
+        if engine_type == "p4_hybrid":
+            scored = agent.choose_actions(st, topn=topn, avoid=avoid, history_counts=self.pos_seen)
+            reached_depth = agent.tactical_depth
+        elif engine_type == "expert":
+            scored, stats = agent.choose_actions(st, topn=topn, avoid=avoid, return_stats=True)
+            reached_depth = stats.max_depth
+        else:
+            scored = agent.choose_actions(st, topn=topn, avoid=avoid)
+            if hasattr(agent, "search_depth"):
+                reached_depth = agent.search_depth
+            elif hasattr(agent, "depth"):
+                reached_depth = agent.depth
+        elapsed_s = time.perf_counter() - t0
+        return scored, reached_depth, elapsed_s
+
     def ai_move(self):
         if self.busy or self.state.is_terminal():
             return
         self.busy = True
         self.gen = getattr(self, "gen", 0)
         engine_type = self.ai_engine.get()
+        diff_level = self.depth.get()
+        spec = DIFFICULTY_PRESETS.get(diff_level, DIFFICULTY_PRESETS[2])
         engine_name = {"apk": "原生APK", "expert": "专家搜索", "p4_hybrid": "P4混合智能", "hybrid": "混合智能"}.get(engine_type, engine_type)
-        self.status.config(text=f"AI ({engine_name}) 思考中…")
+        rule_line = (f"第 {self.state.ply}/{self.cfg.max_plies} 手 · "
+                     f"无吃子 {self.state.quiet}/{self.cfg.no_capture_draw_plies}"
+                     f" · 循环线 {self.cfg.repetition_draw_count} 次")
+        self.status.config(text=f"AI ({engine_name} · {spec['label']}) 深度思考中…\n{rule_line}")
+        self.root.update_idletasks()
         st, seed = self.state.copy(), random.randrange(2 ** 30)
-        depth, samples, gen = self.depth.get(), self.samples.get(), self.gen
+        gen = self.gen
         avoid = self._avoid_set()
 
         def work():
             try:
-                if engine_type == "p4_hybrid":
-                    from .hybrid_engine import HybridDecisionEngine
-                    mp = "models/best.pt" if os.path.exists("models/best.pt") else "models/bc_best.pt"
-                    k = 4 if depth <= 2 else 8
-                    agent = HybridDecisionEngine(model_path=mp, k_worlds=k, seed=seed)
-                    scored = agent.choose_actions(st, topn=3, avoid=avoid, history_counts=self.pos_seen)
-                elif engine_type == "apk":
-                    from .apk_agent import ApkNativeAgent
-                    level_map = {1: "beginner", 2: "intermediate", 3: "advanced"}
-                    lvl = level_map.get(depth, "advanced")
-                    agent = ApkNativeAgent(level=lvl, seed=seed)
-                    scored = agent.choose_actions(st, topn=3, avoid=avoid)
-                elif engine_type == "hybrid":
-                    from .ai import HybridAgent
-                    mp = "models/bc_best.pt" if os.path.exists("models/bc_best.pt") else "models/best.pt"
-                    agent = HybridAgent(model_path=mp, search_depth=depth, weights=self.weights, seed=seed)
-                    scored = agent.choose_actions(st, topn=3, avoid=avoid)
-                elif engine_type == "expert":
-                    from .ai import ExpertAgent
-                    time_budget = 400 if depth <= 1 else (1000 if depth == 2 else 2500)
-                    qdepth = 8 if depth <= 1 else (12 if depth == 2 else 16)
-                    agent = ExpertAgent(SearchConfig(depth=depth, time_limit_ms=time_budget, qsearch_depth=qdepth), weights=self.weights, seed=seed)
-                    scored = agent.choose_actions(st, topn=3, avoid=avoid)
-                elif engine_type == "nn" and os.path.exists("models/best.pt"):
-                    from .ai import NNAgent
-                    sims = 15 if depth == 1 else (30 if depth == 2 else 50)
-                    agent = NNAgent(model_path="models/best.pt", simulations=sims, seed=seed)
-                    scored = agent.choose_actions(st, topn=3, avoid=avoid)
-                else:
-                    agent = Agent(SearchConfig(depth=depth, samples=samples),
-                                  weights=self.weights, seed=seed)
-                    scored = agent.choose_actions(st, topn=3, avoid=avoid)
+                # 走棋时用 topn=1 启用完整 PVS 零窗口加速，不浪费算力在次优动作全窗口上
+                scored, reached_d, elapsed_s = self._run_agent_decision(
+                    engine_type, st, diff_level, seed, avoid, topn=1
+                )
 
                 if not scored:
                     acts = st.legal_actions()
@@ -533,6 +701,8 @@ class GuiApp:
                 ai_meta = {
                     "engine": engine_type,
                     "ai_seed": seed,
+                    "reached_depth": reached_d,
+                    "elapsed_s": round(elapsed_s, 3),
                     "top_scored": [(str(a), round(float(s), 2)) for a, s in scored[:3]],
                 }
                 self.result_q.put(("move", (best_act, ai_meta), gen))
@@ -554,48 +724,21 @@ class GuiApp:
         self.busy = True
         self.gen = getattr(self, "gen", 0)
         engine_type = self.ai_engine.get()
+        diff_level = self.depth.get()
         engine_name = {"apk": "原生APK", "expert": "专家搜索", "p4_hybrid": "P4混合智能", "hybrid": "混合智能"}.get(engine_type, engine_type)
         self.status.config(text=f"计算提示 ({engine_name}) 中…")
+        self.root.update_idletasks()
         st, seed = self.state.copy(), random.randrange(2 ** 30)
-        depth, samples, gen = self.depth.get(), self.samples.get(), self.gen
+        gen = self.gen
         avoid = self._avoid_set()
 
         def work():
             try:
-                if engine_type == "p4_hybrid":
-                    from .hybrid_engine import HybridDecisionEngine
-                    mp = "models/best.pt" if os.path.exists("models/best.pt") else "models/bc_best.pt"
-                    k = 4 if depth <= 2 else 8
-                    agent = HybridDecisionEngine(model_path=mp, k_worlds=k, seed=seed)
-                    scored = agent.choose_actions(st, topn=3, avoid=avoid, history_counts=self.pos_seen)
-                elif engine_type == "apk":
-                    from .apk_agent import ApkNativeAgent
-                    level_map = {1: "beginner", 2: "intermediate", 3: "advanced"}
-                    lvl = level_map.get(depth, "advanced")
-                    agent = ApkNativeAgent(level=lvl, seed=seed)
-                    scored = agent.choose_actions(st, topn=3, avoid=avoid)
-                elif engine_type == "hybrid":
-                    from .ai import HybridAgent
-                    mp = "models/bc_best.pt" if os.path.exists("models/bc_best.pt") else "models/best.pt"
-                    agent = HybridAgent(model_path=mp, search_depth=depth, weights=self.weights, seed=seed)
-                    scored = agent.choose_actions(st, topn=3, avoid=avoid)
-                elif engine_type == "expert":
-                    from .ai import ExpertAgent
-                    time_budget = 400 if depth <= 1 else (1000 if depth == 2 else 2500)
-                    qdepth = 8 if depth <= 1 else (12 if depth == 2 else 16)
-                    agent = ExpertAgent(SearchConfig(depth=depth, time_limit_ms=time_budget, qsearch_depth=qdepth), weights=self.weights, seed=seed)
-                    scored = agent.choose_actions(st, topn=3, avoid=avoid)
-                elif engine_type == "nn" and os.path.exists("models/best.pt"):
-                    from .ai import NNAgent
-                    sims = 15 if depth == 1 else (30 if depth == 2 else 50)
-                    agent = NNAgent(model_path="models/best.pt", simulations=sims, seed=seed)
-                    scored = agent.choose_actions(st, topn=3, avoid=avoid)
-                else:
-                    agent = Agent(SearchConfig(depth=depth, samples=samples),
-                                  weights=self.weights, seed=seed)
-                    scored = agent.choose_actions(st, topn=3, avoid=avoid)
+                scored, _, _ = self._run_agent_decision(
+                    engine_type, st, diff_level, seed, avoid, topn=3
+                )
                 self.result_q.put(("hint", scored, gen))
-            except Exception as e:
+            except Exception:
                 import traceback
                 traceback.print_exc()
                 acts = st.legal_actions()
@@ -611,8 +754,8 @@ class GuiApp:
             self.root.after(120, self._poll)
             return
         if gen != getattr(self, "gen", 0):      # 新局/悔棋后的过期结果，丢弃
-            self.busy = False
-            self.refresh()
+            if self.busy:
+                self.root.after(120, self._poll)
             return
         self.busy = False
         if kind == "move" and payload is not None:
@@ -640,7 +783,10 @@ class GuiApp:
         self.update_winrate()
 
     def get_winrate(self) -> tuple[float, float, float]:
-        """计算当前局面 (红方胜率%, 和棋率%, 蓝方胜率%)。"""
+        """计算当前局面 (红方胜率%, 和棋率%, 蓝方胜率%)。
+        P4.3 升级：全引擎模式统一优先调用缓存的公共态校准价值网络（CPU 轻量毫秒级推理，零主线程阻塞），
+        并与结构性死锁断言、无吃子时钟平滑衔接；模型缺失时无缝回退至专家估值映射。
+        """
         st = self.state
         if st.is_terminal():
             if st.winner == -1:
@@ -650,44 +796,36 @@ class GuiApp:
                 return (100.0, 0.0, 0.0) if st.winner == r_seat else (0.0, 0.0, 100.0)
             return (100.0, 0.0, 0.0) if st.winner == 0 else (0.0, 0.0, 100.0)
 
-        # 0. 顶层结构性必和死锁断言（Dead Draw Assertion）
         from .analysis import is_dead_draw
         is_draw, _ = is_dead_draw(st)
         if is_draw:
             return 0.0, 100.0, 0.0
 
-        engine_type = self.ai_engine.get() if hasattr(self, "ai_engine") else "expert"
+        from .ai import default_play_model_path, evaluate_expert, load_net_cached
+        model_p = default_play_model_path()
+        if model_p and os.path.exists(model_p):
+            try:
+                # GUI 态势条固定走缓存 CPU 轻量单次前向 (~1.5ms)，杜绝与后台搜索抢锁或触发显存抖动
+                net = load_net_cached(model_p, "cpu")
+                _, v_dict = net.predict_probabilities(
+                    st, seat=st.turn, history_counts=self.pos_seen, device="cpu"
+                )
+                p_win = float(v_dict["win"])
+                p_draw = float(v_dict["draw"])
+                p_loss = float(v_dict["loss"])
+                turn_color = st.my_color()
+                if turn_color == "r":
+                    p_red, p_blue = p_win, p_loss
+                elif turn_color == "b":
+                    p_red, p_blue = p_loss, p_win
+                else:
+                    rem = max(0.0, 1.0 - p_draw)
+                    p_red = p_blue = 0.5 * rem
+                return p_red * 100.0, p_draw * 100.0, p_blue * 100.0
+            except Exception:
+                pass
 
-        # 仅当显式选择 P4 混合智能时，才尝试调用神经网络模型
-        if engine_type in ("p4_hybrid", "hybrid"):
-            model_p = "models/best.pt" if os.path.exists("models/best.pt") else "models/bc_best.pt"
-            if os.path.exists(model_p):
-                try:
-                    if not hasattr(self, "_cached_hybrid_engine") or getattr(self, "_cached_model_path", "") != model_p:
-                        from .hybrid_engine import HybridDecisionEngine
-                        self._cached_hybrid_engine = HybridDecisionEngine(model_path=model_p, k_worlds=4)
-                        self._cached_model_path = model_p
-                    info = self._cached_hybrid_engine.evaluate_position(st, history_counts=self.pos_seen)
-                    p_win = info["win"]
-                    p_draw = info["draw"]
-                    p_loss = info["loss"]
-                    turn_color = st.my_color()
-                    if turn_color == "r":
-                        p_red = p_win
-                        p_blue = p_loss
-                    elif turn_color == "b":
-                        p_red = p_loss
-                        p_blue = p_win
-                    else:
-                        rem = 1.0 - p_draw
-                        p_red = 0.5 * rem
-                        p_blue = 0.5 * rem
-                    return p_red * 100.0, p_draw * 100.0, p_blue * 100.0
-                except Exception:
-                    pass
-
-        # 专家搜索引擎估值映射（根据局面评分、残局时钟与和棋拓扑平滑映射）
-        from .ai import evaluate_expert
+        # 回退路径：专家搜索引擎估值映射
         seat0_color = st.seat_color.get(0)
         score0 = evaluate_expert(st, seat=0, w=self.weights)
         if seat0_color == "r":
@@ -697,23 +835,35 @@ class GuiApp:
         else:
             red_score = 0.0
 
-        # 根据残局阶段、无吃子步数动态估计和棋概率
         quiet = getattr(st, "quiet", 0)
-        max_q = getattr(st.cfg, "no_capture_draw_plies", 40)
+        max_q = getattr(st.cfg, "no_capture_draw_plies", 70)
         progress = min(1.0, quiet / max_q) if max_q > 0 else 0.0
         p_draw_base = 0.20 + 0.60 * (progress ** 1.5)
-
-        # 估值越接近 0，和棋概率越逼近 100%
         abs_score = abs(red_score)
         score_draw_factor = math.exp(-abs_score / 60.0)
         p_draw = min(0.99, p_draw_base + (1.0 - p_draw_base) * score_draw_factor)
 
-        # 胜负概率分配
         p_red_raw = 1.0 / (1.0 + math.exp(-max(-600.0, min(600.0, red_score)) / 100.0))
         p_rem = max(0.01, 1.0 - p_draw)
         p_red = p_red_raw * p_rem
         p_blue = (1.0 - p_red_raw) * p_rem
         return p_red * 100.0, p_draw * 100.0, p_blue * 100.0
+
+    def _ai_situation_metrics(self) -> tuple[float, float, float, float]:
+        """返回 AI 视角的 `(ai_win_pct, draw_pct, ai_loss_pct, ai_expert_score)`。"""
+        from .ai import evaluate_expert
+        red_pct, draw_pct, blue_pct = self.get_winrate()
+        ai_seat = 1 - self.human_seat
+        ai_color = self.state.seat_color.get(ai_seat)
+        if ai_color == "r":
+            ai_win_pct, ai_loss_pct = red_pct, blue_pct
+        elif ai_color == "b":
+            ai_win_pct, ai_loss_pct = blue_pct, red_pct
+        else:
+            rem = max(0.0, 100.0 - draw_pct)
+            ai_win_pct = ai_loss_pct = 0.5 * rem
+        ai_exp = float(evaluate_expert(self.state, seat=ai_seat, w=self.weights)) if ai_color else 0.0
+        return ai_win_pct, draw_pct, ai_loss_pct, ai_exp
 
     def update_winrate(self):
         red_pct, draw_pct, blue_pct = self.get_winrate()
@@ -722,51 +872,99 @@ class GuiApp:
         cv.delete("all")
         w = PANEL_W - 24
         h = 12
-        w_red = max(0, min(w, int(w * red_pct / 100.0)))
-        w_draw = max(0, min(w - w_red, int(w * draw_pct / 100.0)))
+        w_red = max(0, min(w, int(round(w * red_pct / 100.0))))
+        w_draw = max(0, min(w - w_red, int(round(w * draw_pct / 100.0))))
 
-        # 1. 红方胜率段
         if w_red > 0:
             cv.create_rectangle(0, 0, w_red, h, fill=R_FACE, outline="")
-        # 2. 和棋概率段
         if w_draw > 0:
             cv.create_rectangle(w_red, 0, w_red + w_draw, h, fill="#9E9E9E", outline="")
-        # 3. 蓝方胜率段
         if w_red + w_draw < w:
             cv.create_rectangle(w_red + w_draw, 0, w, h, fill=B_FACE, outline="")
         cv.create_line(w / 2, 0, w / 2, h, fill="#FFFFFF", width=2, dash=(2, 2))
 
-    def offer_draw(self):
-        if self.busy:
-            return
-        if self.state.is_terminal():
-            messagebox.showinfo("提示", "当前对局已经结束！")
-            return
+    def _check_ai_proactive_endgame(self) -> bool:
+        """检查是否触发 AI 主动认输或连续僵持主动提和；若终局已结算则返回 True。"""
+        if not getattr(self, "interactive_prompts", True) or self.state.is_terminal():
+            return False
         if self.state.turn != self.human_seat:
-            messagebox.showinfo("提示", "请在你的行动回合提出求和！")
-            return
-
-        red_pct, draw_pct, blue_pct = self.get_winrate()
-        ai_seat = 1 - self.human_seat
-        ai_color = self.state.seat_color.get(ai_seat)
-        if ai_color == "r":
-            ai_win_pct = red_pct
-        elif ai_color == "b":
-            ai_win_pct = blue_pct
-        else:
-            ai_win_pct = 50.0
-
-        # AI 智能求和判定：AI胜率 <= 55% 或 和棋率 >= 45% 时接受和棋
-        if ai_win_pct <= 55.0 or draw_pct >= 45.0:
-            self.state.winner = -1
-            self.state.win_reason = "draw_agreement"
-            self.log("draw", f"你提出了求和，AI 评估局势均衡（AI胜率 {ai_win_pct:.1f}%，和率 {draw_pct:.1f}%），同意和棋！")
-            messagebox.showinfo("求和成功", f"AI 接受了你的求和请求！（AI预估胜率 {ai_win_pct:.1f}%，和率 {draw_pct:.1f}%）\n双方握手言和。")
+            return False
+        ai_win, draw_pct, ai_loss, ai_exp = self._ai_situation_metrics()
+        act_kind, self._ai_lost_streak = evaluate_ai_proactive_endgame(
+            self.state.ply, self.state.quiet,
+            ai_win, draw_pct, ai_loss, ai_exp,
+            getattr(self, "_ai_lost_streak", 0),
+            getattr(self, "_ai_draw_offered", False),
+        )
+        if act_kind == "resign":
+            self.state.winner = self.human_seat
+            self.state.win_reason = "resign"
+            self.log("resign", f"AI 评估大势已去（负率 {ai_loss:.1f}%，态势 {ai_exp:+.0f}），主动向你认输！")
+            messagebox.showinfo("AI 认输", f"AI 评估已无力回天（预估负率 {ai_loss:.1f}%），主动投子认输。\n恭喜获胜！")
             self.save_record()
             self.refresh()
-        else:
-            self.log("draw", f"你提出了求和，AI 认为自身占据优势（AI胜率 {ai_win_pct:.1f}%），拒绝了和棋。")
-            messagebox.showinfo("求和被拒", f"AI 认为自身处于明显优势（胜率约 {ai_win_pct:.1f}%），拒绝和棋，请继续对局！")
+            return True
+        if act_kind == "offer_draw":
+            self._ai_draw_offered = True
+            agree = messagebox.askyesno(
+                "AI 提议和棋",
+                f"连续 {self.state.quiet} 手无吃子，AI 评估局势已入僵持死区（和棋率 {draw_pct:.1f}%）。\n是否同意握手言和？",
+            )
+            if agree:
+                self.state.winner = -1
+                self.state.win_reason = "draw_agreement"
+                self.log("draw", f"AI 提议和棋（和率 {draw_pct:.1f}%），你同意握手言和。")
+                self.save_record()
+                self.refresh()
+                return True
+            self.log("draw", "AI 提议和棋，你选择继续战斗。")
+        return False
+
+    def offer_draw(self, interactive: bool = True) -> bool:
+        if self.busy:
+            return False
+        if self.state.is_terminal():
+            if interactive:
+                messagebox.showinfo("提示", "当前对局已经结束！")
+            return False
+        if self.state.turn != self.human_seat:
+            if interactive:
+                messagebox.showinfo("提示", "请在你的行动回合提出求和！")
+            return False
+
+        ai_win_pct, draw_pct, ai_loss_pct, ai_exp = self._ai_situation_metrics()
+        accepted, msg = decide_draw_offer(ai_win_pct, draw_pct, ai_loss_pct, ai_exp)
+        if accepted:
+            self.state.winner = -1
+            self.state.win_reason = "draw_agreement"
+            self.log("draw", f"你提出求和：{msg}！")
+            if interactive:
+                messagebox.showinfo("求和成功", f"{msg}！\n双方握手言和。")
+            self.save_record()
+            self.refresh()
+            return True
+        self.log("draw", f"你提出求和：{msg}。")
+        if interactive:
+            messagebox.showinfo("求和被拒", f"{msg}，请继续对局！")
+        return False
+
+    def resign_game(self, confirm: bool = True) -> bool:
+        """P4.3 玩家主动认输（对齐官方 code 21 终局语义）。"""
+        if self.busy:
+            return False
+        if self.state.is_terminal():
+            if confirm:
+                messagebox.showinfo("提示", "当前对局已经结束！")
+            return False
+        if confirm and not messagebox.askyesno("确认认输", "确定要投子认输结束本局吗？"):
+            return False
+        self.gen = getattr(self, "gen", 0) + 1
+        self.state.winner = 1 - self.human_seat
+        self.state.win_reason = "resign"
+        self.log("resign", "你选择了投子认输，AI 获胜。")
+        self.save_record()
+        self.refresh()
+        return True
 
     def draw_board(self):
         cv = self.canvas

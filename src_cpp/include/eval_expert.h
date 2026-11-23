@@ -53,8 +53,23 @@ inline int rank_kind(uint8_t rank_value) {
 // ---------------------------------------------------------------- 权重
 
 struct ExpertWeights {
-    // 以 Rank 枚举值（0..22）为下标；未出现的值为 0。
-    std::array<double, 32> piece{};
+    // 以 Rank 枚举值（0..22）为下标；默认对齐方案 B 百元分制 EvalWeights()。
+    std::array<double, 32> piece{{
+        0.0, 0.0, 0.0, 0.0, 0.0,
+        43.0,  // 5: GONG
+        18.0,  // 6: PAI
+        24.0,  // 7: LIAN
+        31.0,  // 8: YING
+        39.0,  // 9: TUAN
+        52.0,  // 10: LV
+        78.0,  // 11: SHI
+        112.0, // 12: JUN
+        140.0, // 13: SI
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        58.0,  // 20: ZHA
+        30.0,  // 21: LEI
+        50.0,  // 22: QI
+    }};
 
     double camp_occ{10.0};
     double hq_locked{-8.0};
@@ -68,9 +83,9 @@ struct ExpertWeights {
     double hidden_tempo{6.0};
     double echelon_si_compensation{18.0};
     double camp_matrix_weight{12.0};
-    double mine_flag_guard_bonus{80.0};
+    double mine_flag_guard_bonus{18.0};
     double bomb_ratio{1.0 / 3.0};
-    bool use_dynamic_bomb{true};
+    bool use_dynamic_bomb{false};
 
     // 走法排序专用（切片 2 的 _score_action 需要；与 EvalWeights 默认值一致）
     double bomb_suicide_exchange{150'000.0};

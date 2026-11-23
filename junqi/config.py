@@ -69,10 +69,10 @@ class EvalWeights:
     camp_outstrike_bias: float = 400000.0   # 行营单向扑杀在走法排序中的特权加分 (开局50.1%吃子源自行营)
     camp_adjacent_flip_bias: float = 50000.0 # 据点邻域辐射翻棋启发加分 (96.2%邻营翻棋)
     # 原版 APK (libjunqi.so) 逆向工业级特性 (P1)
-    piece_scale_mode: str = "default"        # "default" (线性 18~100) 或 "apk_exponential" (等比 30~2560)
-    use_dynamic_bomb: bool = True            # 动态炸弹定价：随敌方存活最大军衔缩放 (0x600ca 公式)
-    bomb_ratio: float = 0.3333333333333333   # 炸弹动态比例：默认 1/3
-    mine_flag_guard_bonus: float = 80.0      # 地雷守护军旗关键通道加分 (0x124094 +80)
+    piece_scale_mode: str = "default"        # "default" (百元分制 18~135) 或 "apk_exponential" (等比 30~2560)
+    use_dynamic_bomb: bool = False           # APK 1/3 等比动态炸弹开关（仅 apk_exponential 开启；百元分制走独立高阶定价）
+    bomb_ratio: float = 0.3333333333333333   # APK 炸弹动态比例：默认 1/3
+    mine_flag_guard_bonus: float = 18.0      # 地雷守护军旗关键通道加分（百元分制 18.0；apk_weights 为 80.0）
     # 2026-09-06 实战战术缺陷修复 (P1: 行营阻断守护、空营中继推进与严禁弃营送死)
     camp_gatekeeper_ratio: float = 0.35      # 行营阻断守护加成：己方弱子在营内阻挡敌方大子时赋予其价值的 35% 守护分
     camp_staging_bonus: float = 18.0         # 空行营中继推进加成：大子占据直通空营安全中继点时加分
@@ -89,12 +89,12 @@ class EvalWeights:
                     Rank.GONG: 80.0, Rank.ZHA: 426.0, Rank.LEI: 70.0, Rank.QI: 50.0,
                 }
             else:
-                # 军旗的胜负价值由搜索的终局分体现，估值中只保留小额物质分，
-                # 避免 1000 分进入暗子期望分摊后放大"翻子增值"假象。
+                # 方案 B（P1 校准）：百元分制下拉开大子级差（SI 140 / JUN 112 >> ZHA_eff 68），
+                # 既杜绝军长/司令撞炸弹，又保证炸弹显著高于旅/工/团/营/连/排/雷而绝不贱卖。
                 self.piece = {
-                    Rank.SI: 100, Rank.JUN: 90, Rank.SHI: 75, Rank.LV: 60,
-                    Rank.TUAN: 45, Rank.YING: 35, Rank.LIAN: 25, Rank.PAI: 18,
-                    Rank.GONG: 42, Rank.ZHA: 52, Rank.LEI: 30, Rank.QI: 50,
+                    Rank.SI: 140.0, Rank.JUN: 112.0, Rank.SHI: 78.0, Rank.LV: 52.0,
+                    Rank.TUAN: 39.0, Rank.YING: 31.0, Rank.LIAN: 24.0, Rank.PAI: 18.0,
+                    Rank.GONG: 43.0, Rank.ZHA: 58.0, Rank.LEI: 30.0, Rank.QI: 50.0,
                 }
 
     @classmethod

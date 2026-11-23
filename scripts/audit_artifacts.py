@@ -4,13 +4,17 @@
 用途：在重训/重测之前，先回答"手上这些 .pt / 日志 / 数据集到底还有多少可信"。
 
     python scripts/audit_artifacts.py                 # 查 models/
-    python scripts/audit_artifacts.py --models-dir models --p1 datasets/p1_v3
+    python scripts/audit_artifacts.py --models-dir models --p1 datasets/p1_v5
     python scripts/audit_artifacts.py --probe         # 额外做 Value 头行为探针（较慢）
 
 产出三部分：
   A. 权重文件两两比对（是否只是互相的副本；checkpoint 会取 ckpt["net"]）
-  B. Value 头在 p1_v3/test 上的平衡准确率 / MAE / 预测分布 / 塌缩告警
+  B. Value 头在 `--p1`（默认 p1_v5）/test 上的平衡准确率 / MAE / 胜负 AUC / 预测分布 / 塌缩告警
   C. elo_history.jsonl 逐轮门控与晋升记录
+
+⚠️ 默认数据集自 2026-09-18 起为 `datasets/p1_v5`：p1_v1~p1_v4 的 Value 标签
+用了错误的参考系（把 list.cfg 的 P1/P2 索引当引擎座位号比较 ⇒ 约一半对局标签反向），
+在旧集上做 B 段会把健康模型判成不达标、把"背下反转标签"的模型判成达标。
 
 设计背景（2026-09-15 审查）：
   · `models/best.pt` 曾与 `models/pool/bc_best.pt` **逐位相同** —— 说明它从未被
@@ -33,7 +37,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from junqi.net import JunqiNet                                    # noqa: E402
 
 DEFAULT_MODELS = "models"
-DEFAULT_P1 = "datasets/p1_v3"
+DEFAULT_P1 = "datasets/p1_v5"
 
 KEY_FILES = [
     "best.pt", "bc_best.pt", "value_distilled_v2.pt", "value_distilled.pt",

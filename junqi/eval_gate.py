@@ -199,6 +199,9 @@ def _run_pair(job) -> List[dict]:
     init_json 非空时**两局共用同一副初始局面**（配对同牌），否则每局各自随机发牌；
     device 由调用方透传，不再写死 "cpu"。
     """
+    import torch
+    torch.set_num_threads(1)
+
     spec_a, spec_b, seed, max_plies, model_a, model_b, init_json, device = job
     if isinstance(init_json, (list, tuple)):
         raise ValueError("init_json 必须是单个初始局面（JSON 字符串），"
@@ -245,15 +248,51 @@ def run_gate(spec_a: str, spec_b: str, seeds: List[int],
         raise ValueError(f"init_states 长度 {len(init_states)} 与 seeds "
                          f"{len(seeds)} 不一致（配对同牌要求一一对应）")
 
-    jobs = [(spec_a, spec_b, s, max_plies, model_a, model_b, js, device)
-            for s, js in zip(seeds, init_states)]
-    if workers > 1:
+    def _is_pure_nn_spec(sp: str) -> bool:
+        return sp == "nn" or sp.startswith("nn_mcts") or sp == "nn_rl"
+
+    use_gpu_srv = (
+        workers > 1
+        and str(device).startswith("cuda")
+        and (_is_pure_nn_spec(spec_a) or _is_pure_nn_spec(spec_b))
+        and ((model_a and os.path.exists(model_a)) or (model_b and os.path.exists(model_b)))
+    )
+
+    if use_gpu_srv:
         import multiprocessing as mp
-        with mp.Pool(processes=workers) as pool:
-            chunks = pool.map(_run_pair, jobs)
+        from .gpu_infer_server import GPUInferenceServer, init_gpu_worker
+        from .net import JunqiNet
+
+        slot_models = {}
+        eff_a, eff_b = model_a, model_b
+        if _is_pure_nn_spec(spec_a) and model_a and os.path.exists(model_a):
+            slot_models[0] = JunqiNet.load_from_file(model_a, device=device)
+            eff_a = "__gpu_slot_0__"
+        if _is_pure_nn_spec(spec_b) and model_b and os.path.exists(model_b):
+            if model_a and os.path.abspath(model_b) == os.path.abspath(model_a) and 0 in slot_models:
+                eff_b = "__gpu_slot_0__"
+            else:
+                slot_models[1] = JunqiNet.load_from_file(model_b, device=device)
+                eff_b = "__gpu_slot_1__"
+
+        jobs = [(spec_a, spec_b, s, max_plies, eff_a, eff_b, js, "cpu")
+                for s, js in zip(seeds, init_states)]
+        ctx = mp.get_context("spawn")
+        with GPUInferenceServer(slot_models, num_workers=workers, device=device) as srv:
+            with ctx.Pool(processes=workers, initializer=init_gpu_worker,
+                          initargs=srv.worker_initargs()) as pool:
+                chunks = pool.map(_run_pair, jobs)
         records = [r for c in chunks for r in c]
     else:
-        records = [r for j in jobs for r in _run_pair(j)]
+        jobs = [(spec_a, spec_b, s, max_plies, model_a, model_b, js, device)
+                for s, js in zip(seeds, init_states)]
+        if workers > 1:
+            import multiprocessing as mp
+            with mp.Pool(processes=workers) as pool:
+                chunks = pool.map(_run_pair, jobs)
+            records = [r for c in chunks for r in c]
+        else:
+            records = [r for j in jobs for r in _run_pair(j)]
 
     per_seed: List[float] = []
     adj_per_seed: List[float] = []

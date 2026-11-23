@@ -206,7 +206,8 @@ class TestNoStaleVenvPaths(unittest.TestCase):
     ALLOW = {
         # 这两处是在描述"移动前的位置"，属历史记录，非可执行示例
         "docs/CHANGELOG.md",
-        "reviews/CODE_REVIEW_2026-09-15.md",
+        # 2026-09-18 彻底瘦身：reviews/ 的字节已删，决策记录压缩进此文件
+        "docs/ARCHIVE_DECISIONS.md",
         # 本测试自身用该字符串做检查
         "tests/test_p0_env_and_launchers.py",
     }
@@ -234,6 +235,37 @@ class TestNoStaleVenvPaths(unittest.TestCase):
                     offenders.append(rel)
         self.assertEqual(sorted(set(offenders)), [],
                          f"仍指向工程内 venv 的旧路径: {sorted(set(offenders))}")
+
+
+class TestMainPyEntrypoint(unittest.TestCase):
+    """P0/P4 入口守卫：main.py 自动切换项目虚拟环境且不带参数默认启动 gui。"""
+
+    def test_main_py_exists_and_pure_stdlib_bootstrap(self):
+        p = os.path.join(BASE, "main.py")
+        self.assertTrue(os.path.isfile(p), "工程根目录应提供 main.py 统一入口")
+        src = open(p, encoding="utf-8").read()
+        self.assertIn("venv_junqi_engine", src)
+        # 顶层导入在 ensure_project_venv 之前不得 import torch 或 junqi
+        head = src.split("def ensure_project_venv")[0]
+        self.assertNotIn("import torch", head)
+        self.assertNotIn("import junqi", head)
+
+    def test_main_py_auto_switches_from_torchless_python(self):
+        py = _find_torchless_interpreter()
+        if py is None:
+            self.skipTest("本机找不到缺 torch 的解释器，跳过跨解释器重入测试")
+        r = subprocess.run([py, "main.py", "--help"], cwd=BASE,
+                           capture_output=True, timeout=180)
+        out = (r.stdout + r.stderr).decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, f"系统 Python 调 main.py --help 应自动转入 venv 成功：{out}")
+        self.assertIn("gui", out)
+
+    def test_default_subcommand_routes_to_gui(self):
+        import unittest.mock as mock
+        import junqi.__main__ as main_mod
+        with mock.patch("junqi.gui.main") as mocked_gui:
+            main_mod.main([])
+            mocked_gui.assert_called_once()
 
 
 if __name__ == "__main__":
