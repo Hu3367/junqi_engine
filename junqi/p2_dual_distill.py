@@ -324,6 +324,7 @@ def label_and_save_split(
     workers: int = 0,
     seed: int = 2026,
     log_every: int = 500,
+    in_channels: int = NUM_CHANNELS,
 ) -> dict:
     """对提取的公共局面列表执行 C++ 教师精确打标并压缩保存为温度无关的 `.npz`。"""
     n = len(records)
@@ -338,7 +339,7 @@ def label_and_save_split(
         payloads = [rec["state"].to_json() for rec in records]
         chunksize = max(1, min(16, n // (workers * 4) or 1))
         print(f"[P2-Label] 启动 {workers} 个并行 C++ 教师进程打标 {n} 个去重公共局面 "
-              f"(depth={depth}, budget={time_limit_ms}ms) ...", flush=True)
+              f"(depth={depth}, budget={time_limit_ms}ms, in_ch={in_channels}) ...", flush=True)
         with mp.Pool(
             processes=workers,
             initializer=_init_label_worker,
@@ -367,7 +368,8 @@ def label_and_save_split(
                 elapsed = time.perf_counter() - t0
                 print(f"[P2-Label] 单进程进度 {idx}/{n} ({elapsed:.1f}s)", flush=True)
 
-    states_arr = np.empty((n, NUM_CHANNELS, 12, 5), dtype=np.float32)
+    eff_ch = max(int(in_channels), NUM_CHANNELS)
+    states_arr = np.empty((n, eff_ch, 12, 5), dtype=np.float32)
     masks_arr = np.zeros((n, ACTION_SPACE_SIZE), dtype=bool)
     human_acts = np.empty(n, dtype=np.int16)
     phases_arr = np.empty(n, dtype=np.int8)
@@ -386,7 +388,8 @@ def label_and_save_split(
         st = rec["state"]
         # 严格编码纯公共态（world=None -> channel 35 == 0.0）
         states_arr[i] = encode_state_np(
-            st, seat=st.turn, world=None, history_counts=rec["history_counts"]
+            st, seat=st.turn, world=None, history_counts=rec["history_counts"],
+            in_channels=eff_ch,
         )
         masks_arr[i] = legal_action_mask(st)
         human_acts[i] = int(rec["human_action"])
@@ -462,10 +465,11 @@ def build_teacher_dataset(
     workers: int = 0,
     seed: int = 2026,
     max_games: Optional[int] = None,
+    in_channels: int = NUM_CHANNELS,
 ) -> dict:
     """构建完整的 P2 离线教师打标数据集（train.npz + val.npz + metadata.json）。"""
     os.makedirs(out_dir, exist_ok=True)
-    print(f"[P2-Dataset] 从 {p1_dir} 提取去重公共局面 (train={train_states}, val={val_states}) ...",
+    print(f"[P2-Dataset] 从 {p1_dir} 提取去重公共局面 (train={train_states}, val={val_states}, in_ch={in_channels}) ...",
           flush=True)
     train_recs = extract_split_positions(
         p1_dir=p1_dir, sav_dir=sav_dir, split="train",
@@ -479,15 +483,18 @@ def build_teacher_dataset(
     train_info = label_and_save_split(
         train_recs, os.path.join(out_dir, "train.npz"),
         depth=depth, time_limit_ms=time_limit_ms, workers=workers, seed=seed,
+        in_channels=in_channels,
     )
     val_info = label_and_save_split(
         val_recs, os.path.join(out_dir, "val.npz"),
         depth=depth, time_limit_ms=time_limit_ms, workers=workers, seed=seed + 100000,
+        in_channels=in_channels,
     )
 
     meta = {
-        "schema_version": "p2_teacher_1.0",
+        "schema_version": "p2_teacher_1.1",
         "source_p1_dir": p1_dir,
+        "in_channels": int(in_channels),
         "public_state_scrubbed": True,
         "leak_free_canonical_test": True,
         "teacher_depth": depth,
@@ -612,6 +619,9 @@ def train_dual_distill(
     patience: int = 5,
     seed: int = 2026,
     device: Optional[str] = None,
+    in_channels: Optional[int] = None,
+    num_blocks: Optional[int] = None,
+    channels: Optional[int] = None,
 ) -> dict:
     """在离线 C++ 教师数据集上执行 Policy-Value 双头协同蒸馏，并在 p1_v5/val 上严格选型。"""
     if os.path.abspath(out_path) == os.path.abspath("models/best.pt"):
@@ -654,12 +664,34 @@ def train_dual_distill(
     # 加载 p1_v5/val 全量客观终局集，用于守卫 Value 头绝不退化或塌缩
     p1_val = load_p1_arrays(p1_dir, "val")
 
+    eff_in = int(in_channels) if in_channels is not None else int(tr_states.shape[1])
     if os.path.exists(base_model):
-        net = JunqiNet.load_from_file(base_model, device=device)
         ref_net = JunqiNet.load_from_file(base_model, device=device)
+        eff_blocks = int(num_blocks) if num_blocks is not None else len(ref_net.blocks)
+        eff_ch = int(channels) if channels is not None else int(ref_net.in_conv[0].out_channels)
+        same_student_arch = (
+            eff_in == ref_net.in_channels
+            and eff_blocks == len(ref_net.blocks)
+            and eff_ch == int(ref_net.in_conv[0].out_channels)
+        )
+        if same_student_arch:
+            net = JunqiNet.load_from_file(base_model, device=device)
+        else:
+            print(
+                f"[P2-Distill] 跨架构扩容蒸馏: 基座 ({ref_net.in_channels}ch, {len(ref_net.blocks)}x{ref_net.in_conv[0].out_channels}) "
+                f"-> 学生 ({eff_in}ch, {eff_blocks}x{eff_ch})，直接继承已校准 17 维 value_scalar 旁路",
+                flush=True,
+            )
+            net = JunqiNet(
+                in_channels=eff_in, num_blocks=eff_blocks, channels=eff_ch, scalar_skip=True
+            ).to(device)
+            if getattr(ref_net, "scalar_skip", False):
+                net.value_scalar.load_state_dict(ref_net.value_scalar.state_dict())
     else:
-        net = JunqiNet(in_channels=NUM_CHANNELS, scalar_skip=True).to(device)
-        ref_net = JunqiNet(in_channels=NUM_CHANNELS, scalar_skip=True).to(device)
+        eff_blocks = int(num_blocks) if num_blocks is not None else 6
+        eff_ch = int(channels) if channels is not None else 128
+        net = JunqiNet(in_channels=eff_in, num_blocks=eff_blocks, channels=eff_ch, scalar_skip=True).to(device)
+        ref_net = JunqiNet(in_channels=eff_in, num_blocks=eff_blocks, channels=eff_ch, scalar_skip=True).to(device)
         ref_net.load_state_dict(net.state_dict())
 
     ref_net.eval()

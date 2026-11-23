@@ -346,6 +346,7 @@ class GuiApp:
         self._ai_draw_offered = False
         self.pos_seen = Counter([position_key(self.state)])   # 可观察局面计数（循环判和）
         # 新局清理跨局启发式与重置信念跟踪器；若旧后台线程仍在搜索则安全通知停止并换新缓存（防并发数据竞争）
+        self._stop_background_ponder()
         cache = getattr(self, "_agent_cache", {})
         if was_busy:
             for ag in cache.values():
@@ -380,6 +381,7 @@ class GuiApp:
     def undo(self):
         if self.busy or not self.history:
             return
+        self._stop_background_ponder()
         self.gen = getattr(self, "gen", 0) + 1
         while self.history:
             st, log_len = self.history.pop()
@@ -509,6 +511,8 @@ class GuiApp:
             return
         if self.state.turn != self.human_seat:
             self.root.after(300, self.ai_move)
+        else:
+            self._start_background_ponder()
 
     def save_record(self):
         import hashlib
@@ -667,9 +671,55 @@ class GuiApp:
         elapsed_s = time.perf_counter() - t0
         return scored, reached_depth, elapsed_s
 
+    def _stop_background_ponder(self):
+        """停止玩家回合正在进行的后台置换表预热线程，确保前台搜索独占引擎。"""
+        th = getattr(self, "_ponder_thread", None)
+        eng = getattr(self, "_ponder_engine", None)
+        if eng is not None:
+            eng.stopped = True
+            cs = getattr(eng, "_cpp_search", None)
+            if cs is not None:
+                cs.stopped = True
+        if th is not None and th.is_alive():
+            th.join(timeout=0.25)
+        self._ponder_thread = None
+        self._ponder_engine = None
+
+    def _start_background_ponder(self):
+        """Pondering：利用玩家思考空档在后台对当前盘面预热 Python/C++ 置换表。"""
+        if self.busy or self.state.is_terminal() or self.state.turn != self.human_seat:
+            return
+        engine_type = self.ai_engine.get()
+        if engine_type not in ("expert", "hybrid", "p4_hybrid"):
+            return
+        self._stop_background_ponder()
+        st_snap = self.state.copy()
+        diff_level = self.depth.get()
+        try:
+            agent, spec = self._get_configured_agent(engine_type, diff_level, 2026)
+        except Exception:
+            return
+        eng = getattr(agent, "engine", None)
+        if eng is None:
+            return
+        ponder_ms = min(1500, max(400, int(spec.get("time_ms", 1000))))
+        ponder_d = min(6, max(3, int(spec.get("max_depth", 5))))
+        self._ponder_engine = eng
+
+        def _ponder_work():
+            try:
+                eng.search(st_snap, max_depth=ponder_d, time_limit_ms=ponder_ms)
+            except Exception:
+                pass
+
+        th = threading.Thread(target=_ponder_work, name="JunqiPonder", daemon=True)
+        self._ponder_thread = th
+        th.start()
+
     def ai_move(self):
         if self.busy or self.state.is_terminal():
             return
+        self._stop_background_ponder()
         self.busy = True
         self.gen = getattr(self, "gen", 0)
         engine_type = self.ai_engine.get()
@@ -721,6 +771,7 @@ class GuiApp:
         if self.busy or self.state.is_terminal() \
                 or self.state.turn != self.human_seat:
             return
+        self._stop_background_ponder()
         self.busy = True
         self.gen = getattr(self, "gen", 0)
         engine_type = self.ai_engine.get()

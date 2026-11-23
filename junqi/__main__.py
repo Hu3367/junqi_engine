@@ -208,6 +208,7 @@ def main(argv=None):
                     help="多进程并行打标进程数")
     lt.add_argument("--seed", type=int, default=2026, help="随机种子")
     lt.add_argument("--max-games", type=int, default=None, help="限制最多读取局数（冒烟调试用）")
+    lt.add_argument("--in-channels", type=int, default=38, help="编码输入通道数（38=标准，62=V3 记牌扩展）")
 
     dd = sub.add_parser("distill_dual",
                         help="P2: 基于离线教师数据集执行方案 B 温度校准的 Policy-Value 双头协同蒸馏")
@@ -230,6 +231,9 @@ def main(argv=None):
     dd.add_argument("--patience", type=int, default=5, help="早停耐心轮数")
     dd.add_argument("--seed", type=int, default=2026, help="随机种子")
     dd.add_argument("--device", default=None, help="计算设备 (cuda/cpu)")
+    dd.add_argument("--in-channels", type=int, default=None, help="学生模型输入通道数（默认跟教师 npz 自动对齐，如 62）")
+    dd.add_argument("--blocks", type=int, default=None, help="学生模型 ResNet 残差块数（如 12）")
+    dd.add_argument("--channels", type=int, default=None, help="学生模型隐藏通道数（如 128）")
 
     sub.add_parser("test", help="运行单元测试")
 
@@ -421,6 +425,7 @@ def main(argv=None):
             train_states=args.train_states, val_states=args.val_states,
             depth=args.depth, time_limit_ms=args.time_limit_ms,
             workers=args.workers, seed=args.seed, max_games=args.max_games,
+            in_channels=args.in_channels,
         )
     elif args.cmd == "distill_dual":
         from .p2_dual_distill import train_dual_distill
@@ -435,6 +440,7 @@ def main(argv=None):
             value_loss_weight=args.value_weight,
             teacher_val_blend=args.teacher_val_blend,
             patience=args.patience, seed=args.seed, device=args.device,
+            in_channels=args.in_channels, num_blocks=args.blocks, channels=args.channels,
         )
     elif args.cmd == "test":
         import unittest

@@ -258,5 +258,64 @@ class TestP4OpeningCampAndShuttleFixes(unittest.TestCase):
         self.assertEqual(chosen.kind, "flip", f"第 7 手应翻棋拓荒而非营间折返，实际: {chosen}")
 
 
+class TestV3DualTrack62ChAndValueFusion(unittest.TestCase):
+    """路线 A/B 双线并行底座守卫：62 通道记牌双轨兼容 + 12x128 扩容载入 + 混合引擎后继 Value 融合。"""
+
+    def test_62ch_card_counting_encoder_and_net_roundtrip(self):
+        import tempfile
+        import numpy as np
+        import torch
+        from junqi.encoder import NUM_CHANNELS, NUM_CHANNELS_V3, encode_state_np
+        from junqi.net import JunqiNet
+
+        st = deal(random.Random(20261123))
+        st = st.apply(Action("flip", (7, 2)))
+        st = st.apply(Action("flip", (4, 2)))
+        a38 = encode_state_np(st, in_channels=NUM_CHANNELS)
+        a62 = encode_state_np(st, in_channels=NUM_CHANNELS_V3)
+        self.assertEqual(a38.shape, (38, 12, 5))
+        self.assertEqual(a62.shape, (62, 12, 5))
+        np.testing.assert_array_equal(a38, a62[:38])
+        # 62 通道记牌先验必须在 [0, 1] 范围内且包含有效非零编制信息
+        self.assertTrue(float(a62[38:].min()) >= 0.0 and float(a62[38:].max()) <= 1.0)
+        self.assertGreater(float(a62[38:].sum()), 10.0)
+
+        # 验证 62ch 12x128 JunqiNet 保存与 load_from_file 自描述推断，及 38ch 基座对 62ch 输入的自动裁剪兼容
+        with tempfile.TemporaryDirectory() as tmp:
+            p62 = os.path.join(tmp, "v3_62ch.pt")
+            net62 = JunqiNet(in_channels=62, num_blocks=12, channels=128, scalar_skip=True)
+            net62.save(p62)
+            loaded = JunqiNet.load_from_file(p62, device="cpu")
+            self.assertEqual(loaded.in_channels, 62)
+            self.assertEqual(len(loaded.blocks), 12)
+            self.assertEqual(loaded.in_conv[0].out_channels, 128)
+            self.assertTrue(loaded.scalar_skip)
+            pol, val = loaded.predict_state(st, device="cpu")
+            self.assertGreater(len(pol), 0)
+            self.assertTrue(-1.0 <= val <= 1.0)
+
+            net38 = JunqiNet(in_channels=38, num_blocks=2, channels=32, scalar_skip=True)
+            x62_t = torch.from_numpy(a62).unsqueeze(0)
+            logits38, v38 = net38(x62_t)
+            self.assertEqual(logits38.shape, (1, 3650))
+            self.assertEqual(v38.shape, (1, 3))
+
+    def test_hybrid_afterstate_value_fusion_zero_mean_bounded(self):
+        st = deal(random.Random(20261123))
+        for a in (Action("flip", (7, 2)), Action("flip", (4, 2))):
+            st = st.apply(a)
+        p4 = HybridDecisionEngine(
+            model_path=default_play_model_path(), tactical_depth=2,
+            value_weight=0.5, value_scale=8.0, device="cpu",
+        )
+        moves = [a for a in st.legal_actions() if a.kind == "move"]
+        nxt_map = {a: st.apply(a) for a in moves}
+        bonuses = p4._compute_afterstate_value_bonuses(st, nxt_map)
+        self.assertEqual(len(bonuses), len(moves))
+        self.assertAlmostEqual(sum(bonuses.values()) / len(bonuses), 0.0, places=5)
+        for v in bonuses.values():
+            self.assertLessEqual(abs(v), 4.0 + 1e-6)
+
+
 if __name__ == "__main__":
     unittest.main()

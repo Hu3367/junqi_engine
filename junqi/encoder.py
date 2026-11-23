@@ -21,6 +21,7 @@ from .state import Action, GameState, Piece
 # 动作空间大小：50 (翻暗子) + 60*60 (移动起点到终点) = 3650
 ACTION_SPACE_SIZE = 3650
 NUM_CHANNELS = 38
+NUM_CHANNELS_V3 = 62  # 38 基础通道 + 24 维逐兵种公共记牌剩余先验平面 (己方12 + 敌方12)
 
 # 军衔固定顺序
 RANK_LIST = (
@@ -74,8 +75,11 @@ def legal_action_mask(state: GameState) -> np.ndarray:
 
 def encode_state_np(state: GameState, seat: int | None = None,
                     world: Optional[Dict[tuple, Piece]] = None,
-                    history_counts: Optional[Dict[tuple, int]] = None) -> np.ndarray:
-    """将 GameState 转化为 shape 为 (38, 12, 5) 的 float32 numpy 数组。
+                    history_counts: Optional[Dict[tuple, int]] = None,
+                    in_channels: int = NUM_CHANNELS) -> np.ndarray:
+    """将 GameState 转化为 shape 为 (in_channels, 12, 5) 的 float32 numpy 数组。
+    - in_channels=38: 标准 V2 双模式编码（前 38 通道保持严格不变）；
+    - in_channels=62: V3 追加 24 维逐兵种公共记牌剩余先验平面（38..49 己方 12 衔未翻剩余比，50..61 敌方 12 衔未翻剩余比）；
     - world is None -> 公共模式（玩家真实视角）
     - world 给定    -> 世界模式（暗子身份并入明子通道）
     - history_counts: 历史局面出现频次字典，用于生成重复计数平面
@@ -86,7 +90,8 @@ def encode_state_np(state: GameState, seat: int | None = None,
     opp_color = other(my_color) if my_color else None
     other_seat = 1 - seat
 
-    tensor = np.zeros((NUM_CHANNELS, ROWS, COLS), dtype=np.float32)
+    n_ch = max(int(in_channels), NUM_CHANNELS)
+    tensor = np.zeros((n_ch, ROWS, COLS), dtype=np.float32)
     is_world_mode = world is not None
 
     # 通道 0~11: 己方明子 (12种军衔)
@@ -180,14 +185,33 @@ def encode_state_np(state: GameState, seat: int | None = None,
     else:
         tensor[36, :, :] = 1.0
 
+    # V3 扩展通道 38..61（共 24 维纯公共记牌/剩余未翻编制先验平面）：
+    #   - 通道 38..49: 己方 12 军衔未翻暗子剩余数 / 初始编制（未定色时默认 1.0）
+    #   - 通道 50..61: 敌方 12 军衔未翻暗子剩余数 / 初始编制（世界模式下暗子已指派则为 0.0）
+    if n_ch >= NUM_CHANNELS_V3 and not is_world_mode:
+        rem = state.remaining_types()
+        if my_color is not None and opp_color is not None:
+            for rk_i, rk in enumerate(RANK_LIST):
+                comp_n = float(COMPOSITION[rk])
+                tensor[38 + rk_i, :, :] = float(rem.get((my_color, rk), 0)) / comp_n
+                tensor[50 + rk_i, :, :] = float(rem.get((opp_color, rk), 0)) / comp_n
+        else:
+            for rk_i, rk in enumerate(RANK_LIST):
+                comp_n = float(COMPOSITION[rk])
+                tensor[38 + rk_i, :, :] = float(rem.get(("r", rk), 0)) / comp_n
+                tensor[50 + rk_i, :, :] = float(rem.get(("b", rk), 0)) / comp_n
+
     return tensor
 
 
 def encode_state(state: GameState, seat: int | None = None,
                  world: Optional[Dict[tuple, Piece]] = None,
                  history_counts: Optional[Dict[tuple, int]] = None,
-                 device: torch.device | str = "cpu") -> torch.Tensor:
-    """将 GameState 转化为 Tensor [1, 38, 12, 5]。"""
-    arr = encode_state_np(state, seat=seat, world=world, history_counts=history_counts)
+                 device: torch.device | str = "cpu",
+                 in_channels: int = NUM_CHANNELS) -> torch.Tensor:
+    """将 GameState 转化为 Tensor [1, in_channels, 12, 5]。"""
+    arr = encode_state_np(state, seat=seat, world=world,
+                          history_counts=history_counts,
+                          in_channels=in_channels)
     t = torch.from_numpy(arr).unsqueeze(0).to(device)
     return t

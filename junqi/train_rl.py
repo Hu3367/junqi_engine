@@ -484,8 +484,16 @@ def build_anchor_dataset(buffer: StratifiedReplayBuffer, *,
     n_p1 = min(n_p1, len(p1_tr["y"]))
     idx = rng.sample(range(len(p1_tr["y"])), n_p1)
     x_pool = np.stack(xs) if xs else np.zeros((0, NUM_CHANNELS, 12, 5), dtype=np.float32)
+    x_p1_sub = p1_tr["x"][idx]
+    if x_pool.shape[1] != x_p1_sub.shape[1]:
+        target_c = x_pool.shape[1] if len(x_pool) > 0 else x_p1_sub.shape[1]
+        if x_p1_sub.shape[1] < target_c:
+            pad_w = ((0, 0), (0, target_c - x_p1_sub.shape[1]), (0, 0), (0, 0))
+            x_p1_sub = np.pad(x_p1_sub, pad_w, mode="constant")
+        elif x_p1_sub.shape[1] > target_c:
+            x_p1_sub = x_p1_sub[:, :target_c]
     tr = {
-        "x": np.concatenate([x_pool, p1_tr["x"][idx]], axis=0),
+        "x": np.concatenate([x_pool, x_p1_sub], axis=0),
         "y": np.concatenate([np.asarray(ys, dtype=np.int64),
                              p1_tr["y"][idx]], axis=0),
         "v": np.concatenate([np.asarray([1.0 if c == 0 else (0.0 if c == 1 else -1.0)
@@ -1625,8 +1633,10 @@ def play_selfplay_game(net0: JunqiNet, net1: Optional[JunqiNet] = None,
             # 策略目标必须来自训练方自身 MCTS 访问分布），该手不产生任何训练样本。
             act = opp_strategy.choose(st, rng=rng, avoid=avoid, history_counts=seen)
         else:
-            # 编码 38 通道（注入历史重复计数）——仅训练方走子时编码，省去对手手开销
-            state_arr = encode_state_np(st, seat=st.turn, world=None, history_counts=seen)
+            # 编码目标通道数（支持 38ch 标准版与 62ch V3 记牌扩展版，注入历史重复计数）
+            cand_in_ch = int(getattr(net0, "in_channels", NUM_CHANNELS))
+            state_arr = encode_state_np(st, seat=st.turn, world=None,
+                                        history_counts=seen, in_channels=cand_in_ch)
             mask_arr = legal_action_mask(st)
             active_mcts = mcts0 if st.turn == 0 else mcts1
             act, pi_vec, _pi_dict, leaf_samples, root_value = active_mcts.search(
@@ -2093,11 +2103,18 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
                   f"均批宽: {gs['avg_batch_states']} | 纯GPU耗时: {gs['gpu_forward_sec']}s | "
                   f"端到端吞吐: {gs['states_per_wall_sec']} 局面/s", flush=True)
         else:
+            cand_payload = {
+                "model_state": net.state_dict(),
+                "in_channels": net.in_channels,
+                "num_blocks": len(net.blocks),
+                "channels": net.in_conv[0].out_channels,
+                "scalar_skip": bool(getattr(net, "scalar_skip", False)),
+            }
             jobs = []
             for n_g, opp_path, opp_tag, w_seed in worker_specs:
                 opp_dict = torch.load(opp_path, map_location="cpu", weights_only=False)
                 jobs.append((
-                    net.state_dict(), opp_dict, n_g, sims, 0.6, "cpu", w_seed,
+                    cand_payload, opp_dict, n_g, sims, 0.6, "cpu", w_seed,
                     curriculum_prob, midgame_prob, resign_enabled, opp_mix,
                     mcts_batch_size, opp_tag,
                 ))

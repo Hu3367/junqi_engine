@@ -267,7 +267,8 @@ class JunqiNet(nn.Module):
 
         if world is None:
             tensor = encode_state(state, seat=seat, world=None,
-                                  history_counts=history_counts, device=device)
+                                  history_counts=history_counts, device=device,
+                                  in_channels=self.in_channels)
             logits, val_out = self.forward(tensor, legal_mask=mask)
             pub_logits = logits
             wld_val_out = val_out
@@ -275,9 +276,11 @@ class JunqiNet(nn.Module):
             # P0 硬约束对齐：Policy 必须严格以公共状态 (world=None) 为输入，
             # 采样世界 world 仅用于 Value 评估，杜绝暗子身份泄漏与 Policy OOD 失配。
             pub_arr = encode_state_np(state, seat=seat, world=None,
-                                      history_counts=history_counts)
+                                      history_counts=history_counts,
+                                      in_channels=self.in_channels)
             wld_arr = encode_state_np(state, seat=seat, world=world,
-                                      history_counts=history_counts)
+                                      history_counts=history_counts,
+                                      in_channels=self.in_channels)
             pair_t = torch.from_numpy(np.stack([pub_arr, wld_arr])).float().to(device)
             pair_mask = mask.expand(2, -1)
             all_logits, all_val = self.forward(pair_t, legal_mask=pair_mask)
@@ -306,7 +309,8 @@ class JunqiNet(nn.Module):
         """输出策略分布及完整的胜/和/负概率字典 {"win": p, "draw": p, "loss": p}。"""
         self.eval()
         tensor = encode_state(state, seat=seat, world=world,
-                              history_counts=history_counts, device=device)
+                              history_counts=history_counts, device=device,
+                              in_channels=self.in_channels)
         mask_np = legal_action_mask(state)
         mask_t = torch.from_numpy(mask_np).unsqueeze(0).to(device)
 
@@ -345,7 +349,9 @@ class JunqiNet(nn.Module):
             for item in items:
                 st, seat = item[0], item[1]
                 hist = item[3] if len(item) > 3 else None
-                tensors.append(encode_state_np(st, seat=seat, world=None, history_counts=hist))
+                tensors.append(encode_state_np(st, seat=seat, world=None,
+                                               history_counts=hist,
+                                               in_channels=self.in_channels))
             batch_tensor = torch.from_numpy(np.stack(tensors)).float().to(device)
             batch_mask = torch.from_numpy(np.stack(masks)).bool().to(device)
             pub_logits, wld_val_out = self.forward(batch_tensor, legal_mask=batch_mask)
@@ -357,12 +363,16 @@ class JunqiNet(nn.Module):
             for item in items:
                 st, seat, world = item[0], item[1], item[2]
                 hist = item[3] if len(item) > 3 else None
-                pub_arr = encode_state_np(st, seat=seat, world=None, history_counts=hist)
+                pub_arr = encode_state_np(st, seat=seat, world=None,
+                                          history_counts=hist,
+                                          in_channels=self.in_channels)
                 pub_tensors.append(pub_arr)
                 if world is None:
                     wld_tensors.append(pub_arr)
                 else:
-                    wld_tensors.append(encode_state_np(st, seat=seat, world=world, history_counts=hist))
+                    wld_tensors.append(encode_state_np(st, seat=seat, world=world,
+                                                       history_counts=hist,
+                                                       in_channels=self.in_channels))
             batch_tensor = torch.from_numpy(np.stack(pub_tensors + wld_tensors)).float().to(device)
             mask_stack = np.stack(masks)
             batch_mask = torch.from_numpy(np.concatenate([mask_stack, mask_stack], axis=0)).bool().to(device)
@@ -453,36 +463,33 @@ class JunqiNet(nn.Module):
 
     @classmethod
     def load_from_file(cls, path: str, device: torch.device | str = "cpu",
-                       in_channels: int = NUM_CHANNELS, num_blocks: int = 6,
+                       in_channels: Optional[int] = None, num_blocks: int = 6,
                        channels: int = 128) -> "JunqiNet":
         """从磁盘加载并**新建**一个网络（供推理/策略构造使用）。
 
-        兼容三种文件形态：
+        兼容三种文件形态，并自动从检查点元数据或首层卷积核推断 `in_channels`（支持 38ch / 62ch 双轨共存）：
           · `net.save()` 的包装字典 `{"model_state": ...}`
           · `save_checkpoint()` 的完整检查点 `{"net": ..., "optimizer": ...}`
           · 裸 state_dict 或直接 pickle 的 nn.Module
-
-        2026-09-15 修复：原实现不认检查点形态（只判 `"model_state"`），
-        遇到 `candidate_latest.pt` 会把它整个 dict 当 state_dict 喂给
-        `load_state_dict(strict=False)` —— **键名无一匹配、静默载入零个权重**，
-        得到一个随机初始化的网络。这与审查 R2（自博弈"best 对手"实为随机网络）
-        是同一类失效模式，只是发生在推理/评测路径上。
         """
         obj = torch.load(path, map_location=device, weights_only=False)
         scalar_skip = False
+        inferred_in = None
         if isinstance(obj, dict) and "model_state" in obj:
             b = obj.get("num_blocks", num_blocks)
             c = obj.get("channels", channels)
+            inferred_in = obj.get("in_channels")
             scalar_skip = bool(obj.get("scalar_skip", False))
             sd = obj["model_state"]
         elif isinstance(obj, dict) and isinstance(obj.get("net"), dict):
             # 完整训练检查点（save_checkpoint 产物）
             b = obj.get("num_blocks", num_blocks)
             c = obj.get("channels", channels)
+            inferred_in = obj.get("in_channels")
             scalar_skip = bool(obj.get("scalar_skip", False))
             sd = obj["net"]
         elif isinstance(obj, dict):
-            # 裸 state_dict：只能从键名推断是否含标量旁路
+            # 裸 state_dict：从首层卷积与键名推断输入通道与标量旁路
             sd = obj
             b = num_blocks
             c = channels
@@ -493,9 +500,18 @@ class JunqiNet(nn.Module):
             net.eval()
             return net
 
-        net = cls(in_channels=in_channels, num_blocks=b, channels=c,
+        if in_channels is not None:
+            eff_in = int(in_channels)
+        elif inferred_in is not None:
+            eff_in = int(inferred_in)
+        elif "in_conv.0.weight" in sd and hasattr(sd["in_conv.0.weight"], "shape"):
+            eff_in = max(NUM_CHANNELS, int(sd["in_conv.0.weight"].shape[1]))
+        else:
+            eff_in = NUM_CHANNELS
+
+        net = cls(in_channels=eff_in, num_blocks=b, channels=c,
                   scalar_skip=scalar_skip)
-        adapted = cls.adapt_state_dict(sd, in_channels)
+        adapted = cls.adapt_state_dict(sd, eff_in)
         res = net.load_state_dict(adapted, strict=False)
         # 兜底告警：若绝大多数权重都没载入，说明给错了文件（例如把检查点/日志
         # 当权重传进来）。保持 strict=False 的宽容语义，但绝不静默。

@@ -20,6 +20,17 @@
 > sha256 可复现），探针/重锚/审计脚本的默认路径都已迁移。
 > 详见第二十四批（根因与修复）与第二十五批（泄漏、认输、上限、稳健性）。
 
+## [2026-11-23] 第三十六批 — V3 62 通道公共记牌双轨训练底座与路线 A 后继 Value 融合 / GUI 后台 Pondering 就绪（P2/P3/P4）
+
+阶段归属：**`P2 / P3 / P4`（路线 A 实战引擎收口 + 路线 B `62ch 12×128` 扩容训练并行底座）**。
+
+- **路线 B 并行底座全链路打通（`junqi/encoder.py`、`junqi/net.py`、`junqi/gpu_infer_server.py`、`junqi/dataset.py`、`junqi/p2_dual_distill.py`、`junqi/train_rl.py`）**：
+  1. 在严格保持前 38 通道逐位不变的前提下，追加 24 维纯公共记牌先验平面（`NUM_CHANNELS_V3 = 62`：通道 `38..49` 己方 12 军衔未翻剩余比，通道 `50..61` 敌方 12 军衔未翻剩余比），`JunqiNet` 支持从检查点元数据自动推断 `in_channels` 并在跨代对弈/KL 信任域中通过 `_align_channels` 无缝兼容 `38ch` 与 `62ch`；
+  2. `label_teacher`、`distill_dual`、`dataset.py export` 与 `train_rl`（含单卡集中推理 `GPUInferenceServer`）全面支持 `--in-channels 62 --blocks 12 --channels 128`，跨架构双头蒸馏自动从 `38ch` 基座继承已校准 17 维 `value_scalar` 旁路。
+- **路线 A 实战引擎收口（`junqi/hybrid_engine.py`、`junqi/gui.py`）**：
+  1. `HybridDecisionEngine` 新增零均值有界后继公共态 Value 阵型修正（`_compute_afterstate_value_bonuses`，幅值 `≤ ±4.0` 分，不干扰战术胜负与翻走比，专破僵持中残局平分并列）；
+  2. `GuiApp` 实装玩家回合后台置换表预热思考（`_start_background_ponder` / `_stop_background_ponder`），在玩家操作瞬间亚毫秒安全让权。
+
 ## [2026-11-23] 第三十五批 — 真人实战复盘驱动的开局“占边营支点 + 锁口翻棋 + 腾笼换鸟”与混合引擎防营间互窜根治（P1/P4）
 
 阶段归属：**`P1 / P4`（开局棋理双端校准、混合引擎同类分组先验与单子营间往复硬抑制）**。

@@ -381,7 +381,8 @@ def outcome_bucket_from_meta(meta: dict) -> str:
 
 
 def process_single_game(game: SavGame, cfg: RuleConfig,
-                         meta_record: Optional[dict] = None) -> list[dict]:
+                         meta_record: Optional[dict] = None,
+                         in_channels: int = NUM_CHANNELS) -> list[dict]:
     """重演单局并提取每个 ply 的训练样本。
 
     meta_record: 可选来自 list.cfg 的官方终局元数据记录，包含真实胜负、原因码与对局模式。
@@ -453,8 +454,9 @@ def process_single_game(game: SavGame, cfg: RuleConfig,
             # 遇到非法动作，截断退出
             break
 
-        # 1. 公共状态张量编码 (38, 12, 5) float32 (含重复计数)
-        tensor = encode_state_np(st, seat=st.turn, world=None, history_counts=seen_counts)
+        # 1. 公共状态张量编码 (in_channels, 12, 5) float32 (含重复计数与可选 V3 记牌特征)
+        tensor = encode_state_np(st, seat=st.turn, world=None,
+                                 history_counts=seen_counts, in_channels=in_channels)
 
         # 2. 合法动作掩码 (3650,) bool
         mask = np.zeros(ACTION_SPACE_SIZE, dtype=bool)
@@ -532,7 +534,8 @@ def export_replay_dataset(sav_dir: str, out_dir: str = DEFAULT_P1_DIR,
                           min_plies: int = 20,
                           frozen_test_files: Optional[list] = None,
                           legacy_manifest_targets: Optional[list] = None,
-                          write_npz: bool = True) -> DatasetStats:
+                          write_npz: bool = True,
+                          in_channels: int = NUM_CHANNELS) -> DatasetStats:
     """从 .sav 文件目录构建标准 P1/P2 高质量行为克隆数据集（按对局切分，附带版本和哈希）。
     支持接入 list.cfg 官方权威终局判定真值数据库。
     包含数据清洗：自动过滤损坏对局与总步数小于 min_plies 的开局失衡秒退异常局。
@@ -616,7 +619,7 @@ def export_replay_dataset(sav_dir: str, out_dir: str = DEFAULT_P1_DIR,
         if meta is None and base_fname.endswith(".sav"):
             meta = meta_dict.get(base_fname[:-4])
 
-        game_samples = process_single_game(g, cfg, meta_record=meta)
+        game_samples = process_single_game(g, cfg, meta_record=meta, in_channels=in_channels)
         if len(game_samples) < min_plies:
             filtered_short_count += 1
             continue
@@ -865,6 +868,10 @@ if __name__ == "__main__":
     p_export.add_argument("--seed", type=int, default=2026, help="随机种子")
     p_export.add_argument("--version", default=".".join(map(str, MIN_P1_VERSION)),
                           help="数据集版本号（低于 3.0.0 的数据集会被训练侧拒绝加载）")
+    p_export.add_argument("--in-channels", type=int, default=NUM_CHANNELS,
+                          help="编码通道数（38=标准版，62=V3 公共记牌扩展版）")
+    p_export.add_argument("--frozen-test", default=None,
+                          help="冻结 test 对局清单 JSON 路径（如 datasets/canonical_test.json）")
 
     p_eval = sub.add_parser("eval", help="评估数据集 Policy 基准指标")
     p_eval.add_argument("--dataset", default=f"{DEFAULT_P1_DIR}/val.npz",
@@ -873,8 +880,15 @@ if __name__ == "__main__":
 
     args = parser.parse_args()
     if args.cmd == "export":
+        frozen_list = None
+        if args.frozen_test and os.path.exists(args.frozen_test):
+            with open(args.frozen_test, "r", encoding="utf-8") as f:
+                fj = json.load(f)
+                frozen_list = fj.get("test_files", fj) if isinstance(fj, dict) else fj
         stats = export_replay_dataset(args.sav_dir, out_dir=args.out_dir, seed=args.seed,
-                                      version=args.version, min_plies=args.min_plies)
+                                      version=args.version, min_plies=args.min_plies,
+                                      frozen_test_files=frozen_list,
+                                      in_channels=args.in_channels)
         print(f"P1/P2 高质量数据集已成功生成至 {args.out_dir}:")
         print(f"  - 总局数: {stats.total_sav_files} (有效: {stats.valid_games}, 损坏滤除: {stats.invalid_games}, 短局滤除: {stats.filtered_short_games})")
         print(f"  - 切分: Train {stats.train_games} 局 ({stats.train_plies} plies), Val {stats.val_games} 局 ({stats.val_plies} plies), Test {stats.test_games} 局 ({stats.test_plies} plies)")

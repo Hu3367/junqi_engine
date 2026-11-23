@@ -54,6 +54,8 @@ class HybridDecisionEngine:
                  prior_weight: float = 0.60,
                  prior_log_scale: float = 6.0,
                  prior_band: float = 18.0,
+                 value_weight: float = 0.50,
+                 value_scale: float = 8.0,
                  rep_penalty: float = 150.0):
         if device is None:
             device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -71,6 +73,8 @@ class HybridDecisionEngine:
         self.prior_weight = float(prior_weight)
         self.prior_log_scale = float(prior_log_scale)
         self.prior_band = float(prior_band)
+        self.value_weight = float(value_weight)
+        self.value_scale = float(value_scale)
         self.rep_penalty = float(rep_penalty)
 
         from .ai import default_play_model_path, load_net_cached
@@ -258,6 +262,37 @@ class HybridDecisionEngine:
                 out[a] = self._compute_prior_bonus(float(prob), p_max_flip, cls_flip)
         return out
 
+    @torch.no_grad()
+    def _compute_afterstate_value_bonuses(self, state: GameState,
+                                          nxt_cache: Dict[Action, GameState]) -> Dict[Action, float]:
+        """对非终局根走子候选的后继公共态执行单次批处理 Value 推理，输出零均值有界阵型修正分。"""
+        if self.value_weight <= 0.0 or len(nxt_cache) < 2:
+            return {}
+        valid_acts: List[Action] = []
+        arrs: List[np.ndarray] = []
+        in_ch = int(getattr(self.net, "in_channels", 38))
+        for a, nxt in nxt_cache.items():
+            if nxt.is_terminal():
+                continue
+            valid_acts.append(a)
+            arrs.append(encode_state_np(nxt, seat=state.turn, world=None, in_channels=in_ch))
+        if len(valid_acts) < 2:
+            return {}
+        self.net.eval()
+        batch_t = torch.from_numpy(np.stack(arrs)).float().to(self.device)
+        _, val_out = self.net.forward(batch_t)
+        if val_out.shape[-1] == 3:
+            vp = F.softmax(val_out, dim=-1).cpu().numpy()
+            raw_v = vp[:, 0] - vp[:, 2]
+        else:
+            raw_v = val_out.squeeze(-1).cpu().numpy()
+        mean_v = float(np.mean(raw_v))
+        out: Dict[Action, float] = {}
+        for a, rv in zip(valid_acts, raw_v):
+            centered = max(-1.0, min(1.0, float(rv) - mean_v))
+            out[a] = self.value_weight * centered * self.value_scale
+        return out
+
     def _root_order_key(self, a: Action, state: GameState,
                         policy_probs: Dict[Action, float],
                         tt_move: Optional[Action]) -> Tuple[int, float]:
@@ -348,6 +383,8 @@ class HybridDecisionEngine:
             else:
                 rep_cache[a] = (0.0, False)
 
+        after_val_map = self._compute_afterstate_value_bonuses(state, nxt_cache)
+
         cs = self.engine._cpp_search_engine() if self.engine.use_cpp_search else None
         self.engine.stopped = False
         root_path = {root_zkey}
@@ -384,7 +421,7 @@ class HybridDecisionEngine:
                         break
 
                     r_pen, _ = rep_cache[a]
-                    adj_offset = prior_map.get(a, 0.0) - r_pen
+                    adj_offset = prior_map.get(a, 0.0) + after_val_map.get(a, 0.0) - r_pen
                     use_window = (not exact_scores) and idx > 0 and best_total_so_far > -WIN_SCORE * 0.5
                     alpha_needed = (
                         max(-float(WIN_SCORE), min(float(WIN_SCORE) - 1.0, best_total_so_far - adj_offset - 0.25))
@@ -446,7 +483,7 @@ class HybridDecisionEngine:
         for a in ordered_cands:
             val = val_map.get(a, 0.0)
             r_pen, rep_hit = rep_cache[a]
-            total = val - r_pen + prior_map.get(a, 0.0)
+            total = val - r_pen + prior_map.get(a, 0.0) + after_val_map.get(a, 0.0)
             scored.append((a, total))
             if not rep_hit and abs(val) < WIN_SCORE * 0.5:
                 non_terminal_scores.append(total)
