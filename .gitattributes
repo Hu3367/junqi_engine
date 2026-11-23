@@ -1,0 +1,4 @@
+# Keep Windows batch scripts strictly CRLF so cmd.exe byte-seek never breaks
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf

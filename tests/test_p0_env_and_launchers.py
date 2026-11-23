@@ -268,5 +268,42 @@ class TestMainPyEntrypoint(unittest.TestCase):
             mocked_gui.assert_called_once()
 
 
+class TestBatchScripts(unittest.TestCase):
+    """Windows cmd.exe 字节偏移守卫：所有 .bat / .cmd 必须纯 7-bit ASCII 且严格 CRLF。
+
+    根因复盘（2026-11-23）：当工程路径含空格与中文（如 `E:\\Local code\\军棋\\junqi_engine`）时，
+    若 `.bat` / `.cmd` 采用 LF 换行或含 UTF-8 多字节中文，`cmd.exe` 在 `cd /d "%~dp0"` 后按
+    CP936 字节偏移重定位下一行会切进语句中间，报错 `'exist' 不是内部或外部命令` / `can't open file '...\\if'`。
+    """
+
+    TARGETS = ("start_gui.bat", "run.bat", "run_tests.bat", "activate_env.cmd")
+
+    def test_batch_files_are_pure_ascii_and_crlf(self):
+        for name in self.TARGETS:
+            p = os.path.join(BASE, name)
+            self.assertTrue(os.path.isfile(p), f"缺少启动脚本 {name}")
+            raw = open(p, "rb").read()
+            non_ascii = [b for b in raw if b > 127]
+            self.assertEqual(non_ascii, [], f"{name} 不得含非 ASCII 字节（防 cmd.exe CP936 错位）")
+            # 检查每一个 \n 前面都必须是 \r（严格 CRLF）
+            bare_lf = sum(1 for i, b in enumerate(raw) if b == 10 and (i == 0 or raw[i - 1] != 13))
+            self.assertEqual(bare_lf, 0, f"{name} 必须严格采用 CRLF 换行（发现 {bare_lf} 处裸 LF）")
+
+    def test_cmd_executes_start_gui_and_run_bat_cleanly(self):
+        if os.name != "nt":
+            self.skipTest("仅在 Windows cmd.exe 下校验批处理字节寻址")
+        for bat, args in (("start_gui.bat", ["--help"]), ("run.bat", ["gui", "--help"])):
+            bat_path = os.path.join(BASE, bat)
+            r = subprocess.run(
+                ["cmd.exe", "/c", bat_path, *args],
+                cwd=os.path.dirname(BASE),  # 模拟从外部目录双击调用
+                capture_output=True,
+                timeout=60,
+            )
+            out = (r.stdout + r.stderr).decode("utf-8", "replace")
+            self.assertEqual(r.returncode, 0, f"cmd.exe 执行 {bat} 失败: {out}")
+            self.assertIn("usage:", out.lower(), f"{bat} 未正常进入 argparse help: {out}")
+
+
 if __name__ == "__main__":
     unittest.main()
