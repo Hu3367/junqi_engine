@@ -13,6 +13,7 @@ from __future__ import annotations
 import inspect
 import math
 import random
+import time
 from collections import Counter
 from typing import Dict, List, Optional, Set, Tuple
 
@@ -61,15 +62,34 @@ def tree_repetition_limit(state: GameState, default: int = 3) -> int:
     return max(2, n)
 
 
-def _terminal_value(state: GameState) -> float:
-    """终局价值：走子者（叶子轮次方）视角，+1 胜 / -1 负 / 0 和。
+def compute_effective_contempt(base_contempt: float, root_raw_value: float = 0.0) -> float:
+    """KataGo 风格动态战斗欲（Dynamic Contempt）：
+    - 优势、均势与中度逆风（root_raw_value >= -0.55）保持满额和棋蔑视，拒绝原地踱步混 70 步和棋；
+    - 极端绝境（root_raw_value < -0.55）平滑线性退火至 -0.85 处归零，保留大劣残局正当筑垒守和能力。
+    """
+    c = float(base_contempt)
+    if c == 0.0:
+        return 0.0
+    rv = float(root_raw_value)
+    if rv >= -0.55:
+        return c
+    if rv <= -0.85:
+        return 0.0
+    return c * (rv + 0.85) / 0.30
+
+
+def _terminal_value(state: GameState, root_turn: Optional[int] = None,
+                    eff_contempt: float = 0.0) -> float:
+    """终局价值：走子者（叶子轮次方）视角，+1 胜 / -1 负 / 和棋带视角感知 Contempt。
 
     GameState.apply() 在判定胜者后会将 turn 切换给对手，
     因此终局态下走子者为 `1 - state.turn`。
     """
-    if state.winner is None or state.winner == -1:
-        return 0.0
     mover = 1 - state.turn
+    if state.winner is None or state.winner == -1:
+        if eff_contempt != 0.0 and root_turn is not None:
+            return -eff_contempt if mover == root_turn else eff_contempt
+        return 0.0
     return 1.0 if state.winner == mover else -1.0
 
 
@@ -134,21 +154,27 @@ class MCTS:
     def __init__(self, net: JunqiNet, simulations: int = 100,
                  c_puct: float = 0.6, dirichlet_eps: float = 0.20,
                  device: torch.device | str = "cpu",
-                 batch_size: int = 1):
+                 batch_size: int = 1,
+                 contempt: float = 0.0,
+                 root_policy_temp: float = 1.0,
+                 balance_move_flip_priors: bool = False):
         self.net = net
         self.simulations = simulations
         self.c_puct = c_puct
         self.dirichlet_eps = dirichlet_eps
         self.device = device
         self.batch_size = max(1, int(batch_size))
+        self.contempt = float(contempt)
+        self.root_policy_temp = max(0.2, float(root_policy_temp))
+        self.balance_move_flip_priors = bool(balance_move_flip_priors)
         try:
             params = inspect.signature(net.predict_state).parameters
-            self._predict_accepts_acts = (
-                "acts" in params
-                or any(p.kind == inspect.Parameter.VAR_KEYWORD
-                       for p in params.values()))
+            has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+            self._predict_accepts_acts = ("acts" in params or has_var_kw)
+            self._predict_accepts_draw_off = ("draw_offset" in params or has_var_kw)
         except (TypeError, ValueError):
             self._predict_accepts_acts = False
+            self._predict_accepts_draw_off = False
         self._can_batch = hasattr(net, "predict_batch")
         if self.batch_size > 1 and not self._can_batch:
             self.batch_size = 1
@@ -157,6 +183,8 @@ class MCTS:
                add_noise: bool = False, rng: Optional[random.Random] = None,
                history_counts: Optional[dict] = None,
                avoid: Optional[Set] = None,
+               allowed_actions: Optional[Set[Action]] = None,
+               deadline: Optional[float] = None,
                _debug_out_root: Optional[list] = None
                ) -> Tuple[Action, np.ndarray, Dict[Action, float], List[Tuple[np.ndarray, int]], Optional[float]]:
         """执行 Stochastic MCTS 搜索。
@@ -168,9 +196,12 @@ class MCTS:
         if _debug_out_root is not None:
             _debug_out_root.append(root)
 
-        acts = root_state.legal_actions()
-        if not acts or root_state.is_terminal():
+        all_acts = root_state.legal_actions()
+        if not all_acts or root_state.is_terminal():
             raise ValueError("无合法走法或已终局")
+        acts = [a for a in all_acts if a in allowed_actions] if allowed_actions else all_acts
+        if not acts:
+            acts = all_acts
         if len(acts) == 1:
             pi_dict = {acts[0]: 1.0}
             pi_vec = np.zeros(3650, dtype=np.float32)
@@ -178,29 +209,59 @@ class MCTS:
             return acts[0], pi_vec, pi_dict, [], None
 
         rep_limit = tree_repetition_limit(root_state)
+        root_turn = root_state.turn
 
         # 1. 根节点展开：纯公共状态（world=None）单次先验评估
         batch_items = [(root_state, root_state.turn, None, history_counts)]
         if self._can_batch:
-            policy_map, _ = self.net.predict_batch(batch_items, device=self.device)[0]
+            policy_map, root_raw_v = self.net.predict_batch(batch_items, device=self.device)[0]
         elif self._predict_accepts_acts:
-            policy_map, _ = self.net.predict_state(
+            policy_map, root_raw_v = self.net.predict_state(
                 root_state, seat=root_state.turn, world=None,
-                history_counts=history_counts, device=self.device, acts=acts
+                history_counts=history_counts, device=self.device, acts=all_acts
             )
         else:
-            policy_map, _ = self.net.predict_state(
+            policy_map, root_raw_v = self.net.predict_state(
                 root_state, seat=root_state.turn, world=None,
                 history_counts=history_counts, device=self.device
             )
+
+        eff_contempt = compute_effective_contempt(self.contempt, float(root_raw_v))
 
         avoid_hit: Set[Action] = set()
         if avoid:
             avoid_hit = {a for a in acts
                          if a.kind == "move" and position_key(root_state.apply(a)) in avoid}
 
-        for a in acts:
-            prior_val = policy_map.get(a, 1e-4)
+        orig_priors = [max(float(policy_map.get(a, 1e-4)), 1e-6) for a in acts]
+        orig_sum = sum(orig_priors) or 1.0
+        orig_priors = [p / orig_sum for p in orig_priors]
+        raw_priors = list(orig_priors)
+        if abs(self.root_policy_temp - 1.0) > 1e-3:
+            inv_t = 1.0 / self.root_policy_temp
+            tempered = [p ** inv_t for p in raw_priors]
+            s_t = sum(tempered) or 1.0
+            raw_priors = [p / s_t for p in tempered]
+
+        if self.balance_move_flip_priors:
+            mv_idx = [i for i, a in enumerate(acts) if a.kind == "move" and a not in avoid_hit]
+            fl_idx = [i for i, a in enumerate(acts) if a.kind == "flip"]
+            if mv_idx and fl_idx:
+                orig_mv_sum = sum(orig_priors[i] for i in mv_idx)
+                mv_sum = sum(raw_priors[i] for i in mv_idx) or 1.0
+                fl_sum = sum(raw_priors[i] for i in fl_idx) or 1.0
+                # 按合法走子个数与网络原始置信度双重封顶，严禁在仅有 1~2 个劣质走子时强行抬升至 55%
+                max_by_count = min(0.50, 0.16 * len(mv_idx))
+                max_by_conf = max(orig_mv_sum, min(0.50, orig_mv_sum * 2.5 + 0.03))
+                target_mv = min(max_by_count, max_by_conf)
+                if mv_sum < target_mv and (1.0 - target_mv) > 1e-6:
+                    target_fl = 1.0 - target_mv
+                    for i in mv_idx:
+                        raw_priors[i] = target_mv * (raw_priors[i] / mv_sum)
+                    for i in fl_idx:
+                        raw_priors[i] = target_fl * (raw_priors[i] / fl_sum)
+
+        for a, prior_val in zip(acts, raw_priors):
             if a in avoid_hit:
                 prior_val = 1e-6
             root.children[a] = MCTSNode(prior=prior_val)
@@ -251,19 +312,20 @@ class MCTS:
 
             value = 0.0
             if state.is_terminal():
-                value = _terminal_value(state)
+                value = _terminal_value(state, root_turn=root_turn, eff_contempt=eff_contempt)
             else:
                 acts_curr = state.legal_actions()
                 if acts_curr:
+                    d_off = (-eff_contempt if state.turn == root_turn else eff_contempt) if eff_contempt != 0.0 else 0.0
+                    kw_extra: dict = {}
                     if self._predict_accepts_acts:
-                        pol_leaf, v = self.net.predict_state(
-                            state, seat=state.turn, world=None,
-                            history_counts=sim_history, device=self.device,
-                            acts=acts_curr)
-                    else:
-                        pol_leaf, v = self.net.predict_state(
-                            state, seat=state.turn, world=None,
-                            history_counts=sim_history, device=self.device)
+                        kw_extra["acts"] = acts_curr
+                    if self._predict_accepts_draw_off and d_off != 0.0:
+                        kw_extra["draw_offset"] = d_off
+                    pol_leaf, v = self.net.predict_state(
+                        state, seat=state.turn, world=None,
+                        history_counts=sim_history, device=self.device,
+                        **kw_extra)
                     _expand_node(node, acts_curr, pol_leaf)
                     value = v
 
@@ -312,11 +374,15 @@ class MCTS:
 
         # 3. 模拟主循环
         if self.batch_size <= 1:
-            for _ in range(self.simulations):
+            for sim_i in range(self.simulations):
+                if deadline is not None and sim_i > 0 and time.perf_counter() >= deadline:
+                    break
                 _sim_once()
         else:
             done = 0
             while done < self.simulations:
+                if deadline is not None and done > 0 and time.perf_counter() >= deadline:
+                    break
                 width = min(self.batch_size, self.simulations - done)
                 virtual: Dict[Tuple[MCTSNode, Action], Tuple[int, float]] = {}
                 picked = [_select_leaf(virtual) for _ in range(width)]
@@ -325,7 +391,7 @@ class MCTS:
                 values = [0.0] * width
                 for k, (_path, state, _hist, _node) in enumerate(picked):
                     if state.is_terminal():
-                        values[k] = _terminal_value(state)
+                        values[k] = _terminal_value(state, root_turn=root_turn, eff_contempt=eff_contempt)
                         continue
                     acts_curr = state.legal_actions()
                     if not acts_curr:
@@ -333,15 +399,22 @@ class MCTS:
                     pending.append((k, state, acts_curr))
 
                 if pending:
-                    items = [(picked[k][1], picked[k][1].turn, None, picked[k][2])
-                             for k, _st, _ac in pending]
+                    items = []
+                    for k, _st, ac in pending:
+                        st_leaf = picked[k][1]
+                        hist_leaf = picked[k][2]
+                        if eff_contempt != 0.0:
+                            d_off = -eff_contempt if st_leaf.turn == root_turn else eff_contempt
+                            items.append((st_leaf, st_leaf.turn, None, hist_leaf, ac, d_off))
+                        else:
+                            items.append((st_leaf, st_leaf.turn, None, hist_leaf))
                     try:
                         results = self.net.predict_batch(items, device=self.device)
                     except (AttributeError, TypeError):
                         results = [self.net.predict_state(
-                            st, seat=st.turn, world=None, history_counts=h,
+                            it[0], seat=it[1], world=None, history_counts=it[3],
                             device=self.device)
-                            for (st, _s, _w, h) in items]
+                            for it in items]
                     for (k, _state, acts_curr), (pol_leaf, v) in zip(pending, results):
                         values[k] = v
                         _expand_node(picked[k][3], acts_curr, pol_leaf)

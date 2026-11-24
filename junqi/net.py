@@ -251,7 +251,8 @@ class JunqiNet(nn.Module):
                       history_counts: Optional[dict] = None,
                       device: torch.device | str = "cpu",
                       acts: Optional[list] = None,
-                      mask: Optional["torch.Tensor"] = None) -> Tuple[dict[Action, float], float]:
+                      mask: Optional["torch.Tensor"] = None,
+                      draw_offset: float = 0.0) -> Tuple[dict[Action, float], float]:
         """单状态便捷推理：输出合法走法概率字典及当前局面的标量期望估值 (-1.0 ~ +1.0)。
 
         P2 优化（审查 P2，2026-09-15）：原本内部调用两次 `state.legal_actions()`
@@ -291,7 +292,7 @@ class JunqiNet(nn.Module):
 
         if wld_val_out.shape[-1] == 3:
             val_probs = F.softmax(wld_val_out, dim=-1).squeeze(0).cpu().numpy()
-            v = float(val_probs[0] - val_probs[2])  # P(win) - P(loss)
+            v = float(val_probs[0] - val_probs[2] + float(draw_offset) * val_probs[1])
         else:
             v = float(torch.tanh(wld_val_out).item()) if not hasattr(self.value_head[-1], 'tanh') else float(wld_val_out.item())
 
@@ -384,14 +385,18 @@ class JunqiNet(nn.Module):
 
         if wld_val_out.shape[-1] == 3:
             val_probs = F.softmax(wld_val_out, dim=-1).cpu().numpy()
+            draws_np = val_probs[:, 1]
             vals = val_probs[:, 0] - val_probs[:, 2]
         else:
+            draws_np = None
             vals = wld_val_out.squeeze(1).cpu().numpy() if wld_val_out.dim() > 1 else wld_val_out.cpu().numpy()
 
         results = []
         for i, acts in enumerate(acts_per_item):
             p_map = {act: float(probs[i, action_to_index(act)]) for act in acts}
             v_i = float(vals[i]) if hasattr(vals, '__len__') else float(vals)
+            if draws_np is not None and len(items[i]) > 5 and items[i][5]:
+                v_i += float(items[i][5]) * float(draws_np[i])
             results.append((p_map, v_i))
         return results
 

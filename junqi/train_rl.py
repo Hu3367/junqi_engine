@@ -747,7 +747,8 @@ def warmstart_candidate(net: JunqiNet, optimizer, path: str, *, device,
     重建网络，并**同时**重建 optimizer（缺一即回到 R1 的"权重零更新"缺陷）。
     """
     tmp = JunqiNet.load_from_file(path, device=device)
-    same_arch = (len(tmp.blocks) == len(net.blocks)
+    same_arch = (tmp.in_channels == net.in_channels
+                 and len(tmp.blocks) == len(net.blocks)
                  and tmp.in_conv[0].out_channels == net.in_conv[0].out_channels
                  and tmp.scalar_skip == net.scalar_skip)   # 2026-09-18：架构开关也算架构
     if same_arch and not (tmp.scalar_skip and freeze_scalar_skip):
@@ -1033,6 +1034,38 @@ def _probe_base_value_health(path: str, device: str) -> Optional[dict]:
 
 # ------------------------------------------------------------- 模块级多进程 Worker
 
+def is_high_tension_state(state: GameState) -> bool:
+    """纯公共态高张力战术局面检测（零暗子窥探）：
+    识别「明炸弹与己方司令/军长同场」、「己方司令/军长裸露营外」或「存在高价值吃子交锋」的关键回合，
+    供 KataGo 式 Playout Cap Randomization 定向倾斜超深树搜索预算。
+    """
+    from .rules import Rank, is_camp
+    my = state.my_color()
+    if my is None:
+        return False
+    enemy_bomb_open = False
+    my_apex_open = False
+    my_apex_exposed = False
+    for pos, pc in state.board.items():
+        if not pc.revealed:
+            continue
+        if pc.color != my and pc.rank == Rank.ZHA:
+            enemy_bomb_open = True
+        elif pc.color == my and pc.rank in (Rank.SI, Rank.JUN):
+            my_apex_open = True
+            if not is_camp(pos):
+                my_apex_exposed = True
+    if my_apex_exposed or (enemy_bomb_open and my_apex_open):
+        return True
+    for a in state.legal_actions():
+        if a.kind == "move":
+            tgt = state.board.get(a.to)
+            if tgt is not None and tgt.revealed and tgt.color != my:
+                if tgt.rank in (Rank.SI, Rank.JUN, Rank.SHI, Rank.LV, Rank.ZHA, Rank.QI):
+                    return True
+    return False
+
+
 def _selfplay_worker_chunk(job_args):
     """子进程任务：执行 n_games 局自对弈（支持残局课程采样、中盘注入与多样化对手池）。
     P0 修复（§3.1.5）：子进程内所有随机源由 base_seed 统一派生。
@@ -1045,7 +1078,11 @@ def _selfplay_worker_chunk(job_args):
     """
     (net_dict, opp_net_dict, n_games, sims, c_puct, device_str,
      base_seed, cur_prob, mid_prob, resign_enabled, opp_mix,
-     mcts_batch_size, opp_net_tag) = job_args
+     mcts_batch_size, opp_net_tag, *extra_args) = job_args
+    contempt = float(extra_args[0]) if len(extra_args) > 0 else 0.0
+    focal_sims = int(extra_args[1]) if len(extra_args) > 1 else 0
+    focal_prob = float(extra_args[2]) if len(extra_args) > 2 else 0.0
+    micro_prob = float(extra_args[3]) if len(extra_args) > 3 else 0.0
     torch.set_num_threads(1)
     random.seed(base_seed)
     np.random.seed(base_seed % (2 ** 32))
@@ -1107,6 +1144,10 @@ def _selfplay_worker_chunk(job_args):
             resign_enabled=resign_enabled,
             mcts_batch_size=mcts_batch_size,
             collect_value=collect_val,
+            contempt=contempt,
+            focal_sims=focal_sims,
+            focal_prob=focal_prob,
+            micro_prob=micro_prob,
         )
         all_p_samples.extend(p_samples)
         all_v_samples.extend(v_samples)
@@ -1552,7 +1593,11 @@ def play_selfplay_game(net0: JunqiNet, net1: Optional[JunqiNet] = None,
                        resign_min_ply: int = 40,
                        quiet_tail_cutoff: int = QUIET_TAIL_CUTOFF,
                        mcts_batch_size: int = 1,
-                       collect_value: bool = True) -> Tuple[List, List, List, dict]:
+                       collect_value: bool = True,
+                       contempt: float = 0.0,
+                       focal_sims: int = 0,
+                       focal_prob: float = 0.0,
+                       micro_prob: float = 0.0) -> Tuple[List, List, List, dict]:
     """执行一局自对弈（支持混合对手、课程采样与认输加速），返回
     (policy_samples, value_samples, public_value_samples, game_record)。
     - curriculum_prob > 0 时按概率从残局生成器开始对弈；S2 决胜课程：
@@ -1575,7 +1620,14 @@ def play_selfplay_game(net0: JunqiNet, net1: Optional[JunqiNet] = None,
     resigned_seat = None
 
     r_start = rng.random()
-    if curriculum_prob > 0 and r_start < curriculum_prob:
+    if micro_prob > 0 and r_start < micro_prob:
+        from .micro_sandbox import MICRO_TRACKS, gen_micro_scenario
+        from .state import mirror_state
+        track = MICRO_TRACKS[rng.randrange(len(MICRO_TRACKS))]
+        st = gen_micro_scenario(track, rng, cfg=cfg)
+        if rng.random() < 0.5:
+            st = mirror_state(st)
+    elif curriculum_prob > 0 and r_start < micro_prob + curriculum_prob:
         # S2 决胜课程：扩大子力失衡幅度；失衡大时不筑堡垒，避免课程局面自带和棋答案
         mb = rng.uniform(-0.6, 0.6)
         fortress_flag = rng.random() < 0.5 and abs(mb) < 0.3
@@ -1587,7 +1639,7 @@ def play_selfplay_game(net0: JunqiNet, net1: Optional[JunqiNet] = None,
             opp_engineers=0 if fortress_flag else rng.randint(0, 1),
             fortress=fortress_flag
         )
-    elif midgame_prob > 0 and r_start < curriculum_prob + midgame_prob:
+    elif midgame_prob > 0 and r_start < micro_prob + curriculum_prob + midgame_prob:
         starts = _load_midgame_starts()
         st = None
         if starts:
@@ -1602,10 +1654,22 @@ def play_selfplay_game(net0: JunqiNet, net1: Optional[JunqiNet] = None,
     else:
         st = deal(rng, cfg)
 
+    use_focal = (int(focal_sims) > int(sims)) and (float(focal_prob) > 0.0)
     mcts0 = MCTS(net0, simulations=sims, c_puct=c_puct, device=device,
-                 batch_size=mcts_batch_size)
+                 batch_size=mcts_batch_size, contempt=contempt)
+    mcts0_focal = (
+        MCTS(net0, simulations=int(focal_sims), c_puct=c_puct, device=device,
+             batch_size=mcts_batch_size, contempt=contempt)
+        if use_focal else None
+    )
     mcts1 = MCTS(net1 if net1 is not None else net0, simulations=sims,
-                 c_puct=c_puct, device=device, batch_size=mcts_batch_size)
+                 c_puct=c_puct, device=device, batch_size=mcts_batch_size,
+                 contempt=contempt)
+    mcts1_focal = (
+        MCTS(net0, simulations=int(focal_sims), c_puct=c_puct, device=device,
+             batch_size=mcts_batch_size, contempt=contempt)
+        if (use_focal and net1 is None) else None
+    )
 
     root_records = []
     root_value_records = []
@@ -1638,12 +1702,26 @@ def play_selfplay_game(net0: JunqiNet, net1: Optional[JunqiNet] = None,
             state_arr = encode_state_np(st, seat=st.turn, world=None,
                                         history_counts=seen, in_channels=cand_in_ch)
             mask_arr = legal_action_mask(st)
-            active_mcts = mcts0 if st.turn == 0 else mcts1
-            act, pi_vec, _pi_dict, leaf_samples, root_value = active_mcts.search(
-                st, temperature=temp, add_noise=True, rng=rng,
-                history_counts=seen, avoid=avoid
-            )
-            root_records.append((state_arr, mask_arr, pi_vec, st.turn, current_phase, st.quiet))
+            focal_mcts = mcts0_focal if st.turn == 0 else mcts1_focal
+            if use_focal:
+                is_focal_step = False
+                if focal_mcts is not None:
+                    eff_fp = min(1.0, float(focal_prob) * 2.0) if is_high_tension_state(st) else float(focal_prob)
+                    is_focal_step = (rng.random() < eff_fp)
+                chosen_mcts = focal_mcts if is_focal_step else (mcts0 if st.turn == 0 else mcts1)
+                act, pi_vec, _pi_dict, leaf_samples, root_value = chosen_mcts.search(
+                    st, temperature=temp, add_noise=is_focal_step, rng=rng,
+                    history_counts=seen, avoid=avoid
+                )
+                if is_focal_step:
+                    root_records.append((state_arr, mask_arr, pi_vec, st.turn, current_phase, st.quiet))
+            else:
+                active_mcts = mcts0 if st.turn == 0 else mcts1
+                act, pi_vec, _pi_dict, leaf_samples, root_value = active_mcts.search(
+                    st, temperature=temp, add_noise=True, rng=rng,
+                    history_counts=seen, avoid=avoid
+                )
+                root_records.append((state_arr, mask_arr, pi_vec, st.turn, current_phase, st.quiet))
             # S2：公共模式根局面同步作为 Value 样本（与靶场/GUI/混合引擎评测分布对齐）
             root_value_records.append((state_arr, st.turn, current_phase, st.quiet))
             for leaf_arr, leaf_turn in leaf_samples:
@@ -1833,7 +1911,11 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
                  gpu_selfplay: bool = True,
                  policy_kl_weight: float = 0.20,
                  gate_sims: Optional[int] = None,
-                 circuit_breaker: bool = True) -> JunqiNet:
+                 circuit_breaker: bool = True,
+                 contempt: float = 0.0,
+                 focal_sims: int = 0,
+                 focal_prob: float = 0.0,
+                 micro_prob: float = 0.0) -> JunqiNet:
     """深度强化学习自对弈训练主闭环（V2.3 + S0/S1/S2 整改）。
 
     candidate/best 分离（§3.1.3）：net 是持续训练的候选模型，门控失败不回滚；
@@ -1870,6 +1952,9 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
           else f"（{lr} -> {lr * LR_FLOOR_RATIO:.2e} 余弦衰减）"))
     print(f"Policy 分桶权重模式: {pool_weights}"
           + ("（√桶容量自适应，修复池失衡）" if pool_weights == "adaptive" else "（已验证基线 0.2/0.5/0.3）"))
+    if contempt != 0.0 or (focal_sims > sims and focal_prob > 0.0):
+        print(f"战略战术机制: Dynamic Contempt={contempt:.2f} | "
+              f"Playout Cap Randomization={'开启 (fast=' + str(sims) + ', focal=' + str(focal_sims) + ', p=' + str(focal_prob) + ')' if (focal_sims > sims and focal_prob > 0.0) else '关闭'}")
     if device == "cuda":
         print(f"GPU 型号: {torch.cuda.get_device_name(0)}")
 
@@ -2005,9 +2090,16 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
         except Exception:
             anchor_net = None
 
+    eff_anchor_dir = (
+        "datasets/p1_v6_62ch"
+        if (getattr(net, "in_channels", NUM_CHANNELS) >= 62
+            and os.path.exists("datasets/p1_v6_62ch/test.npz"))
+        else ANCHOR_VAL_DIR
+    )
+
     p1_tr_cache: Optional[dict] = None
     try:
-        p1_tr_cache = _load_anchor_p1(ANCHOR_VAL_DIR, "train")
+        p1_tr_cache = _load_anchor_p1(eff_anchor_dir, "train")
     except Exception:
         p1_tr_cache = None
 
@@ -2027,8 +2119,8 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
     baseline_health: Optional[dict] = None
     if circuit_breaker:
         try:
-            baseline_health = probe_value_health(net, device)
-            print(f"启动熔断基线快照({ANCHOR_VAL_DIR}/test) | "
+            baseline_health = probe_value_health(net, device, p1_dir=eff_anchor_dir)
+            print(f"启动熔断基线快照({eff_anchor_dir}/test) | "
                   f"平衡acc={baseline_health['balanced_acc']:.4f} "
                   f"MAE={baseline_health['mae']:.4f} "
                   f"AUC={float(baseline_health.get('auc') or 0.0):.4f}", flush=True)
@@ -2090,7 +2182,7 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
                 jobs.append((
                     0, path_to_slot[abs_p], n_g, sims, 0.6, "cpu", w_seed,
                     curriculum_prob, midgame_prob, resign_enabled, opp_mix,
-                    mcts_batch_size, opp_tag,
+                    mcts_batch_size, opp_tag, contempt, focal_sims, focal_prob, micro_prob,
                 ))
 
             ctx = mp.get_context("spawn")
@@ -2116,7 +2208,7 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
                 jobs.append((
                     cand_payload, opp_dict, n_g, sims, 0.6, "cpu", w_seed,
                     curriculum_prob, midgame_prob, resign_enabled, opp_mix,
-                    mcts_batch_size, opp_tag,
+                    mcts_batch_size, opp_tag, contempt, focal_sims, focal_prob, micro_prob,
                 ))
             if workers > 1 and len(jobs) > 1:
                 with Pool(len(jobs)) as pool:
@@ -2186,7 +2278,7 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
             try:
                 anchor_res = reanchor_value_head(net, buffer, device,
                                                  seed=seed * 31 + ep,
-                                                 p1_dir=ANCHOR_VAL_DIR,
+                                                 p1_dir=eff_anchor_dir,
                                                  p1_ratio=anchor_p1_ratio)
                 print(f"每轮 Value 重锚 | 验证平衡acc={anchor_res['val_balanced_acc']:.3f} "
                       f"MAE={anchor_res['val_mae']:.4f} | 数据源 {anchor_res['sources']}",
@@ -2194,11 +2286,11 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
             except (RuntimeError, FileNotFoundError) as exc:
                 print(f"⚠️ Value 重锚跳过：{type(exc).__name__}: {exc}", flush=True)
 
-        # Value 健康度探针：p1_v5/test 独立留出集（9,381 条官方客观标签，未参与早停）
-        health = probe_value_health(net, device)
+        # Value 健康度探针：独立留出集（9,381 条官方客观标签，未参与早停）
+        health = probe_value_health(net, device, p1_dir=eff_anchor_dir)
         health_ok, health_detail = value_acceptance(health)
         accept_streak = accept_streak + 1 if health_ok else 0
-        print(f"Value 健康探针({ANCHOR_VAL_DIR}/test) | 平衡acc={health['balanced_acc']:.3f} "
+        print(f"Value 健康探针({eff_anchor_dir}/test) | 平衡acc={health['balanced_acc']:.3f} "
               f"AUC={float(health.get('auc') or 0.0):.3f} "
               f"MAE={health['mae']:.3f} 原始acc={health['class_acc']:.3f} "
               f"预测分布={health['pred_counts']} 塌缩={health['collapse_warning']} | "
@@ -2383,6 +2475,8 @@ def main():
     parser.add_argument("--curriculum-prob", type=float, default=0.3, help="残局课程采样概率")
     parser.add_argument("--midgame-prob", type=float, default=0.1,
                         help="S2：中盘评测集起始局面注入概率（开局多样性）")
+    parser.add_argument("--micro-prob", type=float, default=0.0,
+                        help="原生 12×5 四大微战区快战采样概率（如 0.50，单局 30~50 手高密度终局信号）")
     parser.add_argument("--batch-size", type=int, default=128, help="批处理大小")
     parser.add_argument("--lr", type=float, default=DEFAULT_LR,
                         help="学习率（P3 修订：默认 1e-4。受控实验证据——1e-3 微调一轮即把 "
@@ -2433,6 +2527,7 @@ def main():
         workers=args.workers,
         curriculum_prob=args.curriculum_prob,
         midgame_prob=args.midgame_prob,
+        micro_prob=args.micro_prob,
         batch_size=args.batch_size,
         lr=args.lr,
         seed=args.seed,

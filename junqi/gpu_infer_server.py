@@ -81,9 +81,10 @@ class RemoteJunqiNet:
         history_counts: Optional[dict] = None,
         device: torch.device | str = "cpu",
         acts: Optional[list] = None,
+        draw_offset: float = 0.0,
     ) -> Tuple[Dict[Action, float], float]:
         st_seat = state.turn if seat is None else seat
-        return self.predict_batch([(state, st_seat, world, history_counts, acts)], device=device)[0]
+        return self.predict_batch([(state, st_seat, world, history_counts, acts, draw_offset)], device=device)[0]
 
     def predict_batch(
         self,
@@ -99,6 +100,7 @@ class RemoteJunqiNet:
         results: List[Optional[Tuple[Dict[Action, float], float]]] = [None] * n
         valid_pos: List[int] = []
         valid_acts: List[List[Action]] = []
+        valid_draw_offs: List[float] = []
         act_idx_list: List[np.ndarray] = []
         xs_list: List[np.ndarray] = []
 
@@ -108,11 +110,13 @@ class RemoteJunqiNet:
             # P0 硬约束：推理与树搜索一律使用纯公共状态（world=None）
             hist = it[3] if len(it) > 3 else None
             acts = it[4] if (len(it) > 4 and it[4] is not None) else st.legal_actions()
+            d_off = float(it[5]) if (len(it) > 5 and it[5] is not None) else 0.0
             if not acts:
                 results[k] = ({}, 0.0)
                 continue
             valid_pos.append(k)
             valid_acts.append(acts)
+            valid_draw_offs.append(d_off)
             idxs = np.fromiter((action_to_index(a) for a in acts), dtype=np.int16, count=len(acts))
             act_idx_list.append(idxs)
             x_np = encode_state_np(st, seat=seat, world=None, history_counts=hist,
@@ -125,9 +129,13 @@ class RemoteJunqiNet:
             status, payload = _RECV_CONN.recv()
             if status != "OK":
                 raise RuntimeError(f"GPUInferenceServer 远端推理异常: {payload}")
-            for pos_idx, acts, (probs_1d, val) in zip(valid_pos, valid_acts, payload):
+            for pos_idx, acts, d_off, item_out in zip(valid_pos, valid_acts, valid_draw_offs, payload):
+                probs_1d = item_out[0]
+                val = float(item_out[1])
+                if d_off != 0.0 and len(item_out) > 2:
+                    val += d_off * float(item_out[2])
                 pol = dict(zip(acts, probs_1d.tolist()))
-                results[pos_idx] = (pol, float(val))
+                results[pos_idx] = (pol, val)
 
         return results  # type: ignore[return-value]
 
@@ -300,10 +308,13 @@ class GPUInferenceServer:
                         if v_out.shape[-1] == 3:
                             vp = F.softmax(v_out, dim=-1)
                             vals_gpu = vp[:, 0] - vp[:, 2]
+                            draws_gpu = vp[:, 1]
                         else:
                             vals_gpu = v_out.squeeze(-1)
+                            draws_gpu = torch.zeros_like(vals_gpu)
                         probs_cpu = probs_gpu.cpu().numpy()
                         vals_cpu = vals_gpu.cpu().numpy()
+                        draws_cpu = draws_gpu.cpu().numpy()
 
                     self.gpu_forward_sec += (time.perf_counter() - t_gpu0)
                     self.total_batches += 1
@@ -314,7 +325,7 @@ class GPUInferenceServer:
                     for wid, _sid, _x, idx_list in slot_reqs:
                         reply = []
                         for idxs in idx_list:
-                            reply.append((probs_cpu[row, idxs], float(vals_cpu[row])))
+                            reply.append((probs_cpu[row, idxs], float(vals_cpu[row]), float(draws_cpu[row])))
                             row += 1
                         self._send_conns[wid].send(("OK", reply))
                 except Exception as exc:  # noqa: BLE001

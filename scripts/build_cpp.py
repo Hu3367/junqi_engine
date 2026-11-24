@@ -86,6 +86,24 @@ def main() -> None:
     print(f"SDK lib     : {lib}")
     print(f"rc.exe dir  : {rc_dir}")
 
+    # Windows 下若 GUI 正在运行会锁住 junqi_core*.pyd，无法直接删除覆盖，
+    # 但 NTFS 允许对已加载的 DLL 执行重命名（Rename），重命名后即可正常写入新 .pyd。
+    for p in glob.glob(str(ROOT / "junqi_core*.pyd")):
+        old_bak = p + ".old_locked"
+        try:
+            if os.path.exists(old_bak):
+                os.remove(old_bak)
+        except OSError:
+            pass
+        try:
+            os.replace(p, old_bak)
+            try:
+                os.remove(old_bak)
+            except OSError:
+                pass
+        except OSError:
+            pass
+
     rc = subprocess.call(
         [sys.executable, "setup.py", "build_ext", "--inplace"],
         cwd=str(ROOT),

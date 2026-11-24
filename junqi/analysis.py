@@ -337,42 +337,30 @@ def _is_dead_draw_impl(state: GameState,
                 return True, "my_has_invincible_si_but_cannot_annihilate"
 
     # -------------------------------------------------------------
-    # 原型 2: 1v1 追逐死锁 (Single Combat Piece vs Single Combat Piece)
+    # 原型 2: 1v1 追逐死锁 (Single Combat Piece vs Single Combat Piece，前提：双方均已永久丧失扛旗能力)
     # -------------------------------------------------------------
-    if len(combat_my) == 1 and len(combat_opp) == 1 and len(hidden_pos) == 0 and len(state.dead) >= 30:
+    if (not my_can_flag and not opp_can_flag
+            and len(combat_my) == 1 and len(combat_opp) == 1
+            and len(hidden_pos) == 0 and len(state.dead) >= 30):
         pos_m, p_m = combat_my[0]
         pos_o, p_o = combat_opp[0]
 
-        # 同级子力（如旅长对旅长）：若攻击则同归于尽
-        if p_m.rank == p_o.rank:
+        # 同级子力（如旅长对旅长）且非炸弹：主动攻击则同归于尽，属对称死锁
+        if p_m.rank == p_o.rank and p_m.rank != Rank.ZHA:
             return True, "1v1_equal_rank_deadlock"
 
-        # 劣势方与优势方
-        superior_pos, inferior_pos = (pos_m, pos_o) if p_m.rank > p_o.rank else (pos_o, pos_m)
+        if p_m.rank != p_o.rank and p_m.rank != Rank.ZHA and p_o.rank != Rank.ZHA:
+            superior_pos, inferior_pos = (pos_m, pos_o) if p_m.rank > p_o.rank else (pos_o, pos_m)
+            # 劣势方已身处行营中免死，单大子永远无法攻入
+            if is_camp(inferior_pos):
+                return True, "1v1_inferior_in_camp"
 
-        # 劣势方身处行营中
-        if is_camp(inferior_pos):
-            return True, "1v1_inferior_in_camp"
-
-        # 检查劣势方到最近行营的距离
-        q = deque([(inferior_pos, 0)])
-        visited = {inferior_pos}
-        dist_to_camp = 999
-        while q:
-            curr, d = q.popleft()
-            if is_camp(curr):
-                dist_to_camp = d
-                break
-            for nxt in NEIGHBORS[curr]:
-                if nxt not in visited and nxt != superior_pos:
-                    visited.add(nxt)
-                    q.append((nxt, d + 1))
-        if dist_to_camp <= 2:
-            return True, "1v1_inferior_near_camp"
-
-        # 底线往复走棋安全走廊 (row 0 或 row 11，且列在 1, 2, 3)
-        if inferior_pos[0] in (0, 11) and inferior_pos[1] in (1, 2, 3):
-            return True, "1v1_inferior_bottom_line_corridor"
+            # 仅当当前轮到劣势方行动 (p_m.rank < p_o.rank) 且一步即可踏入相邻空行营时，才可静态判和；
+            # 若轮到优势方行动（可能一步直接吃掉劣势方困毙获胜，如铁道直杀），严禁提前误判死和！
+            if p_m.rank < p_o.rank:
+                for nxt in NEIGHBORS[inferior_pos]:
+                    if is_camp(nxt) and nxt not in state.board:
+                        return True, "1v1_inferior_steps_into_camp"
 
     # -------------------------------------------------------------
     # 原型 3: 工兵灭绝下的地雷物理阻断子图 (Physical Partition Lockout)

@@ -5,6 +5,8 @@ __pycache__/
 *.py[cod]
 *$py.class
 *.so
+*.pyd.old_locked
+games/latest_live.json
 .Python
 build/
 develop-eggs/

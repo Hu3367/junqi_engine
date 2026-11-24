@@ -84,3 +84,63 @@ class TestGuiFixes(unittest.TestCase):
         expert_agent = ExpertAgent(SearchConfig(depth=2, time_limit_ms=500, qsearch_depth=12), seed=42)
         act2 = expert_agent.engine.search(self.app.state, max_depth=1)[0]
         self.assertIn(act2, self.app.state.legal_actions())
+
+    def test_katago_realtime_overlay_public_invariance(self):
+        """测试 GUI KataGo 实时候选走法与胜率面板正常渲染，且严格保持暗子零泄漏（world=None）。"""
+        self.app.new_game(human_seat=0)
+        st1 = self.app.state.copy()
+        st1.seat_color = {0: "r", 1: "b"}
+        st1.first_flip_done = True
+        st1.turn = 0
+        st1.ply = 4
+        # 显露一枚红军长在 (6,2)，其余保持暗子
+        b1 = dict(st1.board)
+        b1[(6, 2)] = Piece("r", Rank.JUN, True)
+        st1.board = b1
+
+        # 构造暗子身份完全打乱的对偶盘面 st2（公开状态完全一致）
+        st2 = st1.copy()
+        b2 = dict(st2.board)
+        dark_pos = [p for p, pc in b2.items() if not pc.revealed]
+        dark_pcs = [b2[p] for p in dark_pos]
+        dark_pcs_rev = list(reversed(dark_pcs))
+        for p, pc in zip(dark_pos, dark_pcs_rev):
+            b2[p] = pc
+        st2.board = b2
+
+        self.app.state = st1
+        az = self.app._get_katago_analyzer()
+        az.engine.tt.clear()
+        az.engine.clear_heuristics()
+        if az.engine._cpp_search is not None:
+            az.engine._cpp_search.clear_tt()
+        res1 = self.app.compute_katago_analysis(st1, fast=True, max_cands=5)
+
+        az.engine.tt.clear()
+        az.engine.clear_heuristics()
+        if az.engine._cpp_search is not None:
+            az.engine._cpp_search.clear_tt()
+        res2 = self.app.compute_katago_analysis(st2, fast=True, max_cands=5)
+
+        self.assertGreaterEqual(len(res1["candidates"]), 3)
+        for c1, c2 in zip(res1["candidates"], res2["candidates"]):
+            self.assertEqual(c1["action"], c2["action"])
+            self.assertEqual(c1["label"], c2["label"])
+            self.assertAlmostEqual(c1["win_pct"], c2["win_pct"], places=4)
+            self.assertAlmostEqual(c1["score"], c2["score"], places=4)
+            # 暗子翻棋标签绝不能泄漏真实军衔字样
+            if c1["action"].kind == "flip":
+                self.assertTrue(c1["label"].startswith("翻("))
+
+        # 应用至 GUI 画布与面板，验证图层绘制与开关切换无异常
+        self.app.katago_enabled.set(True)
+        self.app.apply_katago_payload(res1)
+        items_on = len(self.app.canvas.find_all())
+        panel_txt = self.app.katago_text.get("1.0", "end").strip()
+        self.assertIn("#1", panel_txt)
+        self.assertIn("胜", panel_txt)
+
+        self.app.katago_enabled.set(False)
+        self.app.refresh()
+        items_off = len(self.app.canvas.find_all())
+        self.assertLess(items_off, items_on)

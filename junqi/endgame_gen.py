@@ -53,9 +53,11 @@ def gen_endgame(rng: random.Random, cfg: Optional[RuleConfig] = None, *,
                 return Piece(color, alt_rk, revealed=revealed)
         return Piece(color, Rank.PAI, revealed=revealed)
 
-    # 1. 放置己方明军旗
+    # 1. 放置双方明军旗（严格保证双方各有 1 枚军旗在盘，防止进攻方工兵无旗可拔）
     flag_pos = (11, 1) if rng.random() < 0.5 else (11, 3)
+    opp_flag_pos = (0, 1) if rng.random() < 0.5 else (0, 3)
     board[flag_pos] = take_piece(my_color, Rank.QI, revealed=True)
+    board[opp_flag_pos] = take_piece(opp_color, Rank.QI, revealed=True)
 
     # 2. 放置地雷与死区
     if fortress:
@@ -70,6 +72,8 @@ def gen_endgame(rng: random.Random, cfg: Optional[RuleConfig] = None, *,
             board[(11, 4)] = take_piece(my_color, Rank.LEI, revealed=True)
     else:
         board[(10, flag_pos[1])] = take_piece(my_color, Rank.LEI, revealed=True)
+    if (1, opp_flag_pos[1]) not in board and opp_pool[Rank.LEI] > 0:
+        board[(1, opp_flag_pos[1])] = take_piece(opp_color, Rank.LEI, revealed=True)
 
     # 3. 放置工兵
     available_pos = [p for p in PLAY_POSITIONS if p not in board]

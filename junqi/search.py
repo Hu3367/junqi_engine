@@ -20,7 +20,8 @@ from .analysis import fortress_score
 from .config import EvalWeights, RuleConfig, SearchConfig
 from .core_bridge import (encode_state_blob, eval_expert_auto, make_cpp_qsearch,
                           make_cpp_search, make_cpp_weights, qsearch_auto)
-from .eval_expert import evaluate_expert, iter_direct_attack_targets
+from .eval_expert import (_get_alive_counts, evaluate_expert,
+                          iter_direct_attack_targets)
 from .rules import (ATTACKER_WINS, BOTH_DIE, CAMPS, COMPOSITION, HQS,
                     NEIGHBORS, PLAY_POSITIONS, RANK_CN, Rank, battle,
                     is_camp, is_hq, is_rail, other)
@@ -183,6 +184,65 @@ def is_idle_camp_shuttle(state: GameState, act: Action) -> bool:
         e = state.board.get(nb)
         if e is not None and e.revealed and e.color == opp:
             return False
+    return True
+
+
+# 主动拿己方炸弹去撞敌方低价值子力的期权与先手折损（保留被迫护旗与残局清核豁免）
+UNFAVORABLE_BOMB_TRADE_PENALTY = 14.0
+
+
+def is_unfavorable_bomb_trade(state: GameState, act: Action) -> bool:
+    """判定是否为主动耗费先手、用己方炸弹去撞击敌方低阶子力的亏本自爆。
+
+    放行（返回 False）的合理战术情形：
+      1. 非移动吃子，或己方移动子不是炸弹；
+      2. 目标为司令、军长、师长、敌方炸弹或军旗（高价值兑子/扛旗）；
+      3. 敌方司/军/师已全部阵亡时，炸掉敌方剩余最高阶主力（如仅存的旅长/团长）；
+      4. 紧急护旗：该敌子一步可触达己方已暴露军旗，或敌工兵贴靠己方护旗地雷。
+    """
+    if act.kind != "move" or act.to is None:
+        return False
+    mover = state.board.get(act.frm)
+    if mover is None or not mover.revealed or mover.rank != Rank.ZHA:
+        return False
+    my = state.my_color()
+    if my is None or mover.color != my:
+        return False
+    target = state.board.get(act.to)
+    if target is None or not target.revealed or target.color == my:
+        return False
+    if target.rank in (Rank.SI, Rank.JUN, Rank.SHI, Rank.ZHA, Rank.QI):
+        return False
+
+    opp = other(my)
+    if target.rank in (Rank.LV, Rank.TUAN):
+        _, opp_counts = _get_alive_counts(state, my=my)
+        has_top_brass = any(
+            opp_counts.get((opp, rk), 0) > 0 for rk in (Rank.SI, Rank.JUN, Rank.SHI)
+        )
+        if not has_top_brass:
+            max_rem = max(
+                (rk for (c, rk), cnt in opp_counts.items()
+                 if c == opp and cnt > 0 and rk not in (Rank.LEI, Rank.QI, Rank.ZHA)),
+                default=Rank.PAI,
+            )
+            if target.rank >= max_rem:
+                return False
+
+    my_flag_pos = next(
+        (p for p, pc in state.board.items()
+         if pc.revealed and pc.color == my and pc.rank == Rank.QI),
+        None,
+    )
+    if my_flag_pos is not None:
+        for atk_sq in iter_direct_attack_targets(state.board, act.to):
+            if atk_sq == my_flag_pos:
+                return False
+            if target.rank == Rank.GONG and atk_sq in NEIGHBORS[my_flag_pos]:
+                g = state.board.get(atk_sq)
+                if g is not None and g.revealed and g.color == my and g.rank == Rank.LEI:
+                    return False
+
     return True
 
 
@@ -643,6 +703,8 @@ class ExpertSearchEngine:
         zkey: Optional[int] = None
         if self.use_qtt:
             zkey = compute_zobrist(state)
+            if state.quiet <= 1:
+                zkey ^= 0x9E3779B97F4A7C15
             tt_val, _ = self.qtt.lookup(zkey, depth_left, alpha, beta)
             if tt_val is not None:
                 return tt_val
@@ -682,14 +744,12 @@ class ExpertSearchEngine:
             if target is not None and target.revealed and target.color != my:
                 tactical_moves.append(a)
             elif is_camp(a.to) and not is_camp(a.frm):
-                # P1.C 增强：高危大子逃入行营避险。
-                # rank 阈值说明：Rank 枚举里 ZHA=20、LEI=21、QI=22 都 ≥ SHI=11，
-                # 所以 `>= Rank.SHI` 实际选中 {师长..司令, 炸弹, 地雷, 军旗}；
-                # `or == ZHA` 因此是冗余的。实测地雷与军旗**不可移动**（legal_actions 为空），
-                # 故实际生效集合 = {师长, 军长, 司令, 炸弹}。这里保留宽条件不影响行为，
-                # 但若将来放开雷/旗移动规则，需重新确认语义。
+                # P1.C 增强：高危大子逃入空行营避险；刚发生吃子交火后（quiet <= 1）亦允许刚出营吃子的中小子一步退回空营，
+                # 退入后 quiet 增至 >=2 自动截止，既消除吃子反抓假象又杜绝深层静步组合爆炸。
                 mover = state.board.get(a.frm)
-                if mover is not None and mover.revealed and (mover.rank >= Rank.SHI or mover.rank == Rank.ZHA):
+                if (mover is not None and mover.revealed
+                        and mover.rank not in (Rank.LEI, Rank.QI)
+                        and (mover.rank >= Rank.SHI or mover.rank == Rank.ZHA or state.quiet <= 1)):
                     is_threatened = any(
                         (e := state.board.get(np)) is not None and e.revealed and e.color != my
                         and e.rank not in (Rank.QI, Rank.LEI)
@@ -773,7 +833,80 @@ class ExpertSearchEngine:
                     return True
             return False
 
-        allow_restricted_star1 = (ply_depth == 1 and depth >= 3 and _is_tactical_flip_zone(pos))
+        in_tactical = _is_tactical_flip_zone(pos)
+        allow_restricted_star1 = (ply_depth == 1 and depth >= 3 and in_tactical)
+
+        flip_qdepth = min(2, self.qsearch_depth)
+        rail_attack_link = False
+        if is_rail(pos):
+            r0, c0 = pos
+            for dr, dc in ((-1, 0), (1, 0), (0, 1), (0, -1)):
+                cr, cc = r0, c0
+                while True:
+                    nr, nc = cr + dr, cc + dc
+                    nxt_sq = (nr, nc)
+                    if not (0 <= nr < 12 and 0 <= nc < 5) or not is_rail(nxt_sq):
+                        break
+                    from .rules import CROSS_BLOCKED
+                    if frozenset(((cr, cc), nxt_sq)) in CROSS_BLOCKED:
+                        break
+                    hit_pc = state.board.get(nxt_sq)
+                    if hit_pc is not None:
+                        if hit_pc.revealed:
+                            rail_attack_link = True
+                        break
+                    cr, cc = nr, nc
+
+        local_needs_qs = (not state.first_flip_done) or in_tactical or rail_attack_link
+        ambient_qdelta = 0.0
+        quiet_1ply_delta = 0.0
+        need_ply2_quiet = (ply_depth == 1 and depth >= 2)
+        if state.first_flip_done and (flip_qdepth > 0 or need_ply2_quiet):
+            null_b = GameState(
+                board=dict(state.board), dead=state.dead, seat_color=dict(state.seat_color),
+                turn=1 - state.turn, first_flip_done=state.first_flip_done,
+                ply=state.ply + 1, winner=state.winner, win_reason=state.win_reason,
+                cfg=state.cfg, quiet=state.quiet + 1,
+            )
+            base_opp = self._eval(null_b, null_b.turn)
+            if flip_qdepth > 0:
+                qs_opp = self._qsearch(null_b, -WIN_SCORE, WIN_SCORE, flip_qdepth)
+                if qs_opp > base_opp:
+                    ambient_qdelta = qs_opp - base_opp
+            if need_ply2_quiet:
+                sub_qd = (flip_qdepth - 1) if flip_qdepth > 1 else 1
+                best_qm = base_opp
+                for na in null_b.legal_actions():
+                    if na.kind != "move" or na.to in null_b.board:
+                        continue
+                    if is_camp(na.frm) and is_camp(na.to):
+                        continue
+                    qchild = null_b.apply(na)
+                    qv = -self._qsearch(qchild, -WIN_SCORE, WIN_SCORE, sub_qd)
+                    if qv > best_qm:
+                        best_qm = qv
+                if best_qm > base_opp:
+                    quiet_1ply_delta = best_qm - base_opp
+
+        def _child_quiescent_val(ch: GameState) -> float:
+            if ch.is_terminal():
+                if ch.winner == -1:
+                    return 0.0
+                win = WIN_SCORE - ch.ply
+                return win if ch.winner == ch.turn else -win
+            if flip_qdepth > 0:
+                if local_needs_qs:
+                    q_val = self._qsearch(ch, -WIN_SCORE, WIN_SCORE, flip_qdepth)
+                    if quiet_1ply_delta > 0.0:
+                        s_val = self._eval(ch, ch.turn)
+                        return max(q_val, s_val + quiet_1ply_delta)
+                    return q_val
+                s_val = self._eval(ch, ch.turn)
+                best_d = max(ambient_qdelta, quiet_1ply_delta)
+                if s_val + best_d >= WIN_SCORE * 0.5:
+                    return self._qsearch(ch, -WIN_SCORE, WIN_SCORE, flip_qdepth)
+                return s_val + best_d
+            return self._eval(ch, ch.turn)
 
         if (depth <= 1 or ply_depth >= 1) and not allow_restricted_star1:
             expected = 0.0
@@ -796,15 +929,7 @@ class ExpertSearchEngine:
                 if not child.hidden_positions() and not child._has_any_move():
                     child.winner, child.win_reason = state.turn, "immobilized"
 
-                if child.is_terminal():
-                    if child.winner == -1:
-                        child_val = 0.0
-                    else:
-                        win = WIN_SCORE - child.ply
-                        child_val = win if child.winner == child.turn else -win
-                else:
-                    child_val = self._eval(child, child.turn)
-
+                child_val = _child_quiescent_val(child)
                 expected += prob * (-child_val)
             return expected
 
@@ -880,19 +1005,11 @@ class ExpertSearchEngine:
             if not child.hidden_positions() and not child._has_any_move():
                 child.winner, child.win_reason = state.turn, "immobilized"
 
-            # 递归搜索子节点或长尾静态估值
+            # 递归搜索子节点或长尾静态吃子结算估值
             if search_slots is None or idx in search_slots:
                 v = -self._negamax(child, sub_depth, ply_depth + 1, -WIN_SCORE, WIN_SCORE, path_history)
             else:
-                if child.is_terminal():
-                    if child.winner == -1:
-                        child_val = 0.0
-                    else:
-                        win = WIN_SCORE - child.ply
-                        child_val = win if child.winner == child.turn else -win
-                else:
-                    child_val = self._eval(child, child.turn)
-                v = -child_val
+                v = -_child_quiescent_val(child)
 
             expected_value += prob * v
             remaining_prob -= prob
@@ -979,11 +1096,11 @@ class ExpertSearchEngine:
                     score = -self._negamax(child, depth - 1, ply_depth + 1, -beta, -alpha, path_history)
                 else:
                     # 非主变例走法 (Non-PV moves): 采用零窗口探测 (Null Window Search) 快速验证截断
-                    score = -self._negamax(child, depth - 1, ply_depth + 1, -alpha - 1, -alpha, path_history)
+                    score = -self._negamax(child, depth - 1, ply_depth + 1, -alpha - 0.05, -alpha, path_history)
                     if alpha < score < beta and not self.stopped:
                         # 探测击穿 (Fail-High): 该走法好于预期，触发全窗口重新搜索
                         self.stats.pvs_researches += 1
-                        score = -self._negamax(child, depth - 1, ply_depth + 1, -beta, -score, path_history)
+                        score = -self._negamax(child, depth - 1, ply_depth + 1, -beta, -alpha, path_history)
 
             if self.stopped:
                 break
@@ -1107,14 +1224,44 @@ class ExpertSearchEngine:
             # 仅当移动走法属于【实质性吃子/战术制胜】或【进驻空行营】时，享有 0.5 分
             # 确定性优先特权；普通静步闲走严禁压制翻开邻营暗子开拓据点的行动！
             # P3 性能（审查 P5）：原本定义在动作循环体内，每动作每深度重建一次闭包。
+            def _min_empty_camp_steps(sq: tuple[int, int]) -> int:
+                for n1 in NEIGHBORS[sq]:
+                    if is_camp(n1) and n1 not in state.board:
+                        return 1
+                for n1 in NEIGHBORS[sq]:
+                    if n1 not in state.board and not is_camp(n1):
+                        for n2 in NEIGHBORS[n1]:
+                            if is_camp(n2) and n2 not in state.board:
+                                return 2
+                return 99
+
             def _is_tactical(act: Action) -> bool:
                 if act.kind != "move":
                     return False
                 tgt = state.board.get(act.to)
                 if tgt is not None and tgt.revealed:
+                    if is_unfavorable_bomb_trade(state, act):
+                        return False
                     return True
                 if not is_camp(act.frm) and is_camp(act.to):
                     return True
+                mover = state.board.get(act.frm)
+                if (mover is not None and mover.revealed and mover.rank >= Rank.SHI
+                        and not is_camp(act.frm) and act.to is not None
+                        and _min_empty_camp_steps(act.to) < _min_empty_camp_steps(act.frm)):
+                    my_c = state.my_color()
+                    opp_c = other(my_c) if my_c else None
+                    is_safe_sq = True
+                    if opp_c is not None:
+                        for np_ in iter_direct_attack_targets(state.board, act.to):
+                            e = state.board.get(np_)
+                            if (e is not None and e.revealed and e.color == opp_c
+                                    and e.rank not in (Rank.LEI, Rank.QI)
+                                    and battle(e.rank, mover.rank) in (ATTACKER_WINS, BOTH_DIE)):
+                                is_safe_sq = False
+                                break
+                    if is_safe_sq:
+                        return True
                 return False
 
             # 每层实测耗时（毫秒），用于外推下一层是否超预算
@@ -1168,7 +1315,7 @@ class ExpertSearchEngine:
                             # fail-low（score <= alpha）时这个值只是上界
                             bounded = score <= alpha
 
-                    # 避免命中 avoid 集合及开中局无目的营间空窜
+                    # 避免命中 avoid 集合、无目的营间空窜及主动拿炸弹碰小子的期权亏损
                     if a.kind == "move":
                         if avoid:
                             from .state import position_key
@@ -1176,6 +1323,8 @@ class ExpertSearchEngine:
                                 score -= 150.0
                         if is_idle_camp_shuttle(state, a):
                             score -= IDLE_CAMP_SHUTTLE_PENALTY
+                        if is_unfavorable_bomb_trade(state, a):
+                            score -= UNFAVORABLE_BOMB_TRADE_PENALTY
 
                     d_scores.append((a, score))
                     d_bounded.append(bounded)

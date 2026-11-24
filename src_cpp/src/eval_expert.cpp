@@ -274,47 +274,24 @@ bool is_dead_draw_cpp(const ExpertState& st, bool ignore_quiet_limit) {
         }
     }
 
-    // 原型 2: 1v1 追逐死锁
-    if (combat_my.size() == 1 && combat_opp.size() == 1 && st.hidden_count == 0 &&
+    // 原型 2: 1v1 追逐死锁（与 Python analysis.py 逐项对齐：前提为双方均已永久丧失扛旗能力）
+    if (!my_can_flag && !opp_can_flag &&
+        combat_my.size() == 1 && combat_opp.size() == 1 && st.hidden_count == 0 &&
         st.total_dead >= 30) {
         int pos_m = combat_my[0], pos_o = combat_opp[0];
         int r_m = st.rank[pos_m], r_o = st.rank[pos_o];
-        if (r_m == r_o) return true;
-        int superior_pos, inferior_pos;
-        if (r_m > r_o) {
-            superior_pos = pos_m;
-            inferior_pos = pos_o;
-        } else {
-            superior_pos = pos_o;
-            inferior_pos = pos_m;
-        }
-        if (is_camp_idx(inferior_pos)) return true;
-
-        std::vector<char> vis(NUM_CELLS, 0);
-        std::deque<std::pair<int, int>> q;
-        vis[inferior_pos] = 1;
-        q.emplace_back(inferior_pos, 0);
-        int dist_to_camp = 999;
-        while (!q.empty()) {
-            auto [cur, d] = q.front();
-            q.pop_front();
-            if (is_camp_idx(cur)) {
-                dist_to_camp = d;
-                break;
-            }
-            const CellNeighbors& nb = nb_of(cur);
-            for (int k = 0; k < nb.count; ++k) {
-                int nx = nb.neighbors[k];
-                if (!vis[nx] && nx != superior_pos) {
-                    vis[nx] = 1;
-                    q.emplace_back(nx, d + 1);
+        if (r_m == r_o && r_m != 20) return true;
+        if (r_m != r_o && r_m != 20 && r_o != 20) {
+            int inferior_pos = (r_m > r_o) ? pos_o : pos_m;
+            if (is_camp_idx(inferior_pos)) return true;
+            if (r_m < r_o) {
+                const CellNeighbors& nb = nb_of(inferior_pos);
+                for (int k = 0; k < nb.count; ++k) {
+                    int nx = nb.neighbors[k];
+                    if (is_camp_idx(nx) && !st.occupied[nx]) return true;
                 }
             }
         }
-        if (dist_to_camp <= 2) return true;
-
-        int ir = inferior_pos / COLS, ic = inferior_pos % COLS;
-        if ((ir == 0 || ir == 11) && (ic >= 1 && ic <= 3)) return true;
     }
 
     // 原型 3: 地雷物理阻断

@@ -884,7 +884,7 @@ if __name__ == "__main__":
         if args.frozen_test and os.path.exists(args.frozen_test):
             with open(args.frozen_test, "r", encoding="utf-8") as f:
                 fj = json.load(f)
-                frozen_list = fj.get("test_files", fj) if isinstance(fj, dict) else fj
+                frozen_list = (fj.get("files") or fj.get("test_files") or fj) if isinstance(fj, dict) else fj
         stats = export_replay_dataset(args.sav_dir, out_dir=args.out_dir, seed=args.seed,
                                       version=args.version, min_plies=args.min_plies,
                                       frozen_test_files=frozen_list,

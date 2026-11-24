@@ -284,26 +284,115 @@ def extract_split_positions(
     return selected
 
 
+def generate_micro_teacher_positions(
+    n_positions: int,
+    *,
+    seed: int = 2026,
+    rollout_max_plies: int = 8,
+) -> List[dict]:
+    """从原生 12×5 四大微战区沙盒采样并推演去重公共局面（借鉴 CDC 残局真值库蒸馏）。
+
+    50% 样本取微战区起始阵型，50% 样本经 C++ Expert(d=2) 推演 1~8 手进入攻防中段，
+    全部经 `scrub_public_state` 脱敏，保证零暗子底牌泄漏与 50 子编制守恒。
+    """
+    if n_positions <= 0:
+        return []
+    from .ai import ExpertAgent
+    from .micro_sandbox import MICRO_TRACKS, gen_micro_scenario
+    from .state import mirror_state
+
+    rng = random.Random(seed)
+    cfg = RuleConfig()
+    stepper = ExpertAgent(SearchConfig(depth=2, time_limit_ms=60), seed=seed + 77)
+    seen_zobrist: set[int] = set()
+    records: List[dict] = []
+    attempts = 0
+    max_attempts = max(200, n_positions * 12)
+
+    while len(records) < n_positions and attempts < max_attempts:
+        track = MICRO_TRACKS[attempts % len(MICRO_TRACKS)]
+        attempts += 1
+        st = gen_micro_scenario(track, rng, cfg=cfg)
+        if rng.random() < 0.5:
+            st = mirror_state(st)
+        seen_counts = Counter([position_key(st)])
+
+        n_steps = 0 if (attempts % 2 == 1) else rng.randint(1, max(1, rollout_max_plies))
+        for _ in range(n_steps):
+            if st.is_terminal():
+                break
+            acts = st.legal_actions()
+            if not acts:
+                break
+            avoid_set = {k for k, c in seen_counts.items() if c >= cfg.repetition_draw_count - 1}
+            if rng.random() < 0.25:
+                mv = rng.choice(acts)
+            else:
+                reset_cold_teacher(stepper)
+                mv = stepper.select_action(st, avoid=avoid_set) or acts[0]
+            st = st.apply(mv)
+            seen_counts[position_key(st)] += 1
+
+        if st.is_terminal() or len(st.legal_actions()) < 2 or st.my_color() is None:
+            continue
+
+        pub_st = scrub_public_state(st)
+        z_key = compute_zobrist(pub_st)
+        if z_key in seen_zobrist:
+            continue
+        seen_zobrist.add(z_key)
+        records.append({
+            "state": pub_st,
+            "history_counts": dict(seen_counts),
+            "human_action": -1,
+            "phase": detect_phase(pub_st),
+            "value": 0.0,
+            "val_class": -1,
+            "has_value": False,
+        })
+
+    rng.shuffle(records)
+    return records
+
+
 # ---------------------------------------------------------------- 多进程 C++ 教师精确打标
 
 _WORKER_AGENT = None
+_WORKER_BASE_DEPTH = 4
+_WORKER_ENDGAME_MAX_DEPTH = 4
 
 
-def _init_label_worker(depth: int, time_limit_ms: int, base_seed: int) -> None:
-    global _WORKER_AGENT
+def _init_label_worker(depth: int, endgame_max_depth: int, time_limit_ms: int, base_seed: int) -> None:
+    global _WORKER_AGENT, _WORKER_BASE_DEPTH, _WORKER_ENDGAME_MAX_DEPTH
     from .ai import ExpertAgent
+    _WORKER_BASE_DEPTH = int(depth)
+    _WORKER_ENDGAME_MAX_DEPTH = max(int(depth), int(endgame_max_depth))
     pid_seed = (base_seed + (os.getpid() * 1315423911)) & 0x7FFFFFFF
     _WORKER_AGENT = ExpertAgent(
-        SearchConfig(depth=depth, time_limit_ms=time_limit_ms),
+        SearchConfig(depth=_WORKER_BASE_DEPTH, time_limit_ms=time_limit_ms),
         seed=pid_seed,
     )
 
 
+def _adaptive_teacher_depth(st: GameState, base_depth: int, endgame_max_depth: int) -> int:
+    """少暗子/零暗子残局自动加深搜索视界：无机会节点爆炸时 C++ 可在同等毫秒预算内搜穿 6~9 层杀棋。"""
+    eg_d = max(base_depth, endgame_max_depth)
+    if eg_d <= base_depth:
+        return base_depth
+    h_cnt = len(st.hidden_positions())
+    if h_cnt == 0:
+        return eg_d
+    if h_cnt <= 2:
+        return max(base_depth, min(eg_d, base_depth + 2))
+    return base_depth
+
+
 def _label_one_position(state_json: str) -> Tuple[List[Tuple[int, float]], float, int, bool]:
     """在已脱敏的纯公共局面上运行冷 TT 精确根搜索，返回原始动作分表与统计。"""
-    global _WORKER_AGENT
+    global _WORKER_AGENT, _WORKER_BASE_DEPTH, _WORKER_ENDGAME_MAX_DEPTH
     st = GameState.from_json(state_json)
     reset_cold_teacher(_WORKER_AGENT)
+    _WORKER_AGENT.cfg.depth = _adaptive_teacher_depth(st, _WORKER_BASE_DEPTH, _WORKER_ENDGAME_MAX_DEPTH)
     acts = st.legal_actions()
     scored, stats = _WORKER_AGENT.choose_actions(st, topn=len(acts), return_stats=True)
     pairs: List[Tuple[int, float]] = []
@@ -320,6 +409,7 @@ def label_and_save_split(
     out_npz_path: str,
     *,
     depth: int = 4,
+    endgame_max_depth: Optional[int] = None,
     time_limit_ms: int = 400,
     workers: int = 0,
     seed: int = 2026,
@@ -331,6 +421,7 @@ def label_and_save_split(
     if n == 0:
         raise ValueError("待打标局面列表为空")
 
+    eg_depth = max(int(depth), int(endgame_max_depth)) if endgame_max_depth is not None else int(depth)
     t0 = time.perf_counter()
     results: List[Tuple[List[Tuple[int, float]], float, int, bool]] = []
 
@@ -339,11 +430,11 @@ def label_and_save_split(
         payloads = [rec["state"].to_json() for rec in records]
         chunksize = max(1, min(16, n // (workers * 4) or 1))
         print(f"[P2-Label] 启动 {workers} 个并行 C++ 教师进程打标 {n} 个去重公共局面 "
-              f"(depth={depth}, budget={time_limit_ms}ms, in_ch={in_channels}) ...", flush=True)
+              f"(depth={depth}, eg_max_d={eg_depth}, budget={time_limit_ms}ms, in_ch={in_channels}) ...", flush=True)
         with mp.Pool(
             processes=workers,
             initializer=_init_label_worker,
-            initargs=(depth, time_limit_ms, seed),
+            initargs=(depth, eg_depth, time_limit_ms, seed),
         ) as pool:
             for idx, res in enumerate(pool.imap(_label_one_position, payloads, chunksize=chunksize), 1):
                 results.append(res)
@@ -359,6 +450,7 @@ def label_and_save_split(
         for idx, rec in enumerate(records, 1):
             st = rec["state"]
             reset_cold_teacher(agent)
+            agent.cfg.depth = _adaptive_teacher_depth(st, depth, eg_depth)
             acts = st.legal_actions()
             scored, stats = agent.choose_actions(st, topn=len(acts), return_stats=True)
             pairs = [(action_to_index(a), float(s)) for a, s in scored if action_to_index(a) >= 0]
@@ -461,43 +553,72 @@ def build_teacher_dataset(
     train_states: int = 15000,
     val_states: int = 2000,
     depth: int = 4,
+    endgame_max_depth: int = 8,
+    micro_ratio: float = 0.0,
     time_limit_ms: int = 400,
     workers: int = 0,
     seed: int = 2026,
     max_games: Optional[int] = None,
     in_channels: int = NUM_CHANNELS,
 ) -> dict:
-    """构建完整的 P2 离线教师打标数据集（train.npz + val.npz + metadata.json）。"""
+    """构建完整的 P2 离线教师打标数据集（train.npz + val.npz + metadata.json）。
+
+    支持 `micro_ratio ∈ [0, 1]` 混合注入原生 12×5 微战区局面，并对少暗子残局启用 `endgame_max_depth` 深搜。
+    """
     os.makedirs(out_dir, exist_ok=True)
-    print(f"[P2-Dataset] 从 {p1_dir} 提取去重公共局面 (train={train_states}, val={val_states}, in_ch={in_channels}) ...",
-          flush=True)
-    train_recs = extract_split_positions(
-        p1_dir=p1_dir, sav_dir=sav_dir, split="train",
-        max_positions=train_states, seed=seed, max_games=max_games,
+    mr = max(0.0, min(0.95, float(micro_ratio)))
+    tr_micro_n = int(round(train_states * mr))
+    tr_real_n = max(0, train_states - tr_micro_n)
+    va_micro_n = int(round(val_states * mr))
+    va_real_n = max(0, val_states - va_micro_n)
+
+    print(
+        f"[P2-Dataset] 构建公共态打标集 (train={tr_real_n}实战+{tr_micro_n}微战区, "
+        f"val={va_real_n}实战+{va_micro_n}微战区, d={depth}->{endgame_max_depth}, in_ch={in_channels}) ...",
+        flush=True,
     )
-    val_recs = extract_split_positions(
-        p1_dir=p1_dir, sav_dir=sav_dir, split="val",
-        max_positions=val_states, seed=seed + 1, max_games=max_games,
-    )
+    train_recs: List[dict] = []
+    val_recs: List[dict] = []
+    if tr_real_n > 0:
+        train_recs.extend(extract_split_positions(
+            p1_dir=p1_dir, sav_dir=sav_dir, split="train",
+            max_positions=tr_real_n, seed=seed, max_games=max_games,
+        ))
+    if tr_micro_n > 0:
+        train_recs.extend(generate_micro_teacher_positions(tr_micro_n, seed=seed + 50001))
+    random.Random(seed + 11).shuffle(train_recs)
+
+    if va_real_n > 0:
+        val_recs.extend(extract_split_positions(
+            p1_dir=p1_dir, sav_dir=sav_dir, split="val",
+            max_positions=va_real_n, seed=seed + 1, max_games=max_games,
+        ))
+    if va_micro_n > 0:
+        val_recs.extend(generate_micro_teacher_positions(va_micro_n, seed=seed + 90001))
+    random.Random(seed + 13).shuffle(val_recs)
 
     train_info = label_and_save_split(
         train_recs, os.path.join(out_dir, "train.npz"),
-        depth=depth, time_limit_ms=time_limit_ms, workers=workers, seed=seed,
+        depth=depth, endgame_max_depth=endgame_max_depth,
+        time_limit_ms=time_limit_ms, workers=workers, seed=seed,
         in_channels=in_channels,
     )
     val_info = label_and_save_split(
         val_recs, os.path.join(out_dir, "val.npz"),
-        depth=depth, time_limit_ms=time_limit_ms, workers=workers, seed=seed + 100000,
+        depth=depth, endgame_max_depth=endgame_max_depth,
+        time_limit_ms=time_limit_ms, workers=workers, seed=seed + 100000,
         in_channels=in_channels,
     )
 
     meta = {
-        "schema_version": "p2_teacher_1.1",
+        "schema_version": "p2_teacher_1.2",
         "source_p1_dir": p1_dir,
         "in_channels": int(in_channels),
+        "micro_ratio": mr,
         "public_state_scrubbed": True,
         "leak_free_canonical_test": True,
         "teacher_depth": depth,
+        "teacher_endgame_max_depth": endgame_max_depth,
         "teacher_time_limit_ms": time_limit_ms,
         "seed": seed,
         "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -565,7 +686,10 @@ def build_soft_policy_targets(
             continue
 
         shifted = clipped - max_s
-        exps = np.exp(np.clip(shifted / temp, -60.0, 0.0))
+        # 当教师已搜出强制杀棋 (max_s >= WIN_SCORE*0.5) 时，每 1.0 分对应快 1 步杀棋 (WIN_SCORE - ply)，
+        # 自动收紧软化温度至 0.8 以精准教会 Policy 头“优先走最短杀棋、拒绝铁道空滑绕圈”
+        eff_temp = 0.8 if max_s >= WIN_SCORE * 0.5 else temp
+        exps = np.exp(np.clip(shifted / eff_temp, -60.0, 0.0))
         probs = exps / exps.sum()
 
         pi_t = np.zeros(ACTION_SPACE_SIZE, dtype=np.float32)
@@ -579,7 +703,8 @@ def build_soft_policy_targets(
                 h_ok = True
 
         spread = float(max_s - np.median(clipped)) if len(clipped) >= 2 else 0.0
-        if spread >= tac_min_spread:
+        is_sharp_mate = (max_s >= WIN_SCORE * 0.5 and len(clipped) >= 2 and (max_s - float(clipped.min())) >= 1.0)
+        if spread >= tac_min_spread or is_sharp_mate:
             sample_weights[i] = 1.0
             hb = float(human_blend) if h_ok else 0.0
         else:

@@ -221,15 +221,6 @@ double ExpertSearch::chance_flip_(JunqiBoard& b, uint8_t pos, int depth, int ply
         return child;
     };
 
-    auto child_value = [&](const JunqiBoard& child) -> double {
-        if (child.is_terminal()) {
-            if (child.winner == -1) return 0.0;
-            double win = EXPERT_WIN_SCORE - child.ply;
-            return (child.winner == static_cast<int>(child.turn)) ? win : -win;
-        }
-        return eval_expert_board(child, static_cast<int>(child.turn), w, false);
-    };
-
     // 战术交火区检测与几率前沿受限展开判断 (P1.A 增强)
     bool in_tactical = false;
     const auto& rn = get_road_neighbors()[pos];
@@ -245,6 +236,87 @@ double ExpertSearch::chance_flip_(JunqiBoard& b, uint8_t pos, int depth, int ply
             break;
         }
     }
+
+    const int flip_qdepth = std::min(2, qsearch_depth);
+    bool rail_attack_link = false;
+    if (is_rail_idx(static_cast<uint8_t>(pos))) {
+        static const int drs[4] = {-1, 1, 0, 0};
+        static const int dcs[4] = {0, 0, 1, -1};
+        int r0 = pos / COLS, c0 = pos % COLS;
+        for (int d = 0; d < 4; ++d) {
+            int cr = r0, cc = c0;
+            while (true) {
+                int nr = cr + drs[d], nc = cc + dcs[d];
+                if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS) break;
+                int nxt = nr * COLS + nc;
+                if (!is_rail_idx(static_cast<uint8_t>(nxt))) break;
+                if (is_cross_blocked(static_cast<uint8_t>(cr * COLS + cc),
+                                     static_cast<uint8_t>(nxt))) break;
+                if (!b.cells[nxt].is_empty()) {
+                    if (b.cells[nxt].revealed) rail_attack_link = true;
+                    break;
+                }
+                cr = nr;
+                cc = nc;
+            }
+        }
+    }
+
+    const bool local_needs_qs = (!b.first_flip_done) || in_tactical || rail_attack_link;
+    double ambient_qdelta = 0.0;
+    double quiet_1ply_delta = 0.0;
+    const bool need_ply2_quiet = (ply_depth == 1 && depth >= 2);
+    if (b.first_flip_done && (flip_qdepth > 0 || need_ply2_quiet)) {
+        JunqiBoard null_b = b;
+        null_b.turn = 1 - null_b.turn;
+        null_b.ply = b.ply + 1;
+        null_b.quiet = b.quiet + 1;
+        double base_opp = eval_expert_board(null_b, static_cast<int>(null_b.turn), w, false);
+        if (flip_qdepth > 0) {
+            double qs_opp = _qsearch(null_b, -EXPERT_WIN_SCORE, EXPERT_WIN_SCORE, flip_qdepth);
+            if (qs_opp > base_opp) ambient_qdelta = qs_opp - base_opp;
+        }
+        if (need_ply2_quiet) {
+            int sub_qd = (flip_qdepth > 1) ? (flip_qdepth - 1) : 1;
+            std::vector<Action> n_acts = null_b.legal_actions();
+            double best_qm = base_opp;
+            for (const Action& na : n_acts) {
+                if (na.kind != ActionKind::MOVE) continue;
+                if (!null_b.cells[na.to].is_empty()) continue;
+                if (is_camp_idx(na.frm) && is_camp_idx(na.to)) continue;
+                JunqiBoard qchild = null_b;
+                apply_expert(qchild, na);
+                double qv = -_qsearch(qchild, -EXPERT_WIN_SCORE, EXPERT_WIN_SCORE, sub_qd);
+                if (qv > best_qm) best_qm = qv;
+            }
+            if (best_qm > base_opp) quiet_1ply_delta = best_qm - base_opp;
+        }
+    }
+
+    auto child_value = [&](JunqiBoard& child) -> double {
+        if (child.is_terminal()) {
+            if (child.winner == -1) return 0.0;
+            double win = EXPERT_WIN_SCORE - child.ply;
+            return (child.winner == static_cast<int>(child.turn)) ? win : -win;
+        }
+        if (flip_qdepth > 0) {
+            if (local_needs_qs) {
+                double q_val = _qsearch(child, -EXPERT_WIN_SCORE, EXPERT_WIN_SCORE, flip_qdepth);
+                if (quiet_1ply_delta > 0.0) {
+                    double s_val = eval_expert_board(child, static_cast<int>(child.turn), w, false);
+                    return std::max(q_val, s_val + quiet_1ply_delta);
+                }
+                return q_val;
+            }
+            double s_val = eval_expert_board(child, static_cast<int>(child.turn), w, false);
+            double best_d = std::max(ambient_qdelta, quiet_1ply_delta);
+            if (s_val + best_d >= EXPERT_WIN_SCORE * 0.5) {
+                return _qsearch(child, -EXPERT_WIN_SCORE, EXPERT_WIN_SCORE, flip_qdepth);
+            }
+            return s_val + best_d;
+        }
+        return eval_expert_board(child, static_cast<int>(child.turn), w, false);
+    };
 
     bool allow_restricted_star1 = (ply_depth == 1 && depth >= 3 && in_tactical);
 
@@ -395,10 +467,10 @@ double ExpertSearch::negamax_(JunqiBoard& b, int depth, int ply_depth,
             if (i == 0) {
                 score = -negamax_(child, depth - 1, ply_depth + 1, -beta, -alpha);
             } else {
-                score = -negamax_(child, depth - 1, ply_depth + 1, -alpha - 1, -alpha);
+                score = -negamax_(child, depth - 1, ply_depth + 1, -alpha - 0.05, -alpha);
                 if (alpha < score && score < beta && !stopped) {
                     stats.pvs_researches++;
-                    score = -negamax_(child, depth - 1, ply_depth + 1, -beta, -score);
+                    score = -negamax_(child, depth - 1, ply_depth + 1, -beta, -alpha);
                 }
             }
         }

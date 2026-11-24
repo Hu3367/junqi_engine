@@ -481,9 +481,10 @@ double ExpertQSearch::_qsearch(JunqiBoard& b, double alpha, double beta, int dep
         if (!t.is_empty() && t.revealed && t.color != my) {
             tactical.push_back(a);
         } else if (is_camp_idx(a.to) && !is_camp_idx(a.frm)) {
-            // P1.C 增强：高危大子逃入行营避险
+            // P1.C 增强：高危大子逃入空行营避险；刚发生吃子交火后（quiet <= 1）允许受威胁中小子一步退回空营（与 Python 逐项对齐）
             const Piece& m = b.cells[a.frm];
-            if (!m.is_empty() && m.revealed && (rank_value(m.rank) >= rank_value(Rank::SHI) || m.rank == Rank::ZHA)) {
+            if (!m.is_empty() && m.revealed && m.rank != Rank::LEI && m.rank != Rank::QI
+                && (rank_value(m.rank) >= rank_value(Rank::SHI) || m.rank == Rank::ZHA || b.quiet <= 1)) {
                 bool threatened = false;
                 const CellNeighbors& nb = get_road_neighbors()[a.frm];
                 for (int i = 0; i < nb.count; ++i) {

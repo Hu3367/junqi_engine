@@ -55,7 +55,11 @@ class HybridDecisionEngine:
                  prior_log_scale: float = 6.0,
                  prior_band: float = 18.0,
                  value_weight: float = 0.50,
-                 value_scale: float = 8.0,
+                 value_scale: float = 10.0,
+                 contempt: float = 0.28,
+                 strategic_sims: int = 0,
+                 strategic_weight: float = 14.0,
+                 tactical_corridor_margin: float = 8.5,
                  rep_penalty: float = 150.0):
         if device is None:
             device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -75,7 +79,17 @@ class HybridDecisionEngine:
         self.prior_band = float(prior_band)
         self.value_weight = float(value_weight)
         self.value_scale = float(value_scale)
+        self.contempt = float(contempt)
+        self.strategic_sims = max(0, int(strategic_sims))
+        self.strategic_weight = float(strategic_weight)
+        self.tactical_corridor_margin = max(4.0, float(tactical_corridor_margin))
         self.rep_penalty = float(rep_penalty)
+        self.last_completed_depth: int = 0
+        self.last_mcts_sims: int = 0
+        self.last_root_wdl: Tuple[float, float, float] = (0.33, 0.34, 0.33)
+        self.last_analysis: List[dict] = []
+        self._last_after_wdl: Dict[Action, Tuple[float, float, float]] = {}
+        self._last_mcts_stats: Dict[Action, Tuple[int, float, float]] = {}
 
         from .ai import default_play_model_path, load_net_cached
         resolved_path = model_path if model_path is not None else default_play_model_path()
@@ -119,6 +133,7 @@ class HybridDecisionEngine:
         policy_probs: Dict[Action, float] = {}
         for a in acts:
             policy_probs[a] = float(public_probs[action_to_index(a)])
+        self.last_root_wdl = (mean_win, mean_draw, mean_loss)
         return policy_probs, (mean_win, mean_draw, mean_loss, scalar_val)
 
     def evaluate_position(self, state: GameState,
@@ -159,7 +174,8 @@ class HybridDecisionEngine:
 
         # QSearch + Expectiminimax 全走子覆盖战术定价 + 相对对数先验有界融合
         scored_actions = self._price_actions(
-            state, policy_probs, history_counts=history_counts, avoid=None, exact_scores=True
+            state, policy_probs, history_counts=history_counts, avoid=None,
+            exact_scores=True, root_scalar_val=scalar_val,
         )
         best_act = scored_actions[0][0] if scored_actions else acts[0]
 
@@ -180,18 +196,31 @@ class HybridDecisionEngine:
         if not acts or state.is_terminal():
             return []
         if len(acts) == 1:
+            self.last_analysis = [{
+                "rank": 1, "action": acts[0], "score": 0.0, "tac_score": 0.0,
+                "exact": True, "prior": 1.0, "visits": 0, "visit_share": 1.0,
+                "win_pct": 33.3, "draw_pct": 33.4, "loss_pct": 33.3,
+            }]
             return [(acts[0], 1.0)]
 
         is_draw, _ = is_dead_draw(state)
         if is_draw:
+            self.last_analysis = [
+                {
+                    "rank": i + 1, "action": a, "score": 0.0, "tac_score": 0.0,
+                    "exact": True, "prior": 1.0 / len(acts), "visits": 0, "visit_share": 0.0,
+                    "win_pct": 0.0, "draw_pct": 100.0, "loss_pct": 0.0,
+                }
+                for i, a in enumerate(acts[:6])
+            ]
             return [(a, 0.0) for a in acts[:topn]]
 
         # topn == 1 实战/门控快路径：直接启用根节点 PVS 零窗口 + Star1 界剪枝（保持最优着法数学等价）
         if topn <= 1:
-            policy_probs, _ = self._infer_public(state, acts, history_counts=history_counts)
+            policy_probs, (_, _, _, scalar_val) = self._infer_public(state, acts, history_counts=history_counts)
             scored = self._price_actions(
                 state, policy_probs, history_counts=history_counts,
-                avoid=avoid, exact_scores=False,
+                avoid=avoid, exact_scores=False, root_scalar_val=scalar_val,
             )
             return scored[:1] if scored else [(acts[0], 0.0)]
 
@@ -252,46 +281,186 @@ class HybridDecisionEngine:
         s_flip = sum(float(policy_probs.get(a, 0.0)) for a in flips)
         s_max_class = max(s_move, s_flip, 1e-6)
         both_present = bool(moves and flips)
+        # 当盘面仅有 1~2 个可走子且移动总概率偏低时，防止唯一劣质走子因 p/p_max_move==1.0 白拿零惩罚
+        p_ref_move = p_max_move
+        if both_present and len(moves) <= 2 and s_move < s_flip * 0.35:
+            p_ref_move = max(p_max_move, p_max_flip * 0.85)
         cls_move = 0.35 * math.log(min(1.0, max(s_move, 1e-6) / s_max_class)) if both_present else 0.0
         cls_flip = 0.35 * math.log(min(1.0, max(s_flip, 1e-6) / s_max_class)) if both_present else 0.0
         out: Dict[Action, float] = {}
         for a, prob in policy_probs.items():
             if a.kind == "move":
-                out[a] = self._compute_prior_bonus(float(prob), p_max_move, cls_move)
+                out[a] = self._compute_prior_bonus(float(prob), p_ref_move, cls_move)
             else:
                 out[a] = self._compute_prior_bonus(float(prob), p_max_flip, cls_flip)
         return out
 
     @torch.no_grad()
     def _compute_afterstate_value_bonuses(self, state: GameState,
-                                          nxt_cache: Dict[Action, GameState]) -> Dict[Action, float]:
-        """对非终局根走子候选的后继公共态执行单次批处理 Value 推理，输出零均值有界阵型修正分。"""
-        if self.value_weight <= 0.0 or len(nxt_cache) < 2:
+                                          nxt_cache: Dict[Action, GameState],
+                                          flip_cands: Optional[List[Action]] = None,
+                                          eff_contempt: float = 0.0) -> Dict[Action, float]:
+        """对非终局根走子及精选翻棋候选的后继公共态（严格对齐 seat=child.turn 同分布视角）
+        执行单次批处理 Value 推理，输出带 Contempt 战斗欲修正的零均值阵型评估分。
+        """
+        self._last_after_wdl = {}
+        if self.value_weight <= 0.0 or self.prior_weight == 0.0:
             return {}
-        valid_acts: List[Action] = []
-        arrs: List[np.ndarray] = []
+        from .state import Piece
+        from .rules import other
+
         in_ch = int(getattr(self.net, "in_channels", 38))
+        arrs: List[np.ndarray] = []
+        move_slots: List[Tuple[Action, int]] = []
+        flip_slots: List[Tuple[Action, List[Tuple[int, float]]]] = []
+
         for a, nxt in nxt_cache.items():
             if nxt.is_terminal():
                 continue
-            valid_acts.append(a)
-            arrs.append(encode_state_np(nxt, seat=state.turn, world=None, in_channels=in_ch))
-        if len(valid_acts) < 2:
+            move_slots.append((a, len(arrs)))
+            arrs.append(encode_state_np(nxt, seat=nxt.turn, world=None, in_channels=in_ch))
+
+        if flip_cands:
+            rem = state.remaining_types()
+            total_hidden = sum(rem.values())
+            if total_hidden > 0:
+                top_rem = sorted(rem.items(), key=lambda kv: kv[1], reverse=True)[:4]
+                top_cnt_sum = sum(cnt for _, cnt in top_rem) or 1
+                for fa in flip_cands[:6]:
+                    sub_indices: List[Tuple[int, float]] = []
+                    for (clr, rk), cnt in top_rem:
+                        b = dict(state.board)
+                        b[fa.frm] = Piece(clr, rk, revealed=True)
+                        sc = dict(state.seat_color)
+                        ffd = state.first_flip_done
+                        if not ffd:
+                            sc[state.turn] = clr
+                            sc[1 - state.turn] = other(clr)
+                            ffd = True
+                        ch = GameState(
+                            board=b, dead=state.dead, seat_color=sc, turn=1 - state.turn,
+                            first_flip_done=ffd, ply=state.ply + 1, winner=state.winner,
+                            win_reason=state.win_reason, cfg=state.cfg, quiet=state.quiet + 1,
+                        )
+                        sub_indices.append((len(arrs), float(cnt) / float(top_cnt_sum)))
+                        arrs.append(encode_state_np(ch, seat=ch.turn, world=None, in_channels=in_ch))
+                    if sub_indices:
+                        flip_slots.append((fa, sub_indices))
+
+        if len(move_slots) + len(flip_slots) < 2 or not arrs:
             return {}
+
         self.net.eval()
         batch_t = torch.from_numpy(np.stack(arrs)).float().to(self.device)
         _, val_out = self.net.forward(batch_t)
         if val_out.shape[-1] == 3:
             vp = F.softmax(val_out, dim=-1).cpu().numpy()
-            raw_v = vp[:, 0] - vp[:, 2]
+            # 后继态以对手 ch.turn 为行棋方：vp[:,2]=P(对手负)=我胜，vp[:,0]=P(对手胜)=我负，vp[:,1]=P(和)
+            my_u = (vp[:, 2] - vp[:, 0]) - float(eff_contempt) * vp[:, 1]
+            my_w_arr = vp[:, 2]
+            my_d_arr = vp[:, 1]
+            my_l_arr = vp[:, 0]
         else:
-            raw_v = val_out.squeeze(-1).cpu().numpy()
-        mean_v = float(np.mean(raw_v))
+            opp_v = val_out.squeeze(-1).cpu().numpy()
+            my_u = -opp_v
+            my_w_arr = np.maximum(0.0, my_u)
+            my_l_arr = np.maximum(0.0, -my_u)
+            my_d_arr = np.maximum(0.0, 1.0 - my_w_arr - my_l_arr)
+
+        raw_map: Dict[Action, float] = {}
+        wdl_map: Dict[Action, Tuple[float, float, float]] = {}
+        for a, idx in move_slots:
+            raw_map[a] = float(my_u[idx])
+            wdl_map[a] = (float(my_w_arr[idx]), float(my_d_arr[idx]), float(my_l_arr[idx]))
+        for fa, subs in flip_slots:
+            raw_map[fa] = sum(w_p * float(my_u[idx]) for idx, w_p in subs)
+            wdl_map[fa] = (
+                sum(w_p * float(my_w_arr[idx]) for idx, w_p in subs),
+                sum(w_p * float(my_d_arr[idx]) for idx, w_p in subs),
+                sum(w_p * float(my_l_arr[idx]) for idx, w_p in subs),
+            )
+        self._last_after_wdl = wdl_map
+
+        if len(raw_map) < 2:
+            return {}
+        mean_u = sum(raw_map.values()) / len(raw_map)
         out: Dict[Action, float] = {}
-        for a, rv in zip(valid_acts, raw_v):
-            centered = max(-1.0, min(1.0, float(rv) - mean_v))
+        for a, u_val in raw_map.items():
+            centered = max(-1.0, min(1.0, u_val - mean_u))
             out[a] = self.value_weight * centered * self.value_scale
         return out
+
+    def _run_strategic_corridor_mcts(
+        self,
+        state: GameState,
+        safe_corridor: Set[Action],
+        history_counts: Optional[dict],
+        avoid: Optional[Set],
+        deadline: Optional[float],
+        max_sims: int,
+    ) -> Dict[Action, float]:
+        """在 C++ 战术排雷验证后的安全走法走廊（safe_corridor）内运行带 Contempt 的神经网络长线 MCTS，
+        让 62ch 战略大脑自主规划多步让营换防、调子集结与算牌拓荒，同时绝对不越出战术安全红线。
+        """
+        self._last_mcts_stats = {}
+        if len(safe_corridor) < 2 or max_sims < 16 or self.prior_weight == 0.0 or self.strategic_weight <= 0.0:
+            self.last_mcts_sims = 0
+            return {}
+        from .mcts import MCTS
+        bsz = 8 if str(self.device).startswith("cuda") else 4
+        # safe_corridor 已浓缩至 2~8 个精选候选，不再存在 46 暗子稀释效应；
+        # 关闭强制 55%/45% 类配额，防止走廊内唯一劣质走子（如炸弹碰小子）白拿巨额先验回声
+        mcts = MCTS(
+            self.net,
+            simulations=max_sims,
+            c_puct=0.90,
+            device=self.device,
+            batch_size=bsz,
+            contempt=self.contempt,
+            root_policy_temp=1.20,
+            balance_move_flip_priors=False,
+        )
+        root_holder: list = []
+        mcts.search(
+            state,
+            temperature=1.0,
+            add_noise=False,
+            rng=self.rng,
+            history_counts=history_counts,
+            avoid=avoid,
+            allowed_actions=safe_corridor,
+            deadline=deadline,
+            _debug_out_root=root_holder,
+        )
+        if not root_holder:
+            self.last_mcts_sims = 0
+            return {}
+        root_node = root_holder[0]
+        tot_v = sum(ch.visit_count for ch in root_node.children.values())
+        self.last_mcts_sims = int(tot_v)
+        if tot_v < 8:
+            return {}
+        for a, ch in root_node.children.items():
+            if ch.visit_count > 0:
+                self._last_mcts_stats[a] = (
+                    int(ch.visit_count),
+                    float(ch.visit_count) / float(max(1, tot_v)),
+                    float(ch.q_value),
+                )
+        visited_qs = [ch.q_value for a, ch in root_node.children.items()
+                      if a in safe_corridor and ch.visit_count > 0]
+        if len(visited_qs) < 2:
+            return {}
+        mean_q = sum(visited_qs) / len(visited_qs)
+        bonuses: Dict[Action, float] = {}
+        for a, ch in root_node.children.items():
+            if a in safe_corridor and ch.visit_count > 0:
+                v_cnt = float(ch.visit_count)
+                v_frac = v_cnt / float(tot_v)
+                conf = v_cnt / (v_cnt + 6.0)
+                q_diff = max(-1.0, min(1.0, float(ch.q_value) - mean_q))
+                bonuses[a] = conf * self.strategic_weight * q_diff + 1.2 * v_frac
+        return bonuses
 
     def _root_order_key(self, a: Action, state: GameState,
                         policy_probs: Dict[Action, float],
@@ -307,7 +476,8 @@ class HybridDecisionEngine:
                        policy_probs: Dict[Action, float],
                        history_counts: Optional[dict] = None,
                        avoid: Optional[Set] = None,
-                       exact_scores: bool = True) -> List[Tuple[Action, float]]:
+                       exact_scores: bool = True,
+                       root_scalar_val: float = 0.0) -> List[Tuple[Action, float]]:
         """P4 强混合动作定价：全明子走法覆盖 + PVS/Star1 根界剪枝 + 同类分组先验融合。
 
         规则层硬判定（不经评分）：
@@ -324,10 +494,19 @@ class HybridDecisionEngine:
             if a.kind == "move":
                 tgt = state.board.get(a.to)
                 if tgt is not None and tgt.revealed and tgt.rank == Rank.QI:
+                    self.last_analysis = [{
+                        "rank": 1, "action": a, "score": float(WIN_SCORE),
+                        "tac_score": float(WIN_SCORE), "exact": True,
+                        "prior": float(policy_probs.get(a, 1.0)),
+                        "visits": 0, "visit_share": 1.0,
+                        "win_pct": 99.9, "draw_pct": 0.0, "loss_pct": 0.1,
+                    }]
                     return [(a, float(WIN_SCORE))]
 
         from .core_bridge import encode_state_blob
-        from .search import IDLE_CAMP_SHUTTLE_PENALTY, compute_zobrist, is_idle_camp_shuttle
+        from .search import (IDLE_CAMP_SHUTTLE_PENALTY,
+                             UNFAVORABLE_BOMB_TRADE_PENALTY, compute_zobrist,
+                             is_idle_camp_shuttle, is_unfavorable_bomb_trade)
 
         root_zkey = compute_zobrist(state)
         _, tt_move = self.engine.tt.lookup(root_zkey, 0, -WIN_SCORE, WIN_SCORE)
@@ -360,6 +539,7 @@ class HybridDecisionEngine:
         )
         nxt_cache: Dict[Action, GameState] = {}
         rep_cache: Dict[Action, Tuple[float, bool]] = {}
+        bad_bomb_set: Set[Action] = set()
         for a in ordered_cands:
             if a.kind == "move":
                 nxt = state.apply(a)
@@ -379,11 +559,19 @@ class HybridDecisionEngine:
                         pen += self.rep_penalty * 0.1
                 if is_idle_camp_shuttle(state, a):
                     pen += IDLE_CAMP_SHUTTLE_PENALTY
+                if is_unfavorable_bomb_trade(state, a):
+                    pen += UNFAVORABLE_BOMB_TRADE_PENALTY
+                    bad_bomb_set.add(a)
                 rep_cache[a] = (pen, hit)
             else:
                 rep_cache[a] = (0.0, False)
 
-        after_val_map = self._compute_afterstate_value_bonuses(state, nxt_cache)
+        from .mcts import compute_effective_contempt
+        eff_contempt = compute_effective_contempt(self.contempt, root_scalar_val)
+        sel_flips = [a for a in ordered_cands if a.kind == "flip"]
+        after_val_map = self._compute_afterstate_value_bonuses(
+            state, nxt_cache, flip_cands=sel_flips, eff_contempt=eff_contempt
+        )
 
         cs = self.engine._cpp_search_engine() if self.engine.use_cpp_search else None
         self.engine.stopped = False
@@ -393,21 +581,31 @@ class HybridDecisionEngine:
             cs.stopped = False
             cs.set_root_blob(encode_state_blob(state))
 
+        overall_deadline: Optional[float] = None
+        use_dual_stage_budget = (self.time_limit_ms >= 350 and self.prior_weight > 0.0 and self.strategic_weight > 0.0)
         if self.time_limit_ms > 0:
-            self.engine.deadline = time.perf_counter() + self.time_limit_ms / 1000.0
+            overall_deadline = time.perf_counter() + self.time_limit_ms / 1000.0
+            tac_ms = int(self.time_limit_ms * 0.68) if use_dual_stage_budget else self.time_limit_ms
+            self.engine.deadline = time.perf_counter() + tac_ms / 1000.0
             if cs is not None:
-                cs.set_deadline_ms(float(self.time_limit_ms))
+                cs.set_deadline_ms(float(tac_ms))
         else:
             self.engine.deadline = math.inf
             if cs is not None:
                 cs.set_deadline_ms(0.0)
 
+        need_corridor = (self.strategic_sims > 0 or use_dual_stage_budget)
+        win_margin = (self.tactical_corridor_margin + 0.25) if need_corridor else 0.25
+
         max_d = max(1, self.tactical_depth)
         start_d = 1 if self.time_limit_ms > 0 else max_d
         val_map: Dict[Action, float] = {}
+        exact_mask: Dict[Action, bool] = {}
+        self.last_completed_depth = 0
         try:
             for d in range(start_d, max_d + 1):
                 layer_vals: Dict[Action, float] = {}
+                layer_exact: Dict[Action, bool] = {}
                 layer_totals: Dict[Action, float] = {}
                 best_total_so_far = -math.inf
                 aborted = False
@@ -423,14 +621,18 @@ class HybridDecisionEngine:
                     r_pen, _ = rep_cache[a]
                     adj_offset = prior_map.get(a, 0.0) + after_val_map.get(a, 0.0) - r_pen
                     use_window = (not exact_scores) and idx > 0 and best_total_so_far > -WIN_SCORE * 0.5
-                    alpha_needed = (
-                        max(-float(WIN_SCORE), min(float(WIN_SCORE) - 1.0, best_total_so_far - adj_offset - 0.25))
-                        if use_window else -float(WIN_SCORE)
-                    )
+                    if use_window and best_total_so_far >= WIN_SCORE * 0.5:
+                        alpha_needed = max(-float(WIN_SCORE), min(float(WIN_SCORE) - 0.5, best_total_so_far + r_pen - 0.5))
+                    elif use_window:
+                        alpha_needed = max(-float(WIN_SCORE), min(float(WIN_SCORE) - 1.0, best_total_so_far - adj_offset - win_margin))
+                    else:
+                        alpha_needed = -float(WIN_SCORE)
+                    is_exact_eval = not use_window
 
                     if a.kind == "move":
                         nxt = nxt_cache[a]
                         if nxt.is_terminal():
+                            is_exact_eval = True
                             if nxt.winner == state.turn:
                                 val = float(WIN_SCORE)
                             elif nxt.winner == -1:
@@ -438,15 +640,17 @@ class HybridDecisionEngine:
                             else:
                                 val = -float(WIN_SCORE)
                         elif use_window and alpha_needed > -WIN_SCORE + 2.0:
-                            # PVS 零窗口快速截断探测，击穿后精确重搜
+                            # PVS 走廊边界零窗口快速截断探测：跌破走廊下界直接淘汰，进入走廊则精确重搜
                             val = -self.engine._negamax(
-                                nxt, d - 1, 1, -alpha_needed - 1.0, -alpha_needed, set(root_path)
+                                nxt, d - 1, 1, -alpha_needed - 0.05, -alpha_needed, set(root_path)
                             )
                             if val > alpha_needed and not (self.engine.stopped or (cs is not None and cs.stopped)):
                                 val = -self.engine._negamax(
                                     nxt, d - 1, 1, -WIN_SCORE, -alpha_needed, set(root_path)
                                 )
+                                is_exact_eval = True
                         else:
+                            is_exact_eval = True
                             val = -self.engine._negamax(
                                 nxt, d - 1, 1, -WIN_SCORE, WIN_SCORE, set(root_path)
                             )
@@ -454,20 +658,25 @@ class HybridDecisionEngine:
                         val = self.engine._evaluate_chance_flip(
                             state, a, d, 0, alpha_needed, WIN_SCORE, set(root_path)
                         )
+                        is_exact_eval = (not use_window) or (val > alpha_needed)
 
                     if d > start_d and (self.engine.stopped or (cs is not None and cs.stopped)):
                         aborted = True
                         break
                     layer_vals[a] = val
-                    tot_a = val + adj_offset
+                    layer_exact[a] = is_exact_eval
+                    soft_scale = 0.01 if abs(val) >= WIN_SCORE * 0.5 else 1.0
+                    tot_a = (val - r_pen) + soft_scale * (prior_map.get(a, 0.0) + after_val_map.get(a, 0.0))
                     layer_totals[a] = tot_a
-                    if tot_a > best_total_so_far:
+                    if is_exact_eval and tot_a > best_total_so_far:
                         best_total_so_far = tot_a
 
                 if not aborted or not val_map:
                     val_map.update(layer_vals)
+                    exact_mask.update(layer_exact)
+                    self.last_completed_depth = d
                     if layer_totals and d < max_d:
-                        ordered_cands.sort(key=lambda act: layer_totals.get(act, -math.inf), reverse=True)
+                        ordered_cands.sort(key=lambda act: (1 if layer_exact.get(act) else 0, layer_totals.get(act, -math.inf)), reverse=True)
                 if aborted:
                     break
         finally:
@@ -478,12 +687,64 @@ class HybridDecisionEngine:
                 cs.clear_root_path()
                 cs.stopped = False
 
+        # 第二阶段：仅对经精确验证落入无亏损「安全走廊」内的着法启动带 Contempt 的神经网络长线 MCTS
+        strat_mcts_map: Dict[Action, float] = {}
+        self.last_mcts_sims = 0
+        self._last_mcts_stats = {}
+        non_rep_tacs = [
+            val_map.get(a, 0.0) - rep_cache[a][0]
+            for a in ordered_cands
+            if (not rep_cache[a][1]) and exact_mask.get(a, True)
+        ]
+        if non_rep_tacs and need_corridor:
+            best_tac = max(non_rep_tacs)
+            if abs(best_tac) < WIN_SCORE * 0.5:
+                safe_corridor = {
+                    a for a in ordered_cands
+                    if (not rep_cache[a][1])
+                    and exact_mask.get(a, True)
+                    and (val_map.get(a, 0.0) - rep_cache[a][0]) >= (best_tac - self.tactical_corridor_margin)
+                }
+                # 若走廊内存在正常非亏本自爆着法，剔除主动拿炸弹撞小子的着法进入 MCTS 战略重排
+                non_bomb_waste = safe_corridor - bad_bomb_set
+                if non_bomb_waste:
+                    safe_corridor = non_bomb_waste
+                if len(safe_corridor) >= 2:
+                    if self.strategic_sims > 0:
+                        mcts_dl = (overall_deadline - 0.015) if overall_deadline is not None else None
+                        strat_mcts_map = self._run_strategic_corridor_mcts(
+                            state, safe_corridor, history_counts, avoid, mcts_dl, self.strategic_sims
+                        )
+                    elif overall_deadline is not None:
+                        rem_s = (overall_deadline - 0.015) - time.perf_counter()
+                        if rem_s >= 0.06:
+                            cap_sims = 800 if str(self.device).startswith("cuda") else 240
+                            strat_mcts_map = self._run_strategic_corridor_mcts(
+                                state, safe_corridor, history_counts, avoid,
+                                overall_deadline - 0.015, cap_sims
+                            )
+
+        best_exact_tac = max(non_rep_tacs) if non_rep_tacs else None
         scored: List[Tuple[Action, float]] = []
         non_terminal_scores: List[float] = []
+        clamped_tac_map: Dict[Action, float] = {}
         for a in ordered_cands:
             val = val_map.get(a, 0.0)
             r_pen, rep_hit = rep_cache[a]
-            total = val - r_pen + prior_map.get(a, 0.0) + after_val_map.get(a, 0.0)
+            if best_exact_tac is not None and not exact_mask.get(a, True):
+                val = min(val, best_exact_tac + r_pen - self.tactical_corridor_margin - 0.5)
+            clamped_tac_map[a] = val - r_pen
+            # 强制杀棋/必败区间 (|val| >= WIN_SCORE*0.5) 内每 1.0 分代表快 1 步杀棋 (WIN_SCORE - ply)，
+            # 将软偏置缩放至 0.01 仅作同手数杀棋平局打破，严禁因几分网络偏好舍弃 3 步杀改走 5 步杀往返绕圈！
+            soft_scale = 0.01 if abs(val) >= WIN_SCORE * 0.5 else 1.0
+            total = (
+                val - r_pen
+                + soft_scale * (
+                    prior_map.get(a, 0.0)
+                    + after_val_map.get(a, 0.0)
+                    + strat_mcts_map.get(a, 0.0)
+                )
+            )
             scored.append((a, total))
             if not rep_hit and abs(val) < WIN_SCORE * 0.5:
                 non_terminal_scores.append(total)
@@ -505,4 +766,55 @@ class HybridDecisionEngine:
             scored.append((a, total))
 
         scored.sort(key=lambda t: t[1], reverse=True)
+        self.last_analysis = self._build_candidate_telemetry(
+            scored[:6], policy_probs, clamped_tac_map, exact_mask
+        )
         return scored
+
+    def _build_candidate_telemetry(
+        self,
+        top_scored: List[Tuple[Action, float]],
+        policy_probs: Dict[Action, float],
+        tac_map: Dict[Action, float],
+        exact_mask: Dict[Action, bool],
+    ) -> List[dict]:
+        """组装 KataGo 风格候选走法遥测列表（严格基于公共态校准概率与搜索分差）。"""
+        if not top_scored:
+            return []
+        best_tot = float(top_scored[0][1])
+        rw, rd, rl = self.last_root_wdl
+        out: List[dict] = []
+        for idx, (act, tot) in enumerate(top_scored):
+            tot_f = float(tot)
+            tac_f = float(tac_map.get(act, tot_f))
+            is_ex = bool(exact_mask.get(act, False))
+            vis, v_share, _ = self._last_mcts_stats.get(act, (0, 0.0, 0.0))
+            if tot_f >= WIN_SCORE * 0.5:
+                w_pct, d_pct, l_pct = 99.9, 0.0, 0.1
+            elif tot_f <= -WIN_SCORE * 0.5:
+                w_pct, d_pct, l_pct = 0.1, 0.0, 99.9
+            else:
+                bw, bd, bl = self._last_after_wdl.get(act, (rw, rd, rl))
+                delta = max(-240.0, min(60.0, tot_f - best_tot))
+                shift = delta / 75.0
+                w_raw = max(1e-4, float(bw)) * math.exp(0.5 * shift)
+                l_raw = max(1e-4, float(bl)) * math.exp(-0.5 * shift)
+                d_raw = max(1e-4, float(bd))
+                z = w_raw + d_raw + l_raw
+                w_pct = 100.0 * w_raw / z
+                d_pct = 100.0 * d_raw / z
+                l_pct = 100.0 * l_raw / z
+            out.append({
+                "rank": idx + 1,
+                "action": act,
+                "score": round(tot_f, 2),
+                "tac_score": round(tac_f, 2),
+                "exact": is_ex,
+                "prior": round(float(policy_probs.get(act, 0.0)), 4),
+                "visits": int(vis),
+                "visit_share": round(float(v_share), 3),
+                "win_pct": round(w_pct, 1),
+                "draw_pct": round(d_pct, 1),
+                "loss_pct": round(l_pct, 1),
+            })
+        return out

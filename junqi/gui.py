@@ -43,6 +43,20 @@ TARGET = "#FF5050"
 CONFIRM = "#FFD400"     # 翻子二次确认
 HINT = "#FFC800"        # 提示金框
 
+# KataGo / Lizzie 风格实时选点与胜率配色
+KG_CYAN = "#00E5FF"      # #1 主选点亮青
+KG_CYAN_BG = "#082F49"
+KG_CYAN_TXT = "#A5F3FC"
+KG_GREEN = "#22C55E"     # #2 次选点翠绿
+KG_GREEN_BG = "#052E16"
+KG_GREEN_TXT = "#BBF7D0"
+KG_AMBER = "#F59E0B"     # #3~#5 接近候选琥珀金
+KG_AMBER_BG = "#451A03"
+KG_AMBER_TXT = "#FDE68A"
+KG_WARN = "#F97316"      # 明显掉点候选橙红
+KG_WARN_BG = "#431407"
+KG_WARN_TXT = "#FED7AA"
+
 CELL_W, CELL_H = 88, 52
 COLS, ROWS = 5, 12
 MX, MY = 40, 26         # 棋盘边距
@@ -56,6 +70,9 @@ WIN_W, WIN_H = BOARD_W + PANEL_W + 20, BOARD_H + 4
 
 FONT = ("Microsoft YaHei", 11)
 FONT_S = ("Microsoft YaHei", 9)
+FONT_KG_B = ("Microsoft YaHei", 8, "bold")
+FONT_KG_S = ("Microsoft YaHei", 7)
+FONT_KG_PANEL = ("Consolas", 9)
 FONT_PIECE = ("Microsoft YaHei", 14, "bold")
 FONT_TITLE = ("Microsoft YaHei", 22, "bold")
 
@@ -174,6 +191,13 @@ class GuiApp:
         self.last_action: Action | None = None
         self.last_action_seat: int | None = None
         self.last_action_desc: str = ""
+        self.katago_enabled = tk.BooleanVar(value=True)
+        self.katago_candidates: list[dict] = []
+        self.katago_meta: dict = {}
+        self.ai_last_analysis: list[dict] = []
+        self._ponder_stop = threading.Event()
+        self._ponder_after_id = None
+        self._katago_analyzer = None
         self.history = []
         self.log_lines = []
         self.result_q = queue.Queue()
@@ -249,19 +273,19 @@ class GuiApp:
         tk.Button(row2, text="复盘点评", font=FONT_S, bg="#E8F8F5",
                   command=self.open_replay_window).pack(side="left", padx=3)
 
-        self.ai_engine = tk.StringVar(value="expert")
+        self.ai_engine = tk.StringVar(value="p4_hybrid")
         self._agent_cache: dict = {}
         adv_engine = tk.Frame(p, bg=BG)
         adv_engine.pack(pady=2, fill="x", padx=6)
         tk.Label(adv_engine, text="AI引擎:", font=FONT_S, bg=BG).grid(row=0, column=0, rowspan=2, sticky="w", padx=(0, 4))
         tk.Radiobutton(adv_engine, text="专家搜索", variable=self.ai_engine, value="expert",
-                       font=FONT_S, bg=BG).grid(row=0, column=1, sticky="w")
+                       font=FONT_S, bg=BG, command=self._on_setting_changed).grid(row=0, column=1, sticky="w")
         tk.Radiobutton(adv_engine, text="混合智能", variable=self.ai_engine, value="hybrid",
-                       font=FONT_S, bg=BG).grid(row=0, column=2, sticky="w", padx=(4, 0))
+                       font=FONT_S, bg=BG, command=self._on_setting_changed).grid(row=0, column=2, sticky="w", padx=(4, 0))
         tk.Radiobutton(adv_engine, text="P4混合智能", variable=self.ai_engine, value="p4_hybrid",
-                       font=FONT_S, bg=BG).grid(row=1, column=1, sticky="w")
+                       font=FONT_S, bg=BG, command=self._on_setting_changed).grid(row=1, column=1, sticky="w")
         tk.Radiobutton(adv_engine, text="原生APK", variable=self.ai_engine, value="apk",
-                       font=FONT_S, bg=BG).grid(row=1, column=2, sticky="w", padx=(4, 0))
+                       font=FONT_S, bg=BG, command=self._on_setting_changed).grid(row=1, column=2, sticky="w", padx=(4, 0))
 
         adv = tk.Frame(p, bg=BG)
         adv.pack(pady=2)
@@ -270,7 +294,7 @@ class GuiApp:
             tk.Radiobutton(
                 adv, text=spec["label"], variable=self.depth, value=d_lvl,
                 font=FONT_S, bg=BG,
-                command=lambda k=spec["samples"]: self.samples.set(k),
+                command=lambda k=spec["samples"]: (self.samples.set(k), self._on_setting_changed()),
             ).pack(side="left", padx=1)
 
         seed_row = tk.Frame(p, bg=BG)
@@ -281,19 +305,44 @@ class GuiApp:
                  font=FONT_S).pack(side="left", padx=4)
         tk.Label(seed_row, text="(空=随机)", font=FONT_S, bg=BG).pack(side="left")
 
-        # 胜率预测组件
+        # 胜率预测组件 + KataGo 实时选点开关
         wr_frame = tk.Frame(p, bg=BG)
-        wr_frame.pack(fill="x", pady=(6, 2))
-        self.winrate_label = tk.Label(wr_frame, text="胜率预测: 红方 50.0%  |  蓝方 50.0%",
+        wr_frame.pack(fill="x", pady=(4, 2))
+        wr_top = tk.Frame(wr_frame, bg=BG)
+        wr_top.pack(fill="x")
+        self.winrate_label = tk.Label(wr_top, text="胜率: 红 50.0% | 和 0.0% | 蓝 50.0%",
                                       font=FONT_S, bg=BG, fg="#222")
-        self.winrate_label.pack(anchor="w")
-        self.winrate_bar = tk.Canvas(wr_frame, width=PANEL_W - 24, height=12,
+        self.winrate_label.pack(side="left", anchor="w")
+        self.winrate_bar = tk.Canvas(wr_frame, width=PANEL_W - 24, height=11,
                                      bg="#CCC", highlightthickness=1, highlightbackground="#999")
         self.winrate_bar.pack(pady=2)
 
+        # KataGo 实时候选走法与胜率面板
+        kg_hdr_row = tk.Frame(p, bg=BG)
+        kg_hdr_row.pack(fill="x", pady=(2, 0))
+        self.katago_header = tk.Label(
+            kg_hdr_row, text="AI 预测选点 (实时分析)", font=FONT_S, bg=BG, fg="#1D4E89"
+        )
+        self.katago_header.pack(side="left", anchor="w")
+        tk.Checkbutton(
+            kg_hdr_row, text="棋盘图层", variable=self.katago_enabled,
+            font=FONT_S, bg=BG, activebackground=BG, command=self._on_katago_toggle,
+        ).pack(side="right", anchor="e")
+
+        self.katago_text = tk.Text(
+            p, height=4, width=38, font=FONT_KG_PANEL,
+            bg="#0F172A", fg="#E2E8F0", relief="flat", padx=4, pady=3,
+            wrap="none", state="disabled",
+        )
+        self.katago_text.tag_config("r1", foreground="#38BDF8")
+        self.katago_text.tag_config("r2", foreground="#4ADE80")
+        self.katago_text.tag_config("r3", foreground="#FBBF24")
+        self.katago_text.tag_config("muted", foreground="#94A3B8")
+        self.katago_text.pack(fill="x", pady=2)
+
         tk.Label(p, text="暗子剩余构成（公开信息推断）", font=FONT_S,
-                 bg=BG, fg="#555").pack(anchor="w", pady=(6, 0))
-        self.pool_text = tk.Text(p, height=6, width=36, font=FONT_S,
+                 bg=BG, fg="#555").pack(anchor="w", pady=(3, 0))
+        self.pool_text = tk.Text(p, height=4, width=36, font=FONT_S,
                                  bg="#EAF4FB", relief="flat")
         self.pool_text.pack(pady=2)
 
@@ -342,11 +391,20 @@ class GuiApp:
         self.last_action = None
         self.last_action_seat = None
         self.last_action_desc = ""
+        self.katago_candidates = []
+        self.katago_meta = {}
+        self.ai_last_analysis = []
         self._ai_lost_streak = 0
         self._ai_draw_offered = False
         self.pos_seen = Counter([position_key(self.state)])   # 可观察局面计数（循环判和）
         # 新局清理跨局启发式与重置信念跟踪器；若旧后台线程仍在搜索则安全通知停止并换新缓存（防并发数据竞争）
         self._stop_background_ponder()
+        if self._katago_analyzer is not None:
+            try:
+                self._katago_analyzer.reset()
+                self._katago_analyzer.engine.clear_heuristics()
+            except Exception:
+                pass
         cache = getattr(self, "_agent_cache", {})
         if was_busy:
             for ag in cache.values():
@@ -368,6 +426,8 @@ class GuiApp:
         self.refresh()
         if self.state.turn != self.human_seat:
             self.root.after(400, self.ai_move)
+        else:
+            self._schedule_katago_ponder(delay_ms=80)
 
     def _rebuild_seen(self):
         self.pos_seen = Counter(position_key(s) for s, _ in self.history)
@@ -392,14 +452,19 @@ class GuiApp:
         self.logbox.delete(0, "end")
         for _, text in self.log_lines:
             self.logbox.insert("end", text)
+        del self.record["moves"][len(self.history):]
         self.selected = self.pending_flip = self.hint_action = None
         self.last_action = None
         self.last_action_seat = None
         self.last_action_desc = ""
+        self.katago_candidates = []
+        self.katago_meta = {}
         self._ai_lost_streak = 0
         self._ai_draw_offered = False
         self._rebuild_seen()
+        self._save_live_snapshot()
         self.refresh()
+        self._schedule_katago_ponder(delay_ms=60)
 
     def log(self, tag: str, text: str):
         self.log_lines.append((tag, text))
@@ -499,10 +564,15 @@ class GuiApp:
         self.last_action_seat = st.turn
         self.last_action_desc = desc
         self.selected = self.pending_flip = self.hint_action = None
+        self.katago_candidates = []
+        self.katago_meta = {}
+        if ai_meta and ai_meta.get("katago_top"):
+            self.ai_last_analysis = list(ai_meta["katago_top"])
         extra_tag = ""
         if ai_meta and ai_meta.get("reached_depth"):
             extra_tag = f" [d={ai_meta['reached_depth']}, {ai_meta.get('elapsed_s', 0.0):.1f}s]"
         self.log("move", f"{'你' if st.turn == self.human_seat else 'AI'}{extra_tag}: {desc}")
+        self._save_live_snapshot()
         self.refresh()
         if self.state.is_terminal():
             self.save_record()
@@ -512,14 +582,37 @@ class GuiApp:
         if self.state.turn != self.human_seat:
             self.root.after(300, self.ai_move)
         else:
-            self._start_background_ponder()
+            self._schedule_katago_ponder(delay_ms=40)
+
+    def _active_model_path(self) -> str:
+        from .ai import default_play_model_path
+        if self.ai_engine.get() == "p4_hybrid" and os.path.exists("models/v3_62ch_selfplay_best.pt"):
+            return "models/v3_62ch_selfplay_best.pt"
+        return default_play_model_path()
+
+    def _save_live_snapshot(self):
+        """实时落盘未完局快照（games/latest_live.json），便于对局中途复盘诊断。"""
+        if not getattr(self, "interactive_prompts", True):
+            return
+        if not self.record.get("moves"):
+            return
+        try:
+            os.makedirs("games", exist_ok=True)
+            snap = dict(self.record)
+            snap["plies"] = self.state.ply
+            snap["engine_type"] = self.ai_engine.get()
+            snap["depth"] = self.depth.get()
+            snap["model_path"] = self._active_model_path()
+            with open("games/latest_live.json", "w", encoding="utf-8") as f:
+                json.dump(snap, f, ensure_ascii=False, indent=1)
+        except OSError:
+            pass
 
     def save_record(self):
         import hashlib
-        from .ai import default_play_model_path
-        model_p = default_play_model_path()
+        model_p = self._active_model_path()
         model_sha = None
-        if os.path.exists(model_p):
+        if model_p and os.path.exists(model_p):
             try:
                 with open(model_p, "rb") as f:
                     model_sha = hashlib.sha256(f.read()).hexdigest()[:16]
@@ -533,7 +626,7 @@ class GuiApp:
             engine_type=self.ai_engine.get(),
             depth=self.depth.get(),
             samples=self.samples.get(),
-            model_path=model_p if os.path.exists(model_p) else None,
+            model_path=model_p if (model_p and os.path.exists(model_p)) else None,
             model_sha256=model_sha,
         )
         try:
@@ -617,9 +710,10 @@ class GuiApp:
                 agent.engine.qsearch_depth = qdepth
         elif engine_type == "p4_hybrid":
             p4_depth = {1: 3, 2: 5, 3: 7, 4: 10}.get(diff_level, 5)
+            p4_mp = "models/v3_62ch_selfplay_best.pt" if os.path.exists("models/v3_62ch_selfplay_best.pt") else mp
             if agent is None:
                 agent = HybridDecisionEngine(
-                    model_path=mp, k_worlds=k_worlds, candidate_k=12,
+                    model_path=p4_mp, k_worlds=k_worlds, candidate_k=12,
                     tactical_depth=p4_depth, time_limit_ms=budget_ms,
                     weights=self.weights, seed=seed
                 )
@@ -658,7 +752,7 @@ class GuiApp:
         reached_depth = None
         if engine_type == "p4_hybrid":
             scored = agent.choose_actions(st, topn=topn, avoid=avoid, history_counts=self.pos_seen)
-            reached_depth = agent.tactical_depth
+            reached_depth = getattr(agent, "last_completed_depth", 0) or agent.tactical_depth
         elif engine_type == "expert":
             scored, stats = agent.choose_actions(st, topn=topn, avoid=avoid, return_stats=True)
             reached_depth = stats.max_depth
@@ -671,50 +765,205 @@ class GuiApp:
         elapsed_s = time.perf_counter() - t0
         return scored, reached_depth, elapsed_s
 
+    @staticmethod
+    def format_public_action_short(st: GameState, act: Action) -> str:
+        """严格仅用公开信息格式化紧凑走法标签（严禁读取未翻暗子真实军衔）。"""
+        if act.kind == "flip":
+            return f"翻({act.frm[0]},{act.frm[1]})"
+        mover = st.board.get(act.frm)
+        rk_s = RANK_CN[mover.rank][0] if (mover is not None and mover.revealed) else "走"
+        dst = st.board.get(act.to) if act.to is not None else None
+        sep = "x" if (dst is not None and dst.revealed) else "->"
+        return f"{rk_s}({act.frm[0]},{act.frm[1]}){sep}({act.to[0]},{act.to[1]})"
+
+    def _on_katago_toggle(self):
+        if self.katago_enabled.get():
+            if not self.busy and not self.state.is_terminal() and self.state.turn == self.human_seat:
+                if self.katago_meta.get("ply") != self.state.ply:
+                    self._schedule_katago_ponder(delay_ms=20)
+        else:
+            self._stop_background_ponder()
+        self.refresh()
+
+    def _on_setting_changed(self):
+        if self.katago_enabled.get() and not self.busy and not self.state.is_terminal() and self.state.turn == self.human_seat:
+            self._schedule_katago_ponder(delay_ms=40)
+        else:
+            self.update_winrate()
+            self.update_katago_panel()
+
+    def _schedule_katago_ponder(self, delay_ms: int = 50):
+        aid = getattr(self, "_ponder_after_id", None)
+        if aid is not None:
+            try:
+                self.root.after_cancel(aid)
+            except Exception:
+                pass
+            self._ponder_after_id = None
+        if not self.root.winfo_exists():
+            return
+        self._ponder_after_id = self.root.after(delay_ms, self._start_background_ponder)
+
+    def _get_katago_analyzer(self):
+        """获取独立的后台 KataGo 实时推演实例（与前台 _agent_cache 物理隔离，杜绝并发数据竞争）。"""
+        from .hybrid_engine import HybridDecisionEngine
+        mp = self._active_model_path()
+        analyzer = getattr(self, "_katago_analyzer", None)
+        if analyzer is None or getattr(self, "_katago_analyzer_mp", None) != mp:
+            analyzer = HybridDecisionEngine(
+                model_path=mp, k_worlds=4, candidate_k=10,
+                tactical_depth=4, time_limit_ms=600,
+                weights=self.weights, seed=2026,
+            )
+            self._katago_analyzer = analyzer
+            self._katago_analyzer_mp = mp
+        return analyzer
+
+    def compute_katago_analysis(
+        self,
+        st: GameState,
+        pos_seen: Counter | None = None,
+        avoid: set | None = None,
+        fast: bool = False,
+        max_cands: int = 5,
+    ) -> dict:
+        """纯公共态（world=None）计算当前盘面 Top-K 候选走法及校准胜/和/负率。"""
+        if st.is_terminal():
+            return {"ply": st.ply, "turn": st.turn, "stage": "done", "depth": 0, "sims": 0, "candidates": []}
+        acts = st.legal_actions()
+        if not acts:
+            return {"ply": st.ply, "turn": st.turn, "stage": "done", "depth": 0, "sims": 0, "candidates": []}
+
+        analyzer = self._get_katago_analyzer()
+        diff_level = self.depth.get()
+        spec = DIFFICULTY_PRESETS.get(diff_level, DIFFICULTY_PRESETS[2])
+        if fast:
+            analyzer.candidate_k = 8
+            analyzer.tactical_depth = 2
+            analyzer.time_limit_ms = 180
+            analyzer.strategic_sims = 0
+        else:
+            analyzer.candidate_k = 10
+            analyzer.tactical_depth = {1: 3, 2: 5, 3: 6, 4: 8}.get(diff_level, 5)
+            analyzer.time_limit_ms = min(1400, max(420, int(spec.get("time_ms", 1000) * 0.72)))
+            analyzer.strategic_sims = 0
+
+        seen = pos_seen if pos_seen is not None else self.pos_seen
+        av = avoid if avoid is not None else self._avoid_set()
+        policy_probs, (_, _, _, scalar_val) = analyzer._infer_public(st, acts, history_counts=seen)
+        analyzer._price_actions(
+            st, policy_probs, history_counts=seen, avoid=av,
+            exact_scores=True, root_scalar_val=scalar_val,
+        )
+        cands = []
+        for item in analyzer.last_analysis[:max_cands]:
+            entry = dict(item)
+            entry["label"] = self.format_public_action_short(st, entry["action"])
+            cands.append(entry)
+        return {
+            "ply": st.ply,
+            "turn": st.turn,
+            "stage": "fast" if fast else "deep",
+            "depth": int(getattr(analyzer, "last_completed_depth", 0) or analyzer.tactical_depth),
+            "sims": int(getattr(analyzer, "last_mcts_sims", 0)),
+            "candidates": cands,
+        }
+
+    def apply_katago_payload(self, payload: dict):
+        """校验盘面手数一致后更新 KataGo 图层与右侧候选栏。"""
+        if not payload or payload.get("ply") != self.state.ply or payload.get("turn") != self.state.turn:
+            return
+        self.katago_meta = {
+            "ply": payload["ply"],
+            "turn": payload["turn"],
+            "stage": payload.get("stage", "fast"),
+            "depth": payload.get("depth", 0),
+            "sims": payload.get("sims", 0),
+        }
+        self.katago_candidates = list(payload.get("candidates", []))
+        self.draw_board()
+        self.draw_pieces()
+        self.draw_markers()
+        self.update_katago_panel()
+
     def _stop_background_ponder(self):
-        """停止玩家回合正在进行的后台置换表预热线程，确保前台搜索独占引擎。"""
+        """停止玩家回合正在进行的后台 KataGo 分析与置换表预热线程，确保前台搜索独占。"""
+        aid = getattr(self, "_ponder_after_id", None)
+        if aid is not None:
+            try:
+                self.root.after_cancel(aid)
+            except Exception:
+                pass
+            self._ponder_after_id = None
+        stop_ev = getattr(self, "_ponder_stop", None)
+        if stop_ev is not None:
+            stop_ev.set()
         th = getattr(self, "_ponder_thread", None)
-        eng = getattr(self, "_ponder_engine", None)
-        if eng is not None:
-            eng.stopped = True
-            cs = getattr(eng, "_cpp_search", None)
-            if cs is not None:
-                cs.stopped = True
+        for eng in (getattr(self, "_ponder_engine", None),
+                    getattr(getattr(self, "_katago_analyzer", None), "engine", None)):
+            if eng is not None:
+                eng.stopped = True
+                cs = getattr(eng, "_cpp_search", None)
+                if cs is not None:
+                    cs.stopped = True
         if th is not None and th.is_alive():
             th.join(timeout=0.25)
         self._ponder_thread = None
         self._ponder_engine = None
 
     def _start_background_ponder(self):
-        """Pondering：利用玩家思考空档在后台对当前盘面预热 Python/C++ 置换表。"""
+        """两段式非阻塞后台分析：Wave 1 (~30ms) 秒出 KataGo 初步选点，Wave 2 (~0.9s) 深度精算刷新。"""
+        self._ponder_after_id = None
         if self.busy or self.state.is_terminal() or self.state.turn != self.human_seat:
-            return
-        engine_type = self.ai_engine.get()
-        if engine_type not in ("expert", "hybrid", "p4_hybrid"):
             return
         self._stop_background_ponder()
         st_snap = self.state.copy()
+        seen_snap = Counter(self.pos_seen)
+        avoid_snap = set(self._avoid_set())
+        gen_snap = getattr(self, "gen", 0)
+        katago_on = bool(self.katago_enabled.get())
+        engine_type = self.ai_engine.get()
         diff_level = self.depth.get()
-        try:
-            agent, spec = self._get_configured_agent(engine_type, diff_level, 2026)
-        except Exception:
-            return
-        eng = getattr(agent, "engine", None)
-        if eng is None:
-            return
-        ponder_ms = min(1500, max(400, int(spec.get("time_ms", 1000))))
-        ponder_d = min(6, max(3, int(spec.get("max_depth", 5))))
-        self._ponder_engine = eng
+
+        stop_ev = threading.Event()
+        self._ponder_stop = stop_ev
+
+        fg_eng = None
+        if not katago_on and engine_type in ("expert", "hybrid", "p4_hybrid"):
+            try:
+                ag, spec = self._get_configured_agent(engine_type, diff_level, 2026)
+                fg_eng = getattr(ag, "engine", None)
+            except Exception:
+                fg_eng = None
+        self._ponder_engine = fg_eng
 
         def _ponder_work():
             try:
-                eng.search(st_snap, max_depth=ponder_d, time_limit_ms=ponder_ms)
+                if katago_on:
+                    fast_res = self.compute_katago_analysis(
+                        st_snap, pos_seen=seen_snap, avoid=avoid_snap, fast=True, max_cands=5
+                    )
+                    if not stop_ev.is_set():
+                        self.result_q.put(("katago", fast_res, gen_snap))
+                    if stop_ev.is_set():
+                        return
+                    deep_res = self.compute_katago_analysis(
+                        st_snap, pos_seen=seen_snap, avoid=avoid_snap, fast=False, max_cands=5
+                    )
+                    if not stop_ev.is_set():
+                        self.result_q.put(("katago", deep_res, gen_snap))
+                elif fg_eng is not None:
+                    spec = DIFFICULTY_PRESETS.get(diff_level, DIFFICULTY_PRESETS[2])
+                    ponder_ms = min(1200, max(400, int(spec.get("time_ms", 1000))))
+                    ponder_d = min(6, max(3, int(spec.get("max_depth", 5))))
+                    fg_eng.search(st_snap, max_depth=ponder_d, time_limit_ms=ponder_ms)
             except Exception:
                 pass
 
-        th = threading.Thread(target=_ponder_work, name="JunqiPonder", daemon=True)
+        th = threading.Thread(target=_ponder_work, name="JunqiKataGoPonder", daemon=True)
         self._ponder_thread = th
         th.start()
+        self.root.after(70, self._poll)
 
     def ai_move(self):
         if self.busy or self.state.is_terminal():
@@ -748,12 +997,25 @@ class GuiApp:
                         scored = [(acts[0], 0.0)]
 
                 best_act = scored[0][0] if scored else None
+                ag = getattr(self, "_agent_cache", {}).get(engine_type)
+                kg_top = []
+                if ag is not None and getattr(ag, "last_analysis", None):
+                    for c in ag.last_analysis[:5]:
+                        kg_top.append({
+                            "rank": c["rank"],
+                            "label": self.format_public_action_short(st, c["action"]),
+                            "win_pct": c["win_pct"],
+                            "draw_pct": c["draw_pct"],
+                            "score": c["score"],
+                            "visits": c["visits"],
+                        })
                 ai_meta = {
                     "engine": engine_type,
                     "ai_seed": seed,
                     "reached_depth": reached_d,
                     "elapsed_s": round(elapsed_s, 3),
-                    "top_scored": [(str(a), round(float(s), 2)) for a, s in scored[:3]],
+                    "top_scored": [(str(a), round(float(s), 2)) for a, s in scored[:5]],
+                    "katago_top": kg_top,
                 }
                 self.result_q.put(("move", (best_act, ai_meta), gen))
             except Exception as e:
@@ -799,29 +1061,40 @@ class GuiApp:
         self.root.after(120, self._poll)
 
     def _poll(self):
-        try:
-            kind, payload, gen = self.result_q.get_nowait()
-        except queue.Empty:
-            self.root.after(120, self._poll)
+        if not self.root.winfo_exists():
             return
-        if gen != getattr(self, "gen", 0):      # 新局/悔棋后的过期结果，丢弃
-            if self.busy:
-                self.root.after(120, self._poll)
-            return
-        self.busy = False
-        if kind == "move" and payload is not None:
-            act, ai_meta = payload
-            if act is not None:
-                self.do_action(act, ai_meta=ai_meta)
-            else:
+        handled_fg = False
+        while True:
+            try:
+                kind, payload, gen = self.result_q.get_nowait()
+            except queue.Empty:
+                break
+            if gen != getattr(self, "gen", 0):
+                continue
+            if kind == "katago":
+                if not self.busy and self.katago_enabled.get():
+                    self.apply_katago_payload(payload)
+                continue
+            self.busy = False
+            handled_fg = True
+            if kind == "move" and payload is not None:
+                act, ai_meta = payload
+                if act is not None:
+                    self.do_action(act, ai_meta=ai_meta)
+                else:
+                    self.refresh()
+            elif kind == "hint":
+                if payload:
+                    self.hint_action = payload[0][0]
+                    tips = "  |  ".join(f"{i}.{a} ({v:+.0f})"
+                                        for i, (a, v) in enumerate(payload, 1))
+                    self.log("hint", f"提示: {tips}")
                 self.refresh()
-        elif kind == "hint":
-            if payload:
-                self.hint_action = payload[0][0]
-                tips = "  |  ".join(f"{i}.{a} ({v:+.0f})"
-                                    for i, (a, v) in enumerate(payload, 1))
-                self.log("hint", f"提示: {tips}")
-            self.refresh()
+            break
+
+        ponder_th = getattr(self, "_ponder_thread", None)
+        if self.busy or (not handled_fg and ponder_th is not None and ponder_th.is_alive()):
+            self.root.after(90, self._poll)
 
     # ------------------------------------------------------------- 绘制与胜率
 
@@ -832,6 +1105,7 @@ class GuiApp:
         self.update_status()
         self.update_pool()
         self.update_winrate()
+        self.update_katago_panel()
 
     def get_winrate(self) -> tuple[float, float, float]:
         """计算当前局面 (红方胜率%, 和棋率%, 蓝方胜率%)。
@@ -852,8 +1126,8 @@ class GuiApp:
         if is_draw:
             return 0.0, 100.0, 0.0
 
-        from .ai import default_play_model_path, evaluate_expert, load_net_cached
-        model_p = default_play_model_path()
+        from .ai import evaluate_expert, load_net_cached
+        model_p = self._active_model_path()
         if model_p and os.path.exists(model_p):
             try:
                 # GUI 态势条固定走缓存 CPU 轻量单次前向 (~1.5ms)，杜绝与后台搜索抢锁或触发显存抖动
@@ -933,6 +1207,60 @@ class GuiApp:
         if w_red + w_draw < w:
             cv.create_rectangle(w_red + w_draw, 0, w, h, fill=B_FACE, outline="")
         cv.create_line(w / 2, 0, w / 2, h, fill="#FFFFFF", width=2, dash=(2, 2))
+
+    def update_katago_panel(self):
+        """刷新右侧 KataGo 风格实时候选走法与胜率面板。"""
+        tx = getattr(self, "katago_text", None)
+        hdr = getattr(self, "katago_header", None)
+        if tx is None or hdr is None:
+            return
+        tx.config(state="normal")
+        tx.delete("1.0", "end")
+
+        if not self.katago_enabled.get():
+            hdr.config(text="AI 预测选点 (已隐藏)")
+            tx.insert("end", "已关闭实时选点图层\n勾选右上【棋盘图层】可随时开启", "muted")
+            tx.config(state="disabled")
+            return
+
+        if self.state.is_terminal():
+            hdr.config(text="AI 预测选点 (对局结束)")
+            tx.insert("end", "本局已结束，点【新局】开始下一盘", "muted")
+            tx.config(state="disabled")
+            return
+
+        if self.state.turn == self.human_seat and self.katago_meta.get("ply") == self.state.ply and self.katago_candidates:
+            st_tag = "精算" if self.katago_meta.get("stage") == "deep" else "快扫"
+            d_val = self.katago_meta.get("depth", 0)
+            sims = self.katago_meta.get("sims", 0)
+            sim_str = f"·{sims}v" if sims > 0 else ""
+            hdr.config(text=f"AI 预测选点 [{st_tag} d={d_val}{sim_str}]")
+            for c in self.katago_candidates[:4]:
+                rk = c["rank"]
+                tag = "r1" if rk == 1 else ("r2" if rk == 2 else "r3")
+                v_tail = f"·{c['visits']}v" if c.get("visits", 0) > 0 else ""
+                line = (f"#{rk} {c['label']:<12} "
+                        f"胜{c['win_pct']:4.1f}% 和{c['draw_pct']:2.0f}% {c['score']:+.0f}{v_tail}\n")
+                tx.insert("end", line, tag)
+        elif self.state.turn != self.human_seat:
+            hdr.config(text="AI 预测选点 [AI 思考中…]")
+            if self.ai_last_analysis:
+                tx.insert("end", "AI 上步候选回顾:\n", "muted")
+                for c in self.ai_last_analysis[:3]:
+                    rk = c["rank"]
+                    tag = "r1" if rk == 1 else ("r2" if rk == 2 else "r3")
+                    tx.insert("end", f"#{rk} {c['label']:<13} 胜{c['win_pct']:4.1f}% ({c['score']:+.0f})\n", tag)
+            else:
+                tx.insert("end", "AI 正在深度搜索当前局面…", "muted")
+        else:
+            hdr.config(text="AI 预测选点 [推演中…]")
+            if self.ai_last_analysis:
+                for c in self.ai_last_analysis[:3]:
+                    tx.insert("end", f"AI上步#{c['rank']} {c['label']} 胜{c['win_pct']:.1f}% ({c['score']:+.0f})\n", "muted")
+            else:
+                tx.insert("end", "正在实时计算当前局面最佳选点…", "muted")
+
+        tx.config(state="disabled")
 
     def _check_ai_proactive_endgame(self) -> bool:
         """检查是否触发 AI 主动认输或连续僵持主动提和；若终局已结算则返回 True。"""
@@ -1105,6 +1433,9 @@ class GuiApp:
                 cv.create_line(fx, fy, tx, ty, fill=trace_color, width=3,
                                arrow="last", arrowshape=(10, 12, 5))
 
+        # 1. KataGo 风格实时候选走法与胜率叠加图层
+        self.draw_katago_overlay()
+
         if self.selected is not None:
             x, y = rc_to_xy(*self.selected)
             cv.create_rectangle(x - CELL_W / 2 + 2, y - CELL_H / 2 + 1,
@@ -1131,6 +1462,107 @@ class GuiApp:
                 cv.create_rectangle(x - CELL_W / 2 + 2, y - CELL_H / 2 + 1,
                                     x + CELL_W / 2 - 2, y + CELL_H / 2 - 1,
                                     outline=HINT, width=3)
+
+    def draw_katago_overlay(self):
+        """在棋盘上绘制类似 KataGo / Lizzie 的实时候选选点、胜率与分值徽章。
+
+        视觉避让设计：
+          - 暗子格（flip）：背面无文字，直接在格中心绘制深色高对比胶囊徽章（#排名 + 胜率% + 分值/访问量）；
+          - 明子移动（move）：绘制缩短起止端的方向箭头，并将胜率胶囊贴在目标格上下边缘，
+            100% 避让格子正中央的中文军衔字样（如“司令”“军长”）。
+        """
+        if not self.katago_enabled.get() or self.state.is_terminal():
+            return
+        if self.pending_flip is not None:
+            return
+        if self.katago_meta.get("ply") != self.state.ply or not self.katago_candidates:
+            return
+
+        cv = self.canvas
+        cands = self.katago_candidates[:5]
+        best_sc = float(cands[0]["score"]) if cands else 0.0
+        move_slot_used: dict[tuple[int, int], int] = {}
+        cand_slots: dict[int, int] = {}
+        for c in cands:
+            a_c: Action = c["action"]
+            if a_c.kind == "move" and a_c.to is not None:
+                s_idx = move_slot_used.get(a_c.to, 0)
+                cand_slots[int(c["rank"])] = s_idx
+                move_slot_used[a_c.to] = s_idx + 1
+
+        # 逆序绘制（#5 -> #1），保证 #1 主选点始终位于最顶层不被遮挡
+        for c in reversed(cands):
+            rk = int(c["rank"])
+            act: Action = c["action"]
+            sc = float(c["score"])
+            delta = sc - best_sc
+            w_pct = float(c["win_pct"])
+            d_pct = float(c["draw_pct"])
+            vis = int(c.get("visits", 0))
+
+            if rk == 1:
+                ring_c, bg_c, txt_c = KG_CYAN, KG_CYAN_BG, KG_CYAN_TXT
+            elif rk == 2 and delta >= -10.0:
+                ring_c, bg_c, txt_c = KG_GREEN, KG_GREEN_BG, KG_GREEN_TXT
+            elif delta >= -12.0:
+                ring_c, bg_c, txt_c = KG_AMBER, KG_AMBER_BG, KG_AMBER_TXT
+            else:
+                ring_c, bg_c, txt_c = KG_WARN, KG_WARN_BG, KG_WARN_TXT
+
+            lw = 3 if rk == 1 else 2
+            dash_pat = None if rk <= 2 else (5, 3)
+
+            if act.kind == "flip":
+                fx, fy = rc_to_xy(*act.frm)
+                cv.create_rectangle(
+                    fx - CELL_W / 2 + 3, fy - CELL_H / 2 + 2,
+                    fx + CELL_W / 2 - 3, fy + CELL_H / 2 - 2,
+                    outline=ring_c, width=lw, dash=dash_pat,
+                )
+                bw, bh = 35, 14
+                cv.create_rectangle(
+                    fx - bw, fy - bh, fx + bw, fy + bh,
+                    fill=bg_c, outline=ring_c, width=1.5 if rk == 1 else 1,
+                )
+                cv.create_text(
+                    fx, fy - 6, text=f"#{rk}  {w_pct:.1f}%",
+                    font=FONT_KG_B, fill=txt_c,
+                )
+                sub_txt = f"{sc:+.0f}·{vis}v" if vis > 0 else f"和{d_pct:.0f}%·{sc:+.0f}"
+                cv.create_text(
+                    fx, fy + 6, text=sub_txt,
+                    font=FONT_KG_S, fill="#CBD5E1",
+                )
+            elif act.kind == "move" and act.to is not None:
+                fx, fy = rc_to_xy(*act.frm)
+                tx, ty = rc_to_xy(*act.to)
+                dx, dy = tx - fx, ty - fy
+                dist = math.hypot(dx, dy)
+                if dist > 28.0:
+                    ux, uy = dx / dist, dy / dist
+                    sx, sy = fx + ux * 16.0, fy + uy * 12.0
+                    ex, ey = tx - ux * 16.0, ty - uy * 12.0
+                    cv.create_line(
+                        sx, sy, ex, ey, fill=ring_c, width=lw,
+                        arrow="last", arrowshape=(9, 11, 4),
+                        dash=None if rk == 1 else (6, 3),
+                    )
+                cv.create_rectangle(
+                    tx - CELL_W / 2 + 3, ty - CELL_H / 2 + 2,
+                    tx + CELL_W / 2 - 3, ty + CELL_H / 2 - 2,
+                    outline=ring_c, width=lw, dash=dash_pat,
+                )
+                slot = cand_slots.get(rk, 0)
+                by = (ty - CELL_H / 2 + 8) if (slot % 2 == 0) else (ty + CELL_H / 2 - 8)
+                bw, bh = 37, 7
+                cv.create_rectangle(
+                    tx - bw, by - bh, tx + bw, by + bh,
+                    fill=bg_c, outline=ring_c, width=1,
+                )
+                cv.create_text(
+                    tx, by, text=f"#{rk} {w_pct:.0f}% ({sc:+.0f})",
+                    font=FONT_KG_S if rk > 1 else FONT_KG_B, fill=txt_c,
+                )
 
     def update_status(self):
         st = self.state

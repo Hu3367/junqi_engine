@@ -73,6 +73,8 @@ def main(argv=None):
     tr.add_argument("--curriculum-prob", type=float, default=0.3, help="残局课程采样概率")
     tr.add_argument("--midgame-prob", type=float, default=0.1,
                     help="S2：中盘评测集起始局面注入概率（开局多样性）")
+    tr.add_argument("--micro-prob", type=float, default=0.0,
+                    help="原生 12×5 四大微战区快战采样概率（如 0.50，单局 30~50 手高密度终局信号）")
     tr.add_argument("--batch-size", type=int, default=128, help="批处理大小")
     tr.add_argument("--lr", type=float, default=1e-4,
                     help="学习率（P3 修订 2026-09-14，等于 train_rl.DEFAULT_LR：受控实验证实 "
@@ -128,6 +130,12 @@ def main(argv=None):
                     help="轮内记录门控的 MCTS 模拟次数（默认跟随 --sims；可设如 48 以省出算力给高模拟自博弈）")
     tr.add_argument("--no-circuit-breaker", action="store_true",
                     help="P4.4 回滚开关：关闭训练主循环自动熔断保护（默认开启自动监控暂停与故障现场保存）")
+    tr.add_argument("--contempt", type=float, default=0.0,
+                    help="KataGo 动态和棋蔑视系数（如 0.28）：在自博弈 PUCT 搜索中扣减和棋效用，根治劣势消极踱步拖和（不改终局客观标签）")
+    tr.add_argument("--focal-sims", type=int, default=0,
+                    help="KataGo 焦点深算模拟数（如 800；>sims 且配合 --focal-prob>0 时启用 Playout Cap Randomization）")
+    tr.add_argument("--focal-prob", type=float, default=0.0,
+                    help="焦点深算触发基础概率（如 0.25，高张力局面自动翻倍，仅深算步写入 Policy 训练池）")
 
     dv = sub.add_parser("distill_value", help="S2: 专家价值蒸馏预热（仅训练价值头）")
     dv.add_argument("--base", default="models/bc_best.pt", help="基座模型路径")
@@ -174,6 +182,8 @@ def main(argv=None):
     g.add_argument("--promote-to-best", action="store_true",
                    help="正式晋级协议：门控判定 promote=True 时把 --model-a 写入 models/best.pt"
                         "（旧模型自动带时间戳备份）；未通过则不改动 best.pt")
+    g.add_argument("--device", default="cpu",
+                   help="门控推理设备（cpu 或 cuda；cuda 自动启用单卡集中微批推理服务加速）")
 
     ds = sub.add_parser("distill_search", help="P2: 搜索蒸馏（QSearch 教师软分布 -> Policy 头）")
     ds.add_argument("--base", default="models/bc_best.pt", help="基座模型路径")
@@ -203,6 +213,10 @@ def main(argv=None):
     lt.add_argument("--train-states", type=int, default=15000, help="训练集抽样去重局面数")
     lt.add_argument("--val-states", type=int, default=2000, help="验证集抽样去重局面数")
     lt.add_argument("--depth", type=int, default=4, help="C++ 专家教师最大搜索深度")
+    lt.add_argument("--endgame-max-depth", type=int, default=8,
+                    help="少暗子/零暗子残局自动加深搜索深度上限（默认 8，近似残局真值库）")
+    lt.add_argument("--micro-ratio", type=float, default=0.0,
+                    help="混合注入原生 12×5 四大微战区局面占比（0.0~0.95，如 0.50）")
     lt.add_argument("--time-limit-ms", type=int, default=400, help="教师单步时间预算（毫秒）")
     lt.add_argument("--workers", type=int, default=min(16, max(1, (os.cpu_count() or 4) - 4)),
                     help="多进程并行打标进程数")
@@ -363,7 +377,11 @@ def main(argv=None):
                      gpu_selfplay=not args.no_gpu_selfplay,
                      policy_kl_weight=args.policy_kl_weight,
                      gate_sims=args.gate_sims,
-                     circuit_breaker=not args.no_circuit_breaker)
+                     circuit_breaker=not args.no_circuit_breaker,
+                     contempt=args.contempt,
+                     focal_sims=args.focal_sims,
+                     focal_prob=args.focal_prob,
+                     micro_prob=args.micro_prob)
     elif args.cmd == "distill_value":
         if getattr(args, "p1_dir", None):
             from .train_value_distill import train_value_from_p1_dataset
@@ -399,7 +417,7 @@ def main(argv=None):
                        max_plies=args.max_plies, model_a=args.model_a,
                        model_b=args.model_b, elo0=args.elo0, elo1=args.elo1,
                        out_dir=args.out, out_name=args.out_name,
-                       init_states=init_states)
+                       init_states=init_states, device=args.device)
         print(format_gate_report(rep))
         json_name = args.out_name or f"gate_{args.a}_vs_{args.b}"
         print(f"JSON 已保存: {os.path.join(args.out, json_name + '.json')}")
@@ -423,7 +441,8 @@ def main(argv=None):
         build_teacher_dataset(
             out_dir=args.out_dir, p1_dir=args.p1_dir, sav_dir=args.sav_dir,
             train_states=args.train_states, val_states=args.val_states,
-            depth=args.depth, time_limit_ms=args.time_limit_ms,
+            depth=args.depth, endgame_max_depth=args.endgame_max_depth,
+            micro_ratio=args.micro_ratio, time_limit_ms=args.time_limit_ms,
             workers=args.workers, seed=args.seed, max_games=args.max_games,
             in_channels=args.in_channels,
         )

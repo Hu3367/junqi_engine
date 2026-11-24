@@ -705,7 +705,8 @@ class HybridAgent:
         non_terminal_scores: list[float] = []
         for a in candidates:
             tactical_score = tactical_map.get(a, 0.0)
-            total_score = tactical_score + _prior_bonus(a) - shuttle_pen_map.get(a, 0.0)
+            soft_scale = 0.01 if abs(tactical_score) >= WIN_SCORE * 0.5 else 1.0
+            total_score = tactical_score - shuttle_pen_map.get(a, 0.0) + soft_scale * _prior_bonus(a)
             scored.append((a, total_score))
             if abs(tactical_score) < WIN_SCORE * 0.5:
                 non_terminal_scores.append(total_score)
