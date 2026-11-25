@@ -28,6 +28,19 @@ MICRO_TRACKS: Tuple[str, ...] = (
     "open_endgame_sprint",
 )
 
+ENCIRCLEMENT_TRACKS: Tuple[str, ...] = (
+    "encirclement_2v1",
+    "simplify_3v2",
+)
+
+BREAKTHROUGH_TRACKS: Tuple[str, ...] = (
+    "encirclement_2v1",
+    "simplify_3v2",
+    "sapper_escort",
+)
+
+ALL_MICRO_TRACKS: Tuple[str, ...] = MICRO_TRACKS + BREAKTHROUGH_TRACKS
+
 
 def make_conserved_state(
     board: Dict[Tuple[int, int], Piece],
@@ -251,6 +264,98 @@ def _gen_open_endgame_sprint(rng: random.Random, cfg: RuleConfig) -> GameState:
     return make_conserved_state(board, turn=0, quiet=rng.randint(0, 10), ply=110, cfg=cfg)
 
 
+def _gen_encirclement_2v1(rng: random.Random, cfg: RuleConfig) -> GameState:
+    """2v1 同等以上双子围杀单子残局（双方无工兵，防守方从行营起步，专练与专测逼着封营围杀）。"""
+    board: Dict[Tuple[int, int], Piece] = {}
+    r_flag = rng.choice([(11, 1), (11, 3)])
+    b_flag = rng.choice([(0, 1), (0, 3)])
+    board[r_flag] = Piece("r", Rank.QI, True)
+    board[b_flag] = Piece("b", Rank.QI, True)
+    board[(10, r_flag[1])] = Piece("r", Rank.LEI, True)
+    board[(1, b_flag[1])] = Piece("b", Rank.LEI, True)
+
+    camps = sorted(CAMPS)
+    d_pos = rng.choice(camps)
+    board[d_pos] = Piece("b", Rank.LV, True)
+
+    atk_ranks = rng.choice([
+        (Rank.SHI, Rank.SHI),
+        (Rank.SI, Rank.LV),
+        (Rank.LV, Rank.LV),
+    ])
+    cands = [p for p in PLAY_POSITIONS if p not in board]
+    rng.shuffle(cands)
+    board[cands[0]] = Piece("r", atk_ranks[0], True)
+    board[cands[1]] = Piece("r", atk_ranks[1], True)
+
+    return make_conserved_state(board, turn=0, quiet=0, ply=120, cfg=cfg)
+
+
+def _gen_simplify_3v2(rng: random.Random, cfg: RuleConfig) -> GameState:
+    """3v2 双营防守降维围杀残局（双方无工兵，防守方双子驻营，专练先强兑 1 枚化归 2v1 再围杀）。"""
+    board: Dict[Tuple[int, int], Piece] = {}
+    r_flag = rng.choice([(11, 1), (11, 3)])
+    b_flag = rng.choice([(0, 1), (0, 3)])
+    board[r_flag] = Piece("r", Rank.QI, True)
+    board[b_flag] = Piece("b", Rank.QI, True)
+    board[(10, r_flag[1])] = Piece("r", Rank.LEI, True)
+    board[(1, b_flag[1])] = Piece("b", Rank.LEI, True)
+
+    camps = list(sorted(CAMPS))
+    rng.shuffle(camps)
+    board[camps[0]] = Piece("b", Rank.LV, True)
+    board[camps[1]] = Piece("b", Rank.LV, True)
+
+    atk_ranks = rng.choice([
+        (Rank.SI, Rank.LV, Rank.LV),
+        (Rank.SHI, Rank.SHI, Rank.LV),
+        (Rank.JUN, Rank.SHI, Rank.LV),
+    ])
+    cands = [p for p in PLAY_POSITIONS if p not in board]
+    rng.shuffle(cands)
+    for i, rk in enumerate(atk_ranks):
+        board[cands[i]] = Piece("r", rk, True)
+
+    return make_conserved_state(board, turn=0, quiet=0, ply=120, cfg=cfg)
+
+
+def _gen_sapper_escort(rng: random.Random, cfg: RuleConfig) -> GameState:
+    """工兵护航排雷攻坚残局（专治“大子占优+手握活工兵却 70 步不破阵”痛点）：
+    红方握 2 枚重兵 + 1~2 枚工兵，蓝方 1~2 颗护旗雷 + 1~2 枚护雷守军占营看守，
+    考验大子先驱离/清剿护雷守军、再护送工兵沿铁道安全排雷扛旗的协同战役。
+    """
+    board: Dict[Tuple[int, int], Piece] = {}
+    r_flag = rng.choice([(11, 1), (11, 3)])
+    b_flag = rng.choice([(0, 1), (0, 3)])
+    board[r_flag] = Piece("r", Rank.QI, True)
+    board[b_flag] = Piece("b", Rank.QI, True)
+
+    # 蓝方 1~2 颗护旗地雷 + 1~2 枚贴雷守军（驻营或铁道看守）
+    board[(1, b_flag[1])] = Piece("b", Rank.LEI, True)
+    if rng.random() < 0.65:
+        mine2 = (0, 2) if (0, 2) not in board else (1, 2)
+        board[mine2] = Piece("b", Rank.LEI, True)
+    guard_camp = (2, 1) if b_flag == (0, 1) else (2, 3)
+    board[guard_camp] = Piece("b", rng.choice([Rank.LV, Rank.TUAN]), True)
+    guard2_sq = _pick_free(rng, [(1, 2), (2, 2), (3, 2), (2, 0), (2, 4)], board)
+    board[guard2_sq] = Piece("b", rng.choice([Rank.YING, Rank.LIAN, Rank.PAI]), True)
+    if rng.random() < 0.35:
+        board[_pick_free(rng, [(4, 1), (4, 3), (5, 0), (5, 4)], board)] = Piece("b", Rank.GONG, True)
+
+    # 红方 1 颗自家护旗雷 + 2 枚重兵护航 + 1~2 枚工兵（起步在中后场，需主动协同前压）
+    board[(10, r_flag[1])] = Piece("r", Rank.LEI, True)
+    escort_ranks = rng.choice([(Rank.SI, Rank.SHI), (Rank.JUN, Rank.SHI), (Rank.SHI, Rank.SHI)])
+    mid_lower = [p for p in PLAY_POSITIONS if 4 <= p[0] <= 9]
+    lower_rails = [p for p in PLAY_POSITIONS if is_rail(p) and 5 <= p[0] <= 10]
+    board[_pick_free(rng, [(7, 1), (7, 3), (8, 2), (5, 0), (5, 4), (6, 2)], board)] = Piece("r", escort_ranks[0], True)
+    board[_pick_free(rng, mid_lower, board)] = Piece("r", escort_ranks[1], True)
+    board[_pick_free(rng, lower_rails, board)] = Piece("r", Rank.GONG, True)
+    if rng.random() < 0.55:
+        board[_pick_free(rng, [(9, 1), (9, 3), (10, 0), (10, 4)], board)] = Piece("r", Rank.GONG, True)
+
+    return make_conserved_state(board, turn=0, quiet=rng.randint(0, 8), ply=104, cfg=cfg)
+
+
 def gen_micro_scenario(kind: str, rng: random.Random,
                        cfg: Optional[RuleConfig] = None) -> GameState:
     """按轨道类型生成一局合法且未终局的 12×5 同拓扑微战区初始局面。"""
@@ -260,9 +365,12 @@ def gen_micro_scenario(kind: str, rng: random.Random,
         "fortress_breaker": _gen_fortress_breaker,
         "bomb_commander_duel": _gen_bomb_commander_duel,
         "open_endgame_sprint": _gen_open_endgame_sprint,
+        "encirclement_2v1": _gen_encirclement_2v1,
+        "simplify_3v2": _gen_simplify_3v2,
+        "sapper_escort": _gen_sapper_escort,
     }
     if kind not in builders:
-        raise ValueError(f"未知微战区轨道: {kind}，可选: {MICRO_TRACKS}")
+        raise ValueError(f"未知微战区轨道: {kind}，可选: {ALL_MICRO_TRACKS}")
 
     for _ in range(32):
         st = builders[kind](rng, cfg)

@@ -136,6 +136,12 @@ def main(argv=None):
                     help="KataGo 焦点深算模拟数（如 800；>sims 且配合 --focal-prob>0 时启用 Playout Cap Randomization）")
     tr.add_argument("--focal-prob", type=float, default=0.0,
                     help="焦点深算触发基础概率（如 0.25，高张力局面自动翻倍，仅深算步写入 Policy 训练池）")
+    tr.add_argument("--draw-policy-max-quiet", type=int, default=20,
+                    help="和棋局 Policy 样本最大允许 quiet 步数（默认 20；0=退回旧版 60；Value 池仍严格保留客观 0.0）")
+    tr.add_argument("--asym-prob", type=float, default=0.0,
+                    help="不对称破和算力采样概率（默认 0.0；建议 0.25：主训练侧高模拟+高 Contempt 破阵，仅采集 Policy 不污染 Value）")
+    tr.add_argument("--no-early-dead-draw", action="store_true",
+                    help="回滚开关：关闭自博弈严格结构真死和（is_dead_draw）提前终止")
 
     dv = sub.add_parser("distill_value", help="S2: 专家价值蒸馏预热（仅训练价值头）")
     dv.add_argument("--base", default="models/bc_best.pt", help="基座模型路径")
@@ -381,7 +387,10 @@ def main(argv=None):
                      contempt=args.contempt,
                      focal_sims=args.focal_sims,
                      focal_prob=args.focal_prob,
-                     micro_prob=args.micro_prob)
+                     micro_prob=args.micro_prob,
+                     draw_policy_max_quiet=args.draw_policy_max_quiet,
+                     asym_prob=args.asym_prob,
+                     early_dead_draw=not args.no_early_dead_draw)
     elif args.cmd == "distill_value":
         if getattr(args, "p1_dir", None):
             from .train_value_distill import train_value_from_p1_dataset

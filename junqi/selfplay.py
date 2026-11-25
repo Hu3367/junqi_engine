@@ -152,7 +152,7 @@ def make_strategy(spec: str, seed=None,
         return RandomStrategy()
     if spec.startswith("p4hybrid"):
         suffix = spec.replace("p4hybrid", "")
-        t_depth = int(suffix) if suffix.isdigit() else 2
+        t_depth = int(suffix) if suffix.isdigit() else 3
         return P4HybridStrategy(model_path=model_path, tactical_depth=t_depth, device=device, seed=seed)
     if spec == "greedy":
         return AgentStrategy(depth=0, samples=6, temperature=25.0, seed=seed,
@@ -200,7 +200,9 @@ def play_game(spec0: str, spec1: str, seed: int, cfg: RuleConfig | None = None,
               model_path0: str | None = None,
               model_path1: str | None = None,
               init_state: GameState | None = None,
-              device: str = "cpu") -> dict:
+              device: str = "cpu",
+              early_dead_draw: bool = True,
+              dead_draw_min_quiet: int = 16) -> dict:
     """完整对局一局。策略0 执座位0（先手）。返回统计记录 dict。
 
     和棋判定与引擎 state.apply 一致（70 步无吃子 / 1000 手），另加对局层的
@@ -257,6 +259,14 @@ def play_game(spec0: str, spec1: str, seed: int, cfg: RuleConfig | None = None,
         if not acts:
             rec.update(winner=1 - st.turn, reason="immobilized")
             break
+        # 严格结构性真死和提前终止（仅在零暗子且已僵持 >= dead_draw_min_quiet 步时触发，
+        # 不触碰任何活工兵/2v1/3v2 胜势残局，省去无意义的 50+ 步营间拖和算力）
+        if early_dead_draw and st.quiet >= dead_draw_min_quiet and st.remaining_hidden_count() == 0:
+            from .analysis import is_dead_draw
+            is_dd, dd_reason = is_dead_draw(st, ignore_quiet_limit=True)
+            if is_dd:
+                rec.update(winner=-1, reason="dead_draw", dead_draw_detail=dd_reason)
+                break
         mover_seat = st.turn
         act = (s0 if mover_seat == 0 else s1).choose(st, rng, avoid=avoid, history_counts=seen)
 

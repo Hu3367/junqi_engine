@@ -50,6 +50,27 @@ class MCTSNode:
         u = c_puct * self.prior * math.sqrt(max(1, parent_visits)) / (1 + self.visit_count)
         return self.q_value + u
 
+    def clone_subtree(self, max_depth: int = 4, decay: float = 0.85) -> "MCTSNode":
+        """深拷贝前 max_depth 层搜索统计以安全跨步复用（线程隔离 + 温和衰减防陈旧锁定）。"""
+        out = MCTSNode(prior=self.prior)
+        if self.visit_count > 0:
+            if decay < 0.999:
+                nv = max(1, int(round(self.visit_count * decay)))
+                out.visit_count = nv
+                out.value_sum = self.value_sum * (nv / float(self.visit_count))
+            else:
+                out.visit_count = self.visit_count
+                out.value_sum = self.value_sum
+        if max_depth <= 0:
+            out.is_expanded = False
+            return out
+        out.is_expanded = self.is_expanded
+        for act, ch in self.children.items():
+            out.children[act] = ch.clone_subtree(max_depth=max_depth - 1, decay=decay)
+        for key, oc in self.outcomes.items():
+            out.outcomes[key] = oc.clone_subtree(max_depth=max_depth - 1, decay=decay)
+        return out
+
 
 def tree_repetition_limit(state: GameState, default: int = 3) -> int:
     """树内重复判和阈值：跟随对局规则 `cfg.repetition_draw_count`（下限夹到 2）。"""
@@ -185,6 +206,7 @@ class MCTS:
                avoid: Optional[Set] = None,
                allowed_actions: Optional[Set[Action]] = None,
                deadline: Optional[float] = None,
+               reuse_root: Optional[MCTSNode] = None,
                _debug_out_root: Optional[list] = None
                ) -> Tuple[Action, np.ndarray, Dict[Action, float], List[Tuple[np.ndarray, int]], Optional[float]]:
         """执行 Stochastic MCTS 搜索。
@@ -264,7 +286,13 @@ class MCTS:
         for a, prior_val in zip(acts, raw_priors):
             if a in avoid_hit:
                 prior_val = 1e-6
-            root.children[a] = MCTSNode(prior=prior_val)
+            if reuse_root is not None and a in reuse_root.children and a not in avoid_hit:
+                reused_ch = reuse_root.children[a]
+                reused_ch.prior = prior_val
+                root.children[a] = reused_ch
+            else:
+                root.children[a] = MCTSNode(prior=prior_val)
+        root.visit_count = sum(ch.visit_count for ch in root.children.values())
         root.is_expanded = True
 
         # 2. 添加 Dirichlet 探索噪声（由实验种子 rng 派生确定性 Generator）

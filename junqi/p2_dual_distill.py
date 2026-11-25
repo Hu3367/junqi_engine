@@ -298,7 +298,7 @@ def generate_micro_teacher_positions(
     if n_positions <= 0:
         return []
     from .ai import ExpertAgent
-    from .micro_sandbox import MICRO_TRACKS, gen_micro_scenario
+    from .micro_sandbox import ALL_MICRO_TRACKS, gen_micro_scenario
     from .state import mirror_state
 
     rng = random.Random(seed)
@@ -310,7 +310,7 @@ def generate_micro_teacher_positions(
     max_attempts = max(200, n_positions * 12)
 
     while len(records) < n_positions and attempts < max_attempts:
-        track = MICRO_TRACKS[attempts % len(MICRO_TRACKS)]
+        track = ALL_MICRO_TRACKS[attempts % len(ALL_MICRO_TRACKS)]
         attempts += 1
         st = gen_micro_scenario(track, rng, cfg=cfg)
         if rng.random() < 0.5:
