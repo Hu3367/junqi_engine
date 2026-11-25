@@ -60,7 +60,7 @@ protected:
     // 只有切片 3 的 ExpertSearch 会覆写（它维护自己的 killer/history 表）。
     virtual double _killer_history_bonus(const Action& act) const { (void)act; return 0.0; }
 
-    double _qsearch(JunqiBoard& b, double alpha, double beta, int depth_left);
+    double _qsearch(JunqiBoard& b, double alpha, double beta, int depth_left, int qply = 0);
 
     // 等价于 _score_action(act, state, ply_depth, tt_move)。
     // 切片 2 里以 (0, None) 调用且无 killer/history；切片 3 的派生类会传入完整上下文。

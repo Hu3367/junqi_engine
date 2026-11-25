@@ -121,10 +121,10 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
     revealed_opp: list[tuple[tuple[int, int], Piece]] = []
     # 单趟划分同时聚合梯队制霸所需计数（替代 6 个重复遍历的 any/sum 生成器）
     my_rev_jun = False
-    my_rev_zha = False
+    my_rev_zha_cnt = 0
     my_rev_shi = 0
     opp_rev_jun = False
-    opp_rev_zha = False
+    opp_rev_zha_cnt = 0
     opp_rev_shi = 0
     hidden_total = 0
     my_half_combat_up = 0
@@ -148,7 +148,7 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
                 elif pc.rank == Rank.SHI:
                     my_rev_shi += 1
                 elif pc.rank == Rank.ZHA:
-                    my_rev_zha = True
+                    my_rev_zha_cnt += 1
             else:
                 revealed_opp.append((pos, pc))
                 if pc.rank not in (Rank.LEI, Rank.QI):
@@ -161,9 +161,11 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
                 elif pc.rank == Rank.SHI:
                     opp_rev_shi += 1
                 elif pc.rank == Rank.ZHA:
-                    opp_rev_zha = True
+                    opp_rev_zha_cnt += 1
         else:
             hidden_total += 1
+    my_rev_zha = my_rev_zha_cnt > 0
+    opp_rev_zha = opp_rev_zha_cnt > 0
 
     # 2. 动态制霸系数与物质估值
     # 2.1 司令/军长制霸 (Hegemony)
@@ -231,6 +233,13 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
         my_piece_values[Rank.QI] = 10.0
         opp_piece_values[Rank.QI] = 10.0
 
+    # 唯一工兵火种非线性溢价：敌尚存地雷且受扛旗规则约束时，最后 1 枚工兵是唯一拔旗制胜火种
+    if state.cfg.flag_needs_mines_cleared or state.cfg.flag_gong_only:
+        if my_counts.get((my, Rank.GONG), 0) == 1 and opp_counts.get((opp, Rank.LEI), 0) > 0:
+            my_piece_values[Rank.GONG] += 18.0
+        if opp_counts.get((opp, Rank.GONG), 0) == 1 and my_counts.get((my, Rank.LEI), 0) > 0:
+            opp_piece_values[Rank.GONG] += 18.0
+
     # 炸弹联动价值：支持原版 APK 动态定价公式 (0x600ca) 或传统定额加成
     if getattr(w, "use_dynamic_bomb", False):
         ratio = getattr(w, "bomb_ratio", 1.0 / 3.0)
@@ -271,43 +280,68 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
     opp_material = sum(opp_piece_values[rk] * cnt for (clr, rk), cnt in opp_counts.items())
     score = my_material - opp_material + (my_echelon - opp_echelon)
 
+    # 2.3 已翻明炸弹活性威慑溢价（百元分制下驱动小子/冗余工兵主动排雷式拆弹，且仍严格低于军长/司令）
+    if not getattr(w, "use_dynamic_bomb", False):
+        if my_rev_zha_cnt > 0:
+            if opp_has_si or opp_has_jun:
+                score += 12.0 * my_rev_zha_cnt
+            elif opp_counts.get((opp, Rank.SHI), 0) > 0:
+                score += 5.0 * my_rev_zha_cnt
+        if opp_rev_zha_cnt > 0:
+            if my_has_si or my_has_jun:
+                score -= 12.0 * opp_rev_zha_cnt
+            elif my_counts.get((my, Rank.SHI), 0) > 0:
+                score -= 5.0 * opp_rev_zha_cnt
+
     # 3. 明子位置与阵型结构特征
 
 
-    # 3.1 行营控制与营内围杀
+    # 3.1 行营控制与营内围杀（每枚被围敌子仅计一次围杀，杜绝多营叠刷“养肥不吃”假分）
     my_camps = 0
     opp_camps = 0
+    my_sieged_opp_mask = 0
+    opp_sieged_my_mask = 0
     for pos, pc in revealed_mine:
         if is_camp(pos):
             my_camps += 1
-            # 行营绝对保护分：在营内完全免死，额外+5基础防守分
-            score += w.camp_occ + 5.0
+            # 行营绝对保护分：适度控制单营基础分，避免守营强迫症压倒出营吃连/营等实质子力收益
+            score += w.camp_occ + 2.0
             in_up = pos[0] < 6
             half_c = my_half_combat_up if in_up else my_half_combat_dn
             center_pos = (3, 2) if in_up else (8, 2)
             if pos == center_pos:
                 # 开局孤子过早钻中营会把四角边营全部晾空且零锁口翻棋格，折算枢纽加成；
-                # 一旦半场已有第二枚己方机动子接应（腾笼换鸟）或进入中后盘，解锁完整 85% 枢纽加成
+                # 一旦半场已有第二枚己方机动子接应（腾笼换鸟）或进入中后盘，解锁完整 55% 枢纽加成
                 if hidden_total >= 20 and pc.rank not in (Rank.LEI, Rank.QI) and half_c <= 1:
                     empty_corners = sum(
                         1 for np in NEIGHBORS[pos] if is_camp(np) and board_get(np) is None
                     )
-                    score += w.camp_occ * (0.25 if empty_corners >= 3 else 0.85)
+                    score += w.camp_occ * (0.25 if empty_corners >= 3 else 0.55)
                 else:
-                    score += w.camp_occ * 0.85
+                    score += w.camp_occ * 0.55
             elif (hidden_total >= 20 and pc.rank not in (Rank.LEI, Rank.QI)
                   and board_get(center_pos) is None):
-                # 人类正手“占边营做支点 + 锁口翻棋”：中营尚空可随时二段滑入，且统计零漏口暗子格数
-                lock_hidden = 0
+                # 人类正手“占边营做支点 + 锁口翻棋”：中营尚空可随时二段滑入；
+                # 零漏口邻格（未翻暗子或已翻己方作战子）一视同仁计分，修复“翻出己子反而因 lock_hidden 减 1 倒扣”的反激励 bug
+                lock_ctrl = 0
                 for np in NEIGHBORS[pos]:
+                    if is_camp(np):
+                        continue
                     h = board_get(np)
-                    if h is not None and not h.revealed:
+                    if h is not None and (
+                        (not h.revealed)
+                        or (h.color == my and h.rank not in (Rank.LEI, Rank.QI))
+                    ):
                         if not any(is_camp(c2) and board_get(c2) is None for c2 in NEIGHBORS[np]):
-                            lock_hidden += 1
-                score += w.camp_occ * 0.35 + (w.camp_occ * 0.10) * lock_hidden
+                            lock_ctrl += 1
+                score += w.camp_occ * 0.35 + (w.camp_occ * 0.10) * lock_ctrl
             if pc.rank == Rank.ZHA:
-                score += 12.0  # 己方炸弹在营：绝对免死堡垒与前沿核威慑
-            # 行营辐射拓荒与友军联防协同：营内子邻接暗子享 6% 期权，翻出己方机动子享 16% 联防加分
+                score += 6.0 if (opp_has_si or opp_has_jun) else 4.0  # 炸弹驻营避险（与明炸弹活性溢价协同，总值仍严控低于军长）
+            elif pc.rank == Rank.SI and opp_has_zha:
+                score += 10.0  # 司令驻营免遭敌炸弹暗算
+            elif pc.rank == Rank.JUN and (opp_has_zha or opp_has_si):
+                score += 6.0   # 军长驻营规避敌司令/炸弹扑杀
+            # 行营辐射拓荒与友军联防协同：营内子邻接暗子享 4% 期权，翻出己方机动子享 10% 联防加分
             if pc.rank not in (Rank.LEI, Rank.QI):
                 adjacent_hidden = 0
                 adjacent_friendly = 0
@@ -318,19 +352,20 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
                             adjacent_hidden += 1
                         elif h.color == my and h.rank not in (Rank.LEI, Rank.QI):
                             adjacent_friendly += 1
-                score += (w.camp_occ * 0.06) * adjacent_hidden + (w.camp_occ * 0.16) * adjacent_friendly
-            # 行营围杀压力：营内子对能击杀或兑掉的邻接敌明子施加围杀压力 (杜绝小子在营里对大子产生假围杀加分)
-            siege = sum(1 for np in NEIGHBORS[pos]
-                        if (e := board_get(np)) is not None and e.revealed and e.color == opp
-                        and battle(pc.rank, e.rank) in (ATTACKER_WINS, BOTH_DIE))
-            score += w.camp_siege * siege
+                score += (w.camp_occ * 0.04) * adjacent_hidden + (w.camp_occ * 0.10) * adjacent_friendly
+            # 行营围杀压力（按被围敌子去重：同一枚敌明子被多营包围仅计 1 次，防止三营围一连长叠刷假分反而不吃）
+            for np in NEIGHBORS[pos]:
+                e = board_get(np)
+                if (e is not None and e.revealed and e.color == opp
+                        and battle(pc.rank, e.rank) in (ATTACKER_WINS, BOTH_DIE)):
+                    my_sieged_opp_mask |= 1 << (np[0] * 5 + np[1])
         if is_hq(pos) and pc.rank != Rank.QI and state.cfg.hq_locks_pieces:
             score += w.hq_locked
 
     for pos, pc in revealed_opp:
         if is_camp(pos):
             opp_camps += 1
-            score -= (w.camp_occ + 5.0)
+            score -= (w.camp_occ + 2.0)
             in_up = pos[0] < 6
             half_c = opp_half_combat_up if in_up else opp_half_combat_dn
             center_pos = (3, 2) if in_up else (8, 2)
@@ -339,20 +374,29 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
                     empty_corners = sum(
                         1 for np in NEIGHBORS[pos] if is_camp(np) and board_get(np) is None
                     )
-                    score -= w.camp_occ * (0.25 if empty_corners >= 3 else 0.85)
+                    score -= w.camp_occ * (0.25 if empty_corners >= 3 else 0.55)
                 else:
-                    score -= w.camp_occ * 0.85
+                    score -= w.camp_occ * 0.55
             elif (hidden_total >= 20 and pc.rank not in (Rank.LEI, Rank.QI)
                   and board_get(center_pos) is None):
-                lock_hidden = 0
+                lock_ctrl = 0
                 for np in NEIGHBORS[pos]:
+                    if is_camp(np):
+                        continue
                     h = board_get(np)
-                    if h is not None and not h.revealed:
+                    if h is not None and (
+                        (not h.revealed)
+                        or (h.color == opp and h.rank not in (Rank.LEI, Rank.QI))
+                    ):
                         if not any(is_camp(c2) and board_get(c2) is None for c2 in NEIGHBORS[np]):
-                            lock_hidden += 1
-                score -= w.camp_occ * 0.35 + (w.camp_occ * 0.10) * lock_hidden
+                            lock_ctrl += 1
+                score -= w.camp_occ * 0.35 + (w.camp_occ * 0.10) * lock_ctrl
             if pc.rank == Rank.ZHA:
-                score -= 12.0  # 敌方炸弹入营：敌核武固若金汤，严重威胁己方
+                score -= 6.0 if (my_has_si or my_has_jun) else 4.0
+            elif pc.rank == Rank.SI and my_has_zha:
+                score -= 10.0
+            elif pc.rank == Rank.JUN and (my_has_zha or my_has_si):
+                score -= 6.0
             if pc.rank not in (Rank.LEI, Rank.QI):
                 adjacent_hidden = 0
                 adjacent_friendly = 0
@@ -363,13 +407,16 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
                             adjacent_hidden += 1
                         elif h.color == opp and h.rank not in (Rank.LEI, Rank.QI):
                             adjacent_friendly += 1
-                score -= (w.camp_occ * 0.06) * adjacent_hidden + (w.camp_occ * 0.16) * adjacent_friendly
-            siege = sum(1 for np in NEIGHBORS[pos]
-                        if (e := board_get(np)) is not None and e.revealed and e.color == my
-                        and battle(pc.rank, e.rank) in (ATTACKER_WINS, BOTH_DIE))
-            score -= w.camp_siege * siege
+                score -= (w.camp_occ * 0.04) * adjacent_hidden + (w.camp_occ * 0.10) * adjacent_friendly
+            for np in NEIGHBORS[pos]:
+                e = board_get(np)
+                if (e is not None and e.revealed and e.color == my
+                        and battle(pc.rank, e.rank) in (ATTACKER_WINS, BOTH_DIE)):
+                    opp_sieged_my_mask |= 1 << (np[0] * 5 + np[1])
         if is_hq(pos) and pc.rank != Rank.QI and state.cfg.hq_locks_pieces:
             score -= w.hq_locked
+
+    score += w.camp_siege * (my_sieged_opp_mask.bit_count() - opp_sieged_my_mask.bit_count())
 
     # 3.1.1 占营比例非线性矩阵增益 (2026-09-06 实证：5:5 38.2% -> 6:4 52.1% -> 7:3 68.4% -> 8:2 83.3%)
     # 结构性矩阵优势要求净胜至少 2 营（对应 6:4 优势），避免单营出现阶跃失真
@@ -437,20 +484,43 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
 
     score += empty_camps_score
 
-    # 4. 棋子机动力与死子/受阻惩罚 (Mobility & Blocked Penalties)
+    # 4. 棋子机动力与死子/主力拥堵暴露惩罚 (Mobility & Commander Shelter Analysis)
     my_mobility = 0
     opp_mobility = 0
     for pos, pc in revealed_mine:
         if pc.rank in (Rank.LEI, Rank.QI):
             continue
         moves = 0
+        adj_empty_camps = 0
         for np in NEIGHBORS[pos]:
             t = board_get(np)
-            if t is None or (t.revealed and t.color == opp and not is_camp(np)):
+            if t is None:
                 moves += 1
-        if moves == 0 and not is_camp(pos):
-            # 死子惩罚：大官动弹不得极度危险
-            score -= 8.0 if pc.rank >= Rank.SHI else 4.0
+                if is_camp(np):
+                    adj_empty_camps += 1
+            elif t.revealed and t.color == opp and not is_camp(np):
+                moves += 1
+        if not is_camp(pos):
+            if moves == 0:
+                # 死子困死惩罚：司令/军长被己方雷或满员行营堵死无法动弹时重罚，驱动小子主动腾营救主
+                if pc.rank == Rank.SI:
+                    score -= 28.0
+                elif pc.rank == Rank.JUN:
+                    score -= 20.0
+                elif pc.rank >= Rank.SHI:
+                    score -= 8.0
+                else:
+                    score -= 4.0
+            elif adj_empty_camps == 0:
+                if pc.rank == Rank.SI and opp_has_zha:
+                    score -= 5.0
+                elif pc.rank == Rank.JUN and (opp_has_zha or opp_has_si):
+                    score -= 3.5
+            if not getattr(w, "use_dynamic_bomb", False) and opp_rev_zha:
+                if pc.rank == Rank.SI:
+                    score -= 10.0
+                elif pc.rank == Rank.JUN:
+                    score -= 7.0
         my_mobility += moves
         if is_rail(pos):
             my_mobility += 1  # 铁路畅通加分
@@ -459,12 +529,35 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
         if pc.rank in (Rank.LEI, Rank.QI):
             continue
         moves = 0
+        adj_empty_camps = 0
         for np in NEIGHBORS[pos]:
             t = board_get(np)
-            if t is None or (t.revealed and t.color == my and not is_camp(np)):
+            if t is None:
                 moves += 1
-        if moves == 0 and not is_camp(pos):
-            score += 8.0 if pc.rank >= Rank.SHI else 4.0
+                if is_camp(np):
+                    adj_empty_camps += 1
+            elif t.revealed and t.color == my and not is_camp(np):
+                moves += 1
+        if not is_camp(pos):
+            if moves == 0:
+                if pc.rank == Rank.SI:
+                    score += 28.0
+                elif pc.rank == Rank.JUN:
+                    score += 20.0
+                elif pc.rank >= Rank.SHI:
+                    score += 8.0
+                else:
+                    score += 4.0
+            elif adj_empty_camps == 0:
+                if pc.rank == Rank.SI and my_has_zha:
+                    score += 5.0
+                elif pc.rank == Rank.JUN and (my_has_zha or my_has_si):
+                    score += 3.5
+            if not getattr(w, "use_dynamic_bomb", False) and my_rev_zha:
+                if pc.rank == Rank.SI:
+                    score += 10.0
+                elif pc.rank == Rank.JUN:
+                    score += 7.0
         opp_mobility += moves
         if is_rail(pos):
             opp_mobility += 1
@@ -551,10 +644,12 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
             return 0.0
         return 0.0
 
+    # 按被攻击目标去重取最大威胁（1 枚敌子只能被吃 1 次，根除多营叠算 attack_camp 导致“养肥敌子不吃”反噬）
+    opp_threat_on_my = [0.0] * 60
     for pos, e in revealed_opp:
         if e.rank in (Rank.QI, Rank.LEI):  # 地雷与军旗无法移动主动吃子
             continue
-        best_gain = 0.0
+        coef = w.attack_camp if is_camp(pos) else w.threat
         atk_v = opp_piece_values[e.rank]
         for np in iter_direct_attack_targets(state.board, pos):
             if is_camp(np):  # 营内绝对免死
@@ -562,15 +657,16 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
             m = board_get(np)
             if m is None or not m.revealed or m.color != my or m.rank == Rank.QI:
                 continue
-            gain = eval_capture_gain(pos, e.rank, atk_v, np, my, m.rank, my_piece_values)
-            if gain > best_gain:
-                best_gain = gain
-        score -= (w.attack_camp if is_camp(pos) else w.threat) * best_gain
+            val = coef * eval_capture_gain(pos, e.rank, atk_v, np, my, m.rank, my_piece_values)
+            tidx = np[0] * 5 + np[1]
+            if val > opp_threat_on_my[tidx]:
+                opp_threat_on_my[tidx] = val
 
+    my_attack_on_opp = [0.0] * 60
     for pos, m in revealed_mine:
         if m.rank in (Rank.QI, Rank.LEI):
             continue
-        best_gain = 0.0
+        coef = w.attack_camp if is_camp(pos) else w.attack
         atk_v = my_piece_values[m.rank]
         for np in iter_direct_attack_targets(state.board, pos):
             if is_camp(np):
@@ -578,16 +674,221 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
             e = board_get(np)
             if e is None or not e.revealed or e.color != opp or e.rank == Rank.QI:
                 continue
-            gain = eval_capture_gain(pos, m.rank, atk_v, np, opp, e.rank, opp_piece_values)
-            if gain > best_gain:
-                best_gain = gain
-        score += (w.attack_camp if is_camp(pos) else w.attack) * best_gain
+            val = coef * eval_capture_gain(pos, m.rank, atk_v, np, opp, e.rank, opp_piece_values)
+            tidx = np[0] * 5 + np[1]
+            if val > my_attack_on_opp[tidx]:
+                my_attack_on_opp[tidx] = val
+
+    for idx in range(60):
+        if opp_threat_on_my[idx] > 0.0:
+            score -= opp_threat_on_my[idx]
+        if my_attack_on_opp[idx] > 0.0:
+            score += my_attack_on_opp[idx]
 
     # 6. 死区势能 (Fortress Score，仅当有明军旗暴露时计算死区)
     if w.fortress > 0 and (my_flag or opp_flag):
         fs_my = fortress_score(state, seat) if my_flag else 0.0
         fs_opp = fortress_score(state, 1 - seat) if opp_flag else 0.0
         score += w.fortress * (fs_my - fs_opp)
+
+    # 6.05 纯明残局合围困毙 + 敌旗暴露后中残局提前工兵破阵护航（2v1 围杀 + 3v2 兑子降维 + 工兵排雷护航，与 C++ 逐位一致）
+    run_part_a = (hidden_total == 0)
+    run_part_b_my = (hidden_total == 0) or (hidden_total <= 24 and opp_flag is not None)
+    run_part_b_opp = (hidden_total == 0) or (hidden_total <= 24 and my_flag is not None)
+    if run_part_a or run_part_b_my or run_part_b_opp:
+        occ_mask = 0
+        for (br, bc) in state.board:
+            occ_mask |= 1 << (br * 5 + bc)
+
+        def _reachable_ray_mask(src_idx: int, ignore_idx: int) -> int:
+            sr, sc = src_idx // 5, src_idx % 5
+            mask = 0
+            for nr, nc in NEIGHBORS[(sr, sc)]:
+                mask |= 1 << (nr * 5 + nc)
+            if is_rail((sr, sc)):
+                for dr, dc in ((-1, 0), (1, 0), (0, 1), (0, -1)):
+                    cr, cc = sr, sc
+                    while True:
+                        nr, nc = cr + dr, cc + dc
+                        if not (0 <= nr < 12 and 0 <= nc < 5):
+                            break
+                        if not is_rail((nr, nc)):
+                            break
+                        if (cr == 5 and nr == 6 and cc in (1, 3)) or (cr == 6 and nr == 5 and cc in (1, 3)):
+                            break
+                        nidx = nr * 5 + nc
+                        mask |= 1 << nidx
+                        if (occ_mask & (1 << nidx)) and nidx != ignore_idx:
+                            break
+                        cr, cc = nr, nc
+            return mask
+
+        def _eval_side_conversion(atk_rev_list, def_rev_list, def_flag_idx: int,
+                                  allow_part_a: bool, part_b_scale: float) -> float:
+            atk_combat = sorted(
+                ((p[0] * 5 + p[1], int(pc.rank)) for p, pc in atk_rev_list if pc.rank not in (Rank.LEI, Rank.QI)),
+                key=lambda t: t[0],
+            )
+            def_combat = sorted(
+                ((p[0] * 5 + p[1], int(pc.rank)) for p, pc in def_rev_list if pc.rank not in (Rank.LEI, Rank.QI)),
+                key=lambda t: t[0],
+            )
+            if not atk_combat:
+                return 0.0
+            total = 0.0
+
+            # A. 2v1 围杀与 (m+1)v m 兑子降维势能（仅纯明残局激活）
+            if allow_part_a and 1 <= len(def_combat) <= 3 and len(atk_combat) >= 2:
+                def_max_rk = 0
+                for _, drk in def_combat:
+                    if drk != 20 and drk > def_max_rk:
+                        def_max_rk = drk
+                atk_reducible = sum(1 for _, ark in atk_combat if ark == 20 or ark >= def_max_rk)
+                if atk_reducible >= len(def_combat) + 1:
+                    m_def = len(def_combat)
+                    if m_def == 1:
+                        total += 26.0
+                    elif m_def == 2:
+                        total += 12.0
+                    else:
+                        total += 4.0
+
+                # 选取己方拥有 >=2 枚同等以上/炸弹猎手的最高阶敌方目标子
+                best_t_idx = -1
+                best_t_rk = -1
+                best_hunters: list[int] = []
+                for t_idx, t_rk in def_combat:
+                    hunters = [h_idx for h_idx, h_rk in atk_combat if h_rk == 20 or t_rk == 20 or h_rk >= t_rk]
+                    if len(hunters) >= 2 and t_rk > best_t_rk:
+                        best_t_idx = t_idx
+                        best_t_rk = t_rk
+                        best_hunters = hunters
+
+                if best_t_idx >= 0:
+                    tr, tc = best_t_idx // 5, best_t_idx % 5
+                    # A1. 双猎手协同收敛（取最近 2 枚猎手曼哈顿距离之和，治“一追一躺”）
+                    d1, d2 = 999, 999
+                    hub_idx = 17 if tr < 6 else 42
+                    has_hub = False
+                    threat_mask = 0
+                    for h_idx in best_hunters:
+                        if h_idx == hub_idx:
+                            has_hub = True
+                        dist = abs(h_idx // 5 - tr) + abs(h_idx % 5 - tc)
+                        if dist < d1:
+                            d2 = d1
+                            d1 = dist
+                        elif dist < d2:
+                            d2 = dist
+                        threat_mask |= _reachable_ray_mask(h_idx, best_t_idx)
+
+                    conv_pts = max(0, 14 - (d1 + d2)) * 0.85
+                    hub_pts = 7.0 if has_hub else 0.0
+
+                    # A2. 剥夺目标子的安全逃生营与安全空地落点
+                    esc_mask = _reachable_ray_mask(best_t_idx, -1) & (~occ_mask)
+                    safe_esc_w = 0
+                    m_tmp = esc_mask
+                    while m_tmp:
+                        lsb = m_tmp & -m_tmp
+                        sq = lsb.bit_length() - 1
+                        m_tmp ^= lsb
+                        if is_camp((sq // 5, sq % 5)):
+                            safe_esc_w += 2
+                        elif not (threat_mask & (1 << sq)):
+                            safe_esc_w += 1
+                    trap_pts = max(0, 12 - safe_esc_w) * 1.4
+
+                    sc_mult = 1.0 if len(def_combat) == 1 else (0.65 if len(def_combat) == 2 else 0.35)
+                    total += sc_mult * (conv_pts + hub_pts + trap_pts)
+
+            # B. 工兵排雷/扛旗护航、护雷守军驱离压迫与直达通道势能（纯明残局满权 1.0；敌旗暴露且暗子<=24 按 0.60 提前引导破阵）
+            atk_gongs = [idx for idx, rk in atk_combat if rk == 5]
+            if part_b_scale > 0.0 and atk_gongs:
+                def_mines_idx = sorted(p[0] * 5 + p[1] for p, pc in def_rev_list if pc.rank == Rank.LEI)
+                objs = def_mines_idx if def_mines_idx else ([def_flag_idx] if def_flag_idx >= 0 else [])
+                if objs:
+                    part_b = 0.0
+                    min_g = 999
+                    obj_adj_mask = 0
+                    for o_idx in objs:
+                        or_, oc_ = o_idx // 5, o_idx % 5
+                        for nr, nc in NEIGHBORS[(or_, oc_)]:
+                            obj_adj_mask |= 1 << (nr * 5 + nc)
+                    for g_idx in atk_gongs:
+                        gr, gc = g_idx // 5, g_idx % 5
+                        for o_idx in objs:
+                            d_go = abs(gr - o_idx // 5) + abs(gc - o_idx % 5)
+                            if d_go < min_g:
+                                min_g = d_go
+                    part_b += max(0, 12 - min_g) * 0.65
+
+                    best_e_idx = -1
+                    best_e_rk = -1
+                    for a_idx, a_rk in atk_combat:
+                        if a_rk == 5:
+                            continue
+                        eff_rk = 14 if a_rk == 20 else a_rk
+                        if eff_rk > best_e_rk:
+                            best_e_rk = eff_rk
+                            best_e_idx = a_idx
+                    if best_e_idx >= 0:
+                        er, ec = best_e_idx // 5, best_e_idx % 5
+                        min_e = 999
+                        for o_idx in objs:
+                            d_eo = abs(er - o_idx // 5) + abs(ec - o_idx % 5)
+                            if d_eo < min_e:
+                                min_e = d_eo
+                        part_b += max(0, 10 - min_e) * 0.55
+
+                    # B2. 护雷/护旗敌方守军驱离压迫与清障收益
+                    guard_cnt = 0
+                    top_guard_idx = -1
+                    top_guard_rk = -1
+                    def_threat_mask = 0
+                    for dc_idx, dc_rk in def_combat:
+                        def_threat_mask |= _reachable_ray_mask(dc_idx, -1)
+                        if obj_adj_mask & (1 << dc_idx):
+                            guard_cnt += 1
+                            if dc_rk > top_guard_rk:
+                                top_guard_rk = dc_rk
+                                top_guard_idx = dc_idx
+                    part_b += max(0, 3 - guard_cnt) * 2.2
+                    if top_guard_idx >= 0:
+                        tgr, tgc = top_guard_idx // 5, top_guard_idx % 5
+                        min_c = 999
+                        for a_idx, a_rk in atk_combat:
+                            if a_rk == 5:
+                                continue
+                            if a_rk == 20 or top_guard_rk == 20 or a_rk >= top_guard_rk:
+                                d_cg = abs(a_idx // 5 - tgr) + abs(a_idx % 5 - tgc)
+                                if d_cg < min_c:
+                                    min_c = d_cg
+                        if min_c < 999:
+                            part_b += max(0, 8 - min_c) * 0.70
+
+                    # B3. 工兵无阻直达敌雷/敌旗安全通道检测
+                    gong_strike = 0.0
+                    for g_idx in atk_gongs:
+                        g_reach = _reachable_ray_mask(g_idx, -1)
+                        for o_idx in objs:
+                            if g_reach & (1 << o_idx):
+                                pt = 1.5 if (def_threat_mask & (1 << o_idx)) else 5.5
+                                if pt > gong_strike:
+                                    gong_strike = pt
+                    part_b += gong_strike
+                    total += part_b_scale * part_b
+
+            return total
+
+        my_flag_idx = (my_flag[0][0] * 5 + my_flag[0][1]) if my_flag else -1
+        opp_flag_idx = (opp_flag[0][0] * 5 + opp_flag[0][1]) if opp_flag else -1
+        my_b_scale = 1.0 if hidden_total == 0 else (0.60 if run_part_b_my else 0.0)
+        opp_b_scale = 1.0 if hidden_total == 0 else (0.60 if run_part_b_opp else 0.0)
+        score += (
+            _eval_side_conversion(revealed_mine, revealed_opp, opp_flag_idx, run_part_a, my_b_scale)
+            - _eval_side_conversion(revealed_opp, revealed_mine, my_flag_idx, run_part_a, opp_b_scale)
+        )
 
     # 6.1 残局工兵期权与和棋死锁折现 (2026-09-06 实证：65.4% 和棋局工兵残缺<=2颗)
     # 当全盘工兵残缺，且双方军旗均处于地雷保护下时，进攻期权消失，估值向和棋(0.0)折现收敛

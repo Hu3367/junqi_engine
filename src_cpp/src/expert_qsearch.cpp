@@ -451,7 +451,7 @@ double ExpertQSearch::_score_action(const JunqiBoard& b, const Action& act) cons
 
 // ---------------------------------------------------------------- QSearch
 
-double ExpertQSearch::_qsearch(JunqiBoard& b, double alpha, double beta, int depth_left) {
+double ExpertQSearch::_qsearch(JunqiBoard& b, double alpha, double beta, int depth_left, int qply) {
     stats.qnodes++;
 
     if (b.is_terminal()) {
@@ -475,13 +475,15 @@ double ExpertQSearch::_qsearch(JunqiBoard& b, double alpha, double beta, int dep
     std::vector<Action> acts = b.legal_actions();
     std::vector<Action> tactical;
     tactical.reserve(16);
+    const bool allow_retreat = (qply <= 1);
     for (const Action& a : acts) {
         if (a.kind != ActionKind::MOVE) continue;
         const Piece& t = b.cells[a.to];
         if (!t.is_empty() && t.revealed && t.color != my) {
             tactical.push_back(a);
-        } else if (is_camp_idx(a.to) && !is_camp_idx(a.frm)) {
-            // P1.C 增强：高危大子逃入空行营避险；刚发生吃子交火后（quiet <= 1）允许受威胁中小子一步退回空营（与 Python 逐项对齐）
+        } else if (allow_retreat && is_camp_idx(a.to) && !is_camp_idx(a.frm)) {
+            // P1.C 增强：仅在 QSearch 前两层（qply <= 1）允许受直接致命威胁的高危大子或刚交火中小子退入空行营避险，
+            // 兼顾消除吃子反抓与地平线盲区，同时彻底根除深层静步避险组合爆炸。
             const Piece& m = b.cells[a.frm];
             if (!m.is_empty() && m.revealed && m.rank != Rank::LEI && m.rank != Rank::QI
                 && (rank_value(m.rank) >= rank_value(Rank::SHI) || m.rank == Rank::ZHA || b.quiet <= 1)) {
@@ -541,11 +543,11 @@ double ExpertQSearch::_qsearch(JunqiBoard& b, double alpha, double beta, int dep
         const Piece& t = b.cells[a.to];
         if (!t.is_empty() && t.rank != Rank::QI) {
             double victim_val = piece_val(w, t.rank);
-            if (stand_pat + victim_val + 50.0 < alpha) continue;
+            if (stand_pat + victim_val + 75.0 < alpha) continue;
         }
         JunqiBoard child = b;
         apply_expert(child, a);
-        double score = -_qsearch(child, -beta, -alpha, depth_left - 1);
+        double score = -_qsearch(child, -beta, -alpha, depth_left - 1, qply + 1);
         if (score >= beta) return beta;
         if (score > alpha) alpha = score;
     }

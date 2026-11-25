@@ -42,26 +42,32 @@ def test_game_152706_ply_152_dead_draw():
 
 
 def test_1v1_camp_and_bottom_line_dead_draw():
-    """验证 1v1 单大子追单小子中，防守方在行营或底线安全走廊时被判定为必和。"""
+    """验证 1v1 单大子追单小子中：长对峙期防守方已在行营内免死时判和，而底线一步被吃绝不误判死和。"""
     cfg = RuleConfig()
-    # 蓝排长在底线 (0, 2)，红司令在二线 (1, 2)
-    board = {
-        (1, 2): Piece("r", Rank.SI, revealed=True),
-        (0, 2): Piece("b", Rank.PAI, revealed=True),
-    }
     dead = []
-    # 双方其余 24 颗子均已阵亡
     for clr in ("r", "b"):
         for rk, count in COMPOSITION.items():
             needed = count - (1 if (clr == "r" and rk == Rank.SI) or (clr == "b" and rk == Rank.PAI) else 0)
             for _ in range(needed):
                 dead.append(Piece(clr, rk, revealed=True))
 
-    st = GameState(board=board, dead=dead, seat_color={0: "r", 1: "b"}, turn=0, cfg=cfg)
-    is_draw, reason = is_dead_draw(st)
+    # 1. 长对峙期 (ply>=120) 蓝排长已在行营 (2, 1) 免死 -> 判定死和
+    st_camp = GameState(
+        board={(1, 2): Piece("r", Rank.SI, revealed=True), (2, 1): Piece("b", Rank.PAI, revealed=True)},
+        dead=list(dead), seat_color={0: "r", 1: "b"}, turn=0, ply=150, quiet=20, cfg=cfg,
+    )
+    is_draw, reason = is_dead_draw(st_camp)
     assert is_draw is True
     assert "1v1" in reason
-    assert evaluate_expert(st, seat=0) == 0.0
+    assert evaluate_expert(st_camp, seat=0) == 0.0
+
+    # 2. 蓝排长暴露在非营底线 (0, 2) 且轮到红司令 (1, 2) 一步直杀获胜 -> 绝不误判死和
+    st_win_in_1 = GameState(
+        board={(1, 2): Piece("r", Rank.SI, revealed=True), (0, 2): Piece("b", Rank.PAI, revealed=True)},
+        dead=list(dead), seat_color={0: "r", 1: "b"}, turn=0, ply=150, quiet=20, cfg=cfg,
+    )
+    is_draw_w, _ = is_dead_draw(st_win_in_1)
+    assert is_draw_w is False
 
 
 def test_normal_opening_not_dead_draw():

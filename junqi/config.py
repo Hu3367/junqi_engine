@@ -64,7 +64,7 @@ class EvalWeights:
     hidden_tempo: float = 6.0   # 暗子时差：活动明子数差（暗子激活需先翻后走两回合）
     # 2026-09-06 实证大数据增强项 (P1/P2: 梯队火力、占营胜率矩阵、小子拆弹与行营特权)
     echelon_si_compensation: float = 18.0   # 二线梯队火力网补偿（司令战死但拥有军长/双师/双炸时的抗悲观接管补偿）
-    camp_matrix_weight: float = 12.0        # 占营比例非线性矩阵增益（反映 5:5 38% -> 8:2 83% 边际胜率阶跃）
+    camp_matrix_weight: float = 6.0         # 占营比例非线性矩阵增益（适度平滑单营边界阶跃，防守营强迫症压倒吃子收益）
     bomb_suicide_exchange: float = 150000.0 # 小子贴身拆弹在搜索排序中的战略特权加分 (47.5%炸中坚小子)
     camp_outstrike_bias: float = 400000.0   # 行营单向扑杀在走法排序中的特权加分 (开局50.1%吃子源自行营)
     camp_adjacent_flip_bias: float = 50000.0 # 据点邻域辐射翻棋启发加分 (96.2%邻营翻棋)

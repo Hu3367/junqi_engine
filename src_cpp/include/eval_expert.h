@@ -82,7 +82,7 @@ struct ExpertWeights {
     double fortress{25.0};
     double hidden_tempo{6.0};
     double echelon_si_compensation{18.0};
-    double camp_matrix_weight{12.0};
+    double camp_matrix_weight{6.0};
     double mine_flag_guard_bonus{18.0};
     double bomb_ratio{1.0 / 3.0};
     bool use_dynamic_bomb{false};

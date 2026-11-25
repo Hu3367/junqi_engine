@@ -296,16 +296,16 @@ def _is_dead_draw_impl(state: GameState,
         if not combat_my or not combat_opp:
             return False, "one_side_wiped"
 
-        max_rank_my = max(p.rank for pos, p in combat_my)
-        max_rank_opp = max(p.rank for pos, p in combat_opp)
+        max_rank_my = max((int(p.rank) for _, p in combat_my if p.rank != Rank.ZHA), default=0)
+        max_rank_opp = max((int(p.rank) for _, p in combat_opp if p.rank != Rank.ZHA), default=0)
 
-        has_zha_my = any(p.rank == Rank.ZHA for pos, p in combat_my)
-        has_zha_opp = any(p.rank == Rank.ZHA for pos, p in combat_opp)
+        has_zha_my = any(p.rank == Rank.ZHA for _, p in combat_my)
+        has_zha_opp = any(p.rank == Rank.ZHA for _, p in combat_opp)
 
-        # 我方是否能消灭敌方最高战力？
-        can_kill_opp_max = (max_rank_my >= max_rank_opp) or has_zha_my
-        # 敌方是否能消灭我方最高战力？
-        can_kill_my_max = (max_rank_opp >= max_rank_my) or has_zha_opp
+        # 我方是否能消灭敌方最高非炸战力？（注：Rank.ZHA=20 > Rank.SI=13，必须剔除炸弹避免误判炸弹为无敌大子）
+        can_kill_opp_max = (max_rank_opp == 0) or (max_rank_my >= max_rank_opp) or has_zha_my
+        # 敌方是否能消灭我方最高非炸战力？
+        can_kill_my_max = (max_rank_my == 0) or (max_rank_opp >= max_rank_my) or has_zha_opp
 
         # A. 双方均无法消灭对方最高战力（例如双方仅剩完全对称的同级子力且无炸）
         if not can_kill_opp_max and not can_kill_my_max:
@@ -317,23 +317,33 @@ def _is_dead_draw_impl(state: GameState,
         # B. 一方有绝对无敌大子（如司令/师长），另一方无有效对抗子力
         # 严格机制死锁判定：
         # 1. 优势方必须仅有单单一颗压制大子（若有多颗大子如双师长，完全可以多路合围围剿）
-        # 2. 弱势方不可有暴露在外的易俘子力（弱势方所有子力均已在行营内免死，或在极端长局 ply>=140 下至少2子在营对峙）
+        # 2. 弱势方至少保留 2 枚可动子力在营互倒免死（单子在角营会被敌方占中心行营逼宫困毙），且已进入对峙期（避免战术搜索中主动送炸弹/大子求 0.0 假死和）
         long_standoff = (state.quiet >= 25 or state.ply >= 140)
+        camp_standoff = (state.quiet >= 12 or state.ply >= 120)
 
         if not can_kill_opp_max:
             # 我方无法消灭对方大子 -> 我方绝无可能歼灭敌方
-            opp_dominating = sum(1 for _, p in combat_opp if p.rank > max_rank_my)
+            # 注意：计入所有能吃或同级强兑我方最高战力的敌子（>= max_rank_my 或炸弹），
+            # 只要敌方此类可降维围杀子力 >= len(combat_my) + 1（如 3v2 司+旅+旅 vs 旅+旅），
+            # 即可通过逼兑降维链 3v2->2v1->困毙 取胜，绝非必和死局！
+            opp_dominating = sum(1 for _, p in combat_opp if p.rank != Rank.ZHA and p.rank > max_rank_my)
+            opp_reducible = sum(1 for _, p in combat_opp if p.rank == Rank.ZHA or int(p.rank) >= max_rank_my)
             my_in_camps = sum(1 for pos, p in combat_my if is_camp(pos))
             all_in_camps = (my_in_camps == len(combat_my))
-            if opp_dominating <= 1 and (all_in_camps or (my_in_camps >= 2 and long_standoff)):
+            if (len(combat_my) >= 2 and opp_dominating <= 1
+                    and opp_reducible < len(combat_my) + 1
+                    and ((all_in_camps and camp_standoff) or (my_in_camps >= 2 and long_standoff))):
                 return True, "opp_has_invincible_si_but_cannot_annihilate"
 
         if not can_kill_my_max:
             # 对方无法消灭我方大子 -> 对方绝无可能歼灭我方
-            my_dominating = sum(1 for _, p in combat_my if p.rank > max_rank_opp)
+            my_dominating = sum(1 for _, p in combat_my if p.rank != Rank.ZHA and p.rank > max_rank_opp)
+            my_reducible = sum(1 for _, p in combat_my if p.rank == Rank.ZHA or int(p.rank) >= max_rank_opp)
             opp_in_camps = sum(1 for pos, p in combat_opp if is_camp(pos))
             all_opp_in_camps = (opp_in_camps == len(combat_opp))
-            if my_dominating <= 1 and (all_opp_in_camps or (opp_in_camps >= 2 and long_standoff)):
+            if (len(combat_opp) >= 2 and my_dominating <= 1
+                    and my_reducible < len(combat_opp) + 1
+                    and ((all_opp_in_camps and camp_standoff) or (opp_in_camps >= 2 and long_standoff))):
                 return True, "my_has_invincible_si_but_cannot_annihilate"
 
     # -------------------------------------------------------------
@@ -349,14 +359,13 @@ def _is_dead_draw_impl(state: GameState,
         if p_m.rank == p_o.rank and p_m.rank != Rank.ZHA:
             return True, "1v1_equal_rank_deadlock"
 
-        if p_m.rank != p_o.rank and p_m.rank != Rank.ZHA and p_o.rank != Rank.ZHA:
+        if (p_m.rank != p_o.rank and p_m.rank != Rank.ZHA and p_o.rank != Rank.ZHA
+                and (state.quiet >= 12 or state.ply >= 120)):
             superior_pos, inferior_pos = (pos_m, pos_o) if p_m.rank > p_o.rank else (pos_o, pos_m)
-            # 劣势方已身处行营中免死，单大子永远无法攻入
+            # 长对峙期劣势方已身处行营中免死
             if is_camp(inferior_pos):
                 return True, "1v1_inferior_in_camp"
 
-            # 仅当当前轮到劣势方行动 (p_m.rank < p_o.rank) 且一步即可踏入相邻空行营时，才可静态判和；
-            # 若轮到优势方行动（可能一步直接吃掉劣势方困毙获胜，如铁道直杀），严禁提前误判死和！
             if p_m.rank < p_o.rank:
                 for nxt in NEIGHBORS[inferior_pos]:
                     if is_camp(nxt) and nxt not in state.board:
@@ -387,4 +396,22 @@ def _is_dead_draw_impl(state: GameState,
             return True, "mines_partition_board_disconnected"
 
     return False, "normal_play"
+
+
+_DEAD_DRAW_REASON_CN = {
+    "both_sides_no_mobile_pieces": "双方均已无任何可移动作战子力",
+    "bilateral_cannot_kill_supreme": "双方均无工兵且剩余最高子力完全对称，互无法消灭",
+    "opp_has_invincible_si_but_cannot_annihilate": "双方均无工兵，且优势方缺乏足够压制/可兑子力打破多营防守",
+    "my_has_invincible_si_but_cannot_annihilate": "双方均无工兵，且优势方缺乏足够压制/可兑子力打破多营防守",
+    "1v1_equal_rank_deadlock": "双方均无工兵且 1v1 同级对峙，无法破局",
+    "1v1_inferior_in_camp": "双方均无工兵，单子追击无法困毙驻营孤子",
+    "1v1_inferior_steps_into_camp": "双方均无工兵，单子追击无法阻挡孤子入营和棋",
+    "mines_partition_board_disconnected": "双方均无工兵且存活地雷已将双方残余子力物理隔断",
+    "quiet_moves_limit_reached": "已达到连续无吃子规则判和上限",
+}
+
+
+def describe_dead_draw_reason(reason: str) -> str:
+    """将 is_dead_draw 返回的英文结构死锁码转为清晰易懂的中文判据说明。"""
+    return _DEAD_DRAW_REASON_CN.get(reason, f"结构性理论死和（{reason}）")
 

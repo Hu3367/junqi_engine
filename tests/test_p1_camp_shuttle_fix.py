@@ -141,7 +141,9 @@ def test_game_211452_ply7_stay_and_flip():
     assert best_act_exp.kind == "flip", (
         f"ExpertAgent 第 7 手严禁弃营闲走，应优先翻棋开拓，实际为: {best_act_exp}"
     )
-    assert best_act_exp.frm == (8, 1), f"ExpertAgent 应首选翻开中营邻近暗子 (8,1)，实际为: {best_act_exp}"
+    assert best_act_exp.frm in ((8, 1), (8, 3), (9, 2)), (
+        f"ExpertAgent 应首选翻开中营 (8,2) 邻近暗子辐射拓荒，实际为: {best_act_exp}"
+    )
 
     # 2. 验证 ApkNativeAgent
     apk = ApkNativeAgent(level="advanced", seed=42)

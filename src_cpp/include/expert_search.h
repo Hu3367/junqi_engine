@@ -49,7 +49,7 @@ class ExpertSearch : public ExpertQSearch {
 public:
     bool stopped{false};
 
-    void reset_stats() { stats = ExpertQSearchStats{}; }
+    void reset_stats() { stats = ExpertQSearchStats{}; null_cache_valid_ = false; }
     void clear_heuristics();
     void clear_tt();
 
@@ -92,6 +92,16 @@ private:
 
     std::vector<uint64_t> base_path_{}; // 根循环注入的初始局面哈希集合
     std::vector<uint64_t> path_{};   // 树内重复局面（LIFO，等价于 Python 的 set）
+
+    // 同节点相邻翻棋共享 null_b 基线缓存（纯缓存，零数值偏差）
+    bool null_cache_valid_{false};
+    uint64_t null_cache_key_{0};
+    int null_cache_ply_{-1};
+    int null_cache_quiet_{-1};
+    int null_cache_fqd_{-1};
+    bool null_cache_need_q_{false};
+    double null_cache_ambient_{0.0};
+    double null_cache_quiet_d_{0.0};
 
     double negamax_(JunqiBoard& b, int depth, int ply_depth, double alpha, double beta);
     double chance_flip_(JunqiBoard& b, uint8_t pos, int depth, int ply_depth,

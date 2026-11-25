@@ -149,24 +149,24 @@ def should_stop_ids(elapsed_ms: float, budget_ms: float,
 
 # 无战术目的营间空走节奏惩罚（压过中营/边营差价，根除单子 (3,2)<->(2,1) 往复互窜）
 IDLE_CAMP_SHUTTLE_PENALTY = 18.0
+# 纯明残局无推进营间空走轻惩罚（根除优势大子在后场 (8,2)<->(7,1) 往复逛街，放行向敌子/敌雷/敌旗推进）
+ENDGAME_IDLE_SHUTTLE_PENALTY = 8.0
 
 
 def is_idle_camp_shuttle(state: GameState, act: Action) -> bool:
-    """判定是否为仍有暗子时的无目的‘营间空走互窜’（如 (3,2)<->(2,1) 原地空耗先手）。
+    """判定是否为无战术目的的‘营间空走互窜’（如 (3,2)<->(2,1) 原地空耗先手）。
 
     放行（返回 False）的合法战术情形：
       1. 非营间移动，或目标格为吃子动作；
-      2. 全盘暗子已翻光（纯明子残局机动调运）；
-      3. 腾笼换鸟：原行营 `act.frm` 邻格已有己方营外可动明子等待补位接管；
-      4. 抢防/围杀：目标空营 `act.to` 邻格已有敌方营外明子贴靠（需抢占卡位或进营威慑）。
+      2. 腾笼换鸟：原行营 `act.frm` 邻格已有己方营外可动明子等待补位接管；
+      3. 抢防/围杀：目标空营 `act.to` 邻格已有敌方营外明子贴靠（需抢占卡位或进营威慑）；
+      4. 纯明残局（hidden == 0）中，目标空营严格拉近了与最近敌方明子（战斗子/地雷/军旗）的曼哈顿距离。
     """
     if act.kind != "move" or act.to is None:
         return False
     if not (is_camp(act.frm) and is_camp(act.to)):
         return False
     if act.to in state.board:
-        return False
-    if state.remaining_hidden_count() <= 0:
         return False
     my = state.my_color()
     if my is None:
@@ -184,11 +184,183 @@ def is_idle_camp_shuttle(state: GameState, act: Action) -> bool:
         e = state.board.get(nb)
         if e is not None and e.revealed and e.color == opp:
             return False
+    if state.remaining_hidden_count() <= 0:
+        fr, fc = act.frm
+        tr, tc = act.to
+        d_frm = 999
+        d_to = 999
+        for ep, epc in state.board.items():
+            if epc.revealed and epc.color == opp:
+                df = abs(fr - ep[0]) + abs(fc - ep[1])
+                dt = abs(tr - ep[0]) + abs(tc - ep[1])
+                if df < d_frm:
+                    d_frm = df
+                if dt < d_to:
+                    d_to = dt
+        if d_to < d_frm:
+            return False
     return True
+
+
+def idle_camp_shuttle_penalty(state: GameState, act: Action) -> float:
+    """返回营间空走节奏惩罚分（有暗子 18.0；纯明残局无推进空窜 8.0）。"""
+    if not is_idle_camp_shuttle(state, act):
+        return 0.0
+    return IDLE_CAMP_SHUTTLE_PENALTY if state.remaining_hidden_count() > 0 else ENDGAME_IDLE_SHUTTLE_PENALTY
 
 
 # 主动拿己方炸弹去撞敌方低价值子力的期权与先手折损（保留被迫护旗与残局清核豁免）
 UNFAVORABLE_BOMB_TRADE_PENALTY = 14.0
+
+
+def compute_root_urgency_adjustment(state: GameState, act: Action) -> float:
+    """根节点子博弈完美性（Subgame Perfection）时效微调（纯公共态，零坐标硬编码）：
+    解决固定深度 minimax 无时间折现因子（γ=1）导致“第 1 步立即入营/腾营救主”与
+    “先空走废棋、第 3 步才入营/救主”在偶数层叶节点拿到完全相同静态分的视界平局盲区：
+      1. 腾笼换鸟即刻救主 (+12.0)：己方营外司令/军长当前被困（0 合法移动）时，立即腾空其邻接行营；
+      2. 受直瞄主力一步入营 (+6.5)：营外受敌一步致命威胁的主力（>=师长或炸弹）一步直接退入空行营；
+      3. 守营弱子弃营资敌 (-10.0)：无救主需求时，守营弱子主动离开正封堵敌方更高阶明子的行营。
+    """
+    if act.kind != "move" or act.to is None:
+        return 0.0
+    my = state.my_color()
+    if my is None:
+        return 0.0
+    mover = state.board.get(act.frm)
+    if mover is None or not mover.revealed or mover.color != my:
+        return 0.0
+    opp = other(my)
+    board_get = state.board.get
+
+    # 检查是否存在营外被彻底堵死（0 可动格）的己方司令/军长
+    blocking_camps: set[tuple[int, int]] = set()
+    for pos, pc in state.board.items():
+        if not pc.revealed or pc.color != my or pc.rank not in (Rank.SI, Rank.JUN) or is_camp(pos):
+            continue
+        has_move = False
+        local_camps: list[tuple[int, int]] = []
+        for nb in NEIGHBORS[pos]:
+            t = board_get(nb)
+            if t is None:
+                has_move = True
+                break
+            if t.revealed and t.color == opp and not is_camp(nb) and battle(pc.rank, t.rank) in (ATTACKER_WINS, BOTH_DIE):
+                has_move = True
+                break
+            if (is_camp(nb) and t.revealed and t.color == my
+                    and t.rank not in (Rank.LEI, Rank.QI, Rank.ZHA) and t.rank < pc.rank):
+                local_camps.append(nb)
+        if not has_move and local_camps:
+            blocking_camps.update(local_camps)
+
+    adj = 0.0
+    # 1. 立即腾空堵住受困司令/军长的行营（低阶守营子让位救主，消除奇偶层延后救主平局）
+    if blocking_camps:
+        if act.frm in blocking_camps:
+            adj += 16.0
+        elif act.to not in state.board:
+            adj -= 4.0
+
+    # 2. 营外可动子一步直入空行营（子博弈完美性 γ<1 时效微调：立刻进营优于先绕路第 3 步才进营；受直瞄大子/炸弹额外 +6.5）
+    if not is_camp(act.frm) and is_camp(act.to) and act.to not in state.board:
+        if mover.rank not in (Rank.LEI, Rank.QI):
+            adj += 2.0 if (mover.rank >= Rank.LV or mover.rank == Rank.ZHA) else 1.0
+        if mover.rank >= Rank.SHI or mover.rank == Rank.ZHA:
+            under_direct_fire = False
+            for ep, epc in state.board.items():
+                if not epc.revealed or epc.color != opp or epc.rank in (Rank.LEI, Rank.QI):
+                    continue
+                if battle(epc.rank, mover.rank) in (ATTACKER_WINS, BOTH_DIE):
+                    if act.frm in iter_direct_attack_targets(state.board, ep):
+                        under_direct_fire = True
+                        break
+            if under_direct_fire:
+                adj += 6.5
+
+    # 3. 守营弱子在敌方更高阶明子贴营窥视且无友军接防时无故弃营（非吃子、非腾营救主），白送据点
+    if is_camp(act.frm) and act.to not in state.board and act.frm not in blocking_camps:
+        if mover.rank not in (Rank.SI, Rank.JUN, Rank.ZHA):
+            max_adj_enemy: Optional[Rank] = None
+            for nb in NEIGHBORS[act.frm]:
+                if is_camp(nb):
+                    continue
+                e = board_get(nb)
+                if (e is not None and e.revealed and e.color == opp
+                        and e.rank not in (Rank.LEI, Rank.QI, Rank.ZHA)
+                        and e.rank > mover.rank):
+                    if max_adj_enemy is None or e.rank > max_adj_enemy:
+                        max_adj_enemy = e.rank
+            if max_adj_enemy is not None:
+                has_friendly_contestant = any(
+                    (not is_camp(nb))
+                    and (p := board_get(nb)) is not None
+                    and p.revealed and p.color == my
+                    and (p.rank == Rank.ZHA or (p.rank not in (Rank.LEI, Rank.QI) and p.rank >= max_adj_enemy))
+                    for nb in NEIGHBORS[act.frm]
+                )
+                if not has_friendly_contestant:
+                    adj -= 18.5
+
+        # 4. 封堵绕开 is_idle_camp_shuttle 的“先出营踏空一步、下回合再缩回营”伪机动漏洞：
+        # 当盘面仍有暗子可拓荒、无友军营外待进营接管、且落点不构成对敌明子的胜势直接威胁时，非工兵严禁无故弃营走到空地
+        if not is_camp(act.to) and mover.rank != Rank.GONG and state.remaining_hidden_count() > 0:
+            has_friendly_waiter = any(
+                (not is_camp(nb))
+                and (p := board_get(nb)) is not None
+                and p.revealed and p.color == my and p.rank not in (Rank.LEI, Rank.QI)
+                for nb in NEIGHBORS[act.frm]
+            )
+            if not has_friendly_waiter:
+                nxt_board = dict(state.board)
+                del nxt_board[act.frm]
+                nxt_board[act.to] = mover
+                creates_threat = False
+                for tp in iter_direct_attack_targets(nxt_board, act.to):
+                    if is_camp(tp):
+                        continue
+                    tpc = nxt_board.get(tp)
+                    if tpc is not None and tpc.revealed and tpc.color == opp and tpc.rank != Rank.QI:
+                        if battle(mover.rank, tpc.rank) == ATTACKER_WINS:
+                            creates_threat = True
+                            break
+                if not creates_threat:
+                    adj -= 9.5
+
+    # 5. 中盘暗子尚多时（hidden >= 12），弱子（排/连/营）禁止在营外道路无目的逛街（非吃子、非逃命、非靠营、非构威胁/拆弹），
+    #    倒逼劣势/僵持方果断翻开暗子寻找高阶主力与炸弹，杜绝连长在敌大子前反复横跳浪费先手。
+    if (not is_camp(act.frm) and not is_camp(act.to) and act.to not in state.board
+            and mover.rank in (Rank.PAI, Rank.LIAN, Rank.YING)
+            and state.remaining_hidden_count() >= 12):
+        # 若原格正受直接致命威胁（逃命）或目标格紧邻空行营（准备进营），豁免放行
+        escaping_threat = False
+        for ep, epc in state.board.items():
+            if not epc.revealed or epc.color != opp or epc.rank in (Rank.LEI, Rank.QI):
+                continue
+            if battle(epc.rank, mover.rank) in (ATTACKER_WINS, BOTH_DIE):
+                if act.frm in iter_direct_attack_targets(state.board, ep):
+                    escaping_threat = True
+                    break
+        staging_empty_camp = any(
+            is_camp(nb) and nb not in state.board for nb in NEIGHBORS[act.to]
+        )
+        if not escaping_threat and not staging_empty_camp:
+            nxt_board = dict(state.board)
+            del nxt_board[act.frm]
+            nxt_board[act.to] = mover
+            creates_useful_threat = False
+            for tp in iter_direct_attack_targets(nxt_board, act.to):
+                if is_camp(tp):
+                    continue
+                tpc = nxt_board.get(tp)
+                if tpc is not None and tpc.revealed and tpc.color == opp and tpc.rank != Rank.QI:
+                    res = battle(mover.rank, tpc.rank)
+                    if res == ATTACKER_WINS or (res == BOTH_DIE and tpc.rank == Rank.ZHA):
+                        creates_useful_threat = True
+                        break
+            if not creates_useful_threat:
+                adj -= 5.0
+
+    return adj
 
 
 def is_unfavorable_bomb_trade(state: GameState, act: Action) -> bool:
@@ -659,21 +831,20 @@ class ExpertSearchEngine:
     # ------------------------------------------------------------- 静态搜索 (QSearch)
 
     def _qsearch(self, state: GameState, alpha: float, beta: float,
-                 depth_left: int = DEFAULT_QSEARCH_DEPTH) -> float:
+                 depth_left: int = DEFAULT_QSEARCH_DEPTH, qply: int = 0) -> float:
         """静态搜索 (Quiescence Search)：专用于在叶子节点解决吃子与战术震荡。
 
         对齐原版 APK 0x5a678 + 0x591d8，并叠加 P1.C 增强：
-        1. 生成吃子/吃旗动作（Captures Only）。**P1.C 例外**：已明大子在营外被实质威胁时，
-           额外生成"退入空行营避险"的静步候选（见下方生成段与 rank 阈值说明）；
+        1. 生成吃子/吃旗动作（Captures Only）。**P1.C 例外**：在 QSearch 前两层（qply <= 1）
+           对营外受直接致命威胁的高危大子或刚交火中小子，额外生成"退入空行营避险"的静步候选；
         2. Delta Pruning 剪枝加速。局部 delta 只作用于"有被吃目标"的走法，避险静步不受它影响；
            全局 big_delta 上界仍成立 —— 避险的收益不超过被救子力自身价值；
         3. 延伸至更深交火线（默认 16 ply），彻底消除地平线反杀盲区；
-        4. **终止性**不再只依赖"吃子必然减少子力"这一单调量，由 `depth_left <= 0` 守卫
-           与"避险源必须非行营、目标必须为空行营"共同保证（避险次数有上限）。
+        4. **终止性**由 `depth_left <= 0` 与 `qply <= 1` 避险门控共同保证，杜绝深层静步组合爆炸。
         """
         # 切片 2：整棵静态搜索子树交给 C++（一次序列化，零每节点桥接开销）。
         # C++ 侧不实现 QTT（纯缓存，不改变返回值），故 qnodes 会比 Python 路径高。
-        if self.use_cpp_qsearch:
+        if self.use_cpp_qsearch and qply == 0:
             if self._cpp_qs is None:
                 try:
                     self._cpp_qs = make_cpp_qsearch(self.w, self.qsearch_depth)
@@ -701,10 +872,12 @@ class ExpertSearchEngine:
         # 命中即省下一次 evaluate_expert（104.7us）与整棵吃子子树。
         orig_alpha = alpha
         zkey: Optional[int] = None
+        allow_retreat = (qply <= 1)
         if self.use_qtt:
             zkey = compute_zobrist(state)
-            if state.quiet <= 1:
-                zkey ^= 0x9E3779B97F4A7C15
+            zkey ^= ((state.quiet * 0x9E3779B97F4A7C15)
+                     ^ (state.ply * 0xBF58476D1CE4E5B9)
+                     ^ (0xD1B54A32D192ED03 if allow_retreat else 0)) & 0xFFFFFFFFFFFFFFFF
             tt_val, _ = self.qtt.lookup(zkey, depth_left, alpha, beta)
             if tt_val is not None:
                 return tt_val
@@ -743,9 +916,8 @@ class ExpertSearchEngine:
             # 吃明子 (包含吃旗)
             if target is not None and target.revealed and target.color != my:
                 tactical_moves.append(a)
-            elif is_camp(a.to) and not is_camp(a.frm):
-                # P1.C 增强：高危大子逃入空行营避险；刚发生吃子交火后（quiet <= 1）亦允许刚出营吃子的中小子一步退回空营，
-                # 退入后 quiet 增至 >=2 自动截止，既消除吃子反抓假象又杜绝深层静步组合爆炸。
+            elif allow_retreat and is_camp(a.to) and not is_camp(a.frm):
+                # P1.C 增强：仅在 QSearch 前两层（qply <= 1）允许受直接致命威胁的高危大子或刚交火中小子退入空营避险
                 mover = state.board.get(a.frm)
                 if (mover is not None and mover.revealed
                         and mover.rank not in (Rank.LEI, Rank.QI)
@@ -769,16 +941,18 @@ class ExpertSearchEngine:
         # MVV-LVA 排序
         tactical_moves.sort(key=lambda a: self._score_action(a, state, 0, None), reverse=True)
 
+        delta_pruned = False
         for a in tactical_moves:
-            # 局部 Delta 剪枝 (针对具体被吃子力价值)
+            # 局部 Delta 剪枝 (针对具体被吃子力价值，裕量 75.0 覆盖唯一工兵 +18 与主力解困 +28 非线性摆动)
             target = state.board.get(a.to)
             if target is not None and target.rank != Rank.QI:
                 victim_val = self.w.piece.get(target.rank, 30.0)
-                if stand_pat + victim_val + 50.0 < alpha:
+                if stand_pat + victim_val + 75.0 < alpha:
+                    delta_pruned = True
                     continue
 
             child = state.apply(a)
-            score = -self._qsearch(child, -beta, -alpha, depth_left - 1)
+            score = -self._qsearch(child, -beta, -alpha, depth_left - 1, qply + 1)
             if score >= beta:
                 if zkey is not None:
                     self.qtt.store(zkey, depth_left, beta, FLAG_LOWER_BOUND)
@@ -786,7 +960,7 @@ class ExpertSearchEngine:
             if score > alpha:
                 alpha = score
 
-        if zkey is not None:
+        if zkey is not None and not delta_pruned:
             flag = FLAG_EXACT if alpha > orig_alpha else FLAG_UPPER_BOUND
             self.qtt.store(zkey, depth_left, alpha, flag)
         return alpha
@@ -836,7 +1010,8 @@ class ExpertSearchEngine:
         in_tactical = _is_tactical_flip_zone(pos)
         allow_restricted_star1 = (ply_depth == 1 and depth >= 3 and in_tactical)
 
-        flip_qdepth = min(2, self.qsearch_depth)
+        flip_qdepth = min(1 if (ply_depth >= 2 or (ply_depth >= 1 and depth <= 1)) else 2,
+                          self.qsearch_depth)
         rail_attack_link = False
         if is_rail(pos):
             r0, c0 = pos
@@ -875,14 +1050,40 @@ class ExpertSearchEngine:
                     ambient_qdelta = qs_opp - base_opp
             if need_ply2_quiet:
                 sub_qd = (flip_qdepth - 1) if flip_qdepth > 1 else 1
+                null_my = null_b.my_color()
+                null_opp = other(null_my) if null_my is not None else None
                 best_qm = base_opp
                 for na in null_b.legal_actions():
                     if na.kind != "move" or na.to in null_b.board:
                         continue
                     if is_camp(na.frm) and is_camp(na.to):
                         continue
+                    mv = null_b.board.get(na.frm)
+                    if mv is None:
+                        continue
+                    keep = is_camp(na.to)
+                    if (not keep and not is_camp(na.frm)
+                            and (mv.rank >= Rank.SHI or mv.rank == Rank.ZHA)):
+                        if any(is_camp(c2) and c2 not in null_b.board for c2 in NEIGHBORS[na.to]):
+                            keep = True
+                    if not keep and mv.rank == Rank.GONG and null_opp is not None:
+                        if any(
+                            (ep := null_b.board.get(nb)) is not None and ep.revealed
+                            and ep.color == null_opp and ep.rank in (Rank.LEI, Rank.QI)
+                            for nb in NEIGHBORS[na.to]
+                        ):
+                            keep = True
+                    if not keep and is_camp(na.frm) and null_my is not None:
+                        if any(
+                            (fp := null_b.board.get(nb)) is not None and fp.revealed
+                            and fp.color == null_my and fp.rank in (Rank.SI, Rank.JUN)
+                            for nb in NEIGHBORS[na.frm]
+                        ):
+                            keep = True
+                    if not keep:
+                        continue
                     qchild = null_b.apply(na)
-                    qv = -self._qsearch(qchild, -WIN_SCORE, WIN_SCORE, sub_qd)
+                    qv = -self._qsearch(qchild, -WIN_SCORE, -best_qm, sub_qd)
                     if qv > best_qm:
                         best_qm = qv
                 if best_qm > base_opp:
@@ -953,19 +1154,35 @@ class ExpertSearchEngine:
         v_min = -v_bound
 
         max_search_outcomes = 3 if allow_restricted_star1 else len(outcomes)
+        root_full_slots = 8
+        # 仅在 depth == 3 时紧邻空行营的翻棋禁用分层（此时 d-2=1 会只算对手 ply-1 进营、漏算己方 ply-2 进营，
+        # 产生 -6 分偶数层单边截断误差；depth >= 4 时 d-2>=2 已同时覆盖双方进营回合，无单边偏差）
+        has_adj_empty_camp = any(
+            is_camp(np_) and np_ not in state.board for np_ in NEIGHBORS[pos]
+        )
+        stratify_root_star1 = (
+            not allow_restricted_star1 and ply_depth == 0 and depth >= 3
+            and not (depth == 3 and has_adj_empty_camp)
+            and len(outcomes) > root_full_slots
+        )
         sub_depth = (depth - 2) if allow_restricted_star1 else (depth - 1)
 
-        # 受限展开时的**搜索子集**（理由见文件顶部 _STAR1_IMPORTANCE）。
-        # 只改变"哪 3 个身份被递归搜索"：累加顺序与 Star1 剪枝时机保持原样。
+        # 受限展开 / 根层分层展开的**搜索子集**（与 C++ expert_search.cpp 逐项一致）
         search_slots: Optional[set[int]] = None
-        if allow_restricted_star1:
+        outcome_depths: Optional[list[int]] = None
+        if allow_restricted_star1 or stratify_root_star1:
             ranked = sorted(
                 range(len(outcomes)),
                 key=lambda i: (-_STAR1_IMPORTANCE[outcomes[i][1]],
                                -outcomes[i][2],
                                0 if outcomes[i][0] == "r" else 1,
                                _STAR1_KIND_INDEX[outcomes[i][1]]))
-            search_slots = set(ranked[:max_search_outcomes])
+            if allow_restricted_star1:
+                search_slots = set(ranked[:max_search_outcomes])
+            else:
+                outcome_depths = [depth - 2] * len(outcomes)
+                for r_idx in ranked[:root_full_slots]:
+                    outcome_depths[r_idx] = depth - 1
 
         for idx, (clr, rk, prob) in enumerate(outcomes):
             # Star1 几率剪枝检查
@@ -1007,7 +1224,8 @@ class ExpertSearchEngine:
 
             # 递归搜索子节点或长尾静态吃子结算估值
             if search_slots is None or idx in search_slots:
-                v = -self._negamax(child, sub_depth, ply_depth + 1, -WIN_SCORE, WIN_SCORE, path_history)
+                cur_sub_d = outcome_depths[idx] if outcome_depths is not None else sub_depth
+                v = -self._negamax(child, cur_sub_d, ply_depth + 1, -WIN_SCORE, WIN_SCORE, path_history)
             else:
                 v = -_child_quiescent_val(child)
 
@@ -1291,6 +1509,26 @@ class ExpertSearchEngine:
                         interrupted = True
                         break
 
+                    root_move_adj = 0.0
+                    root_avoid_hit = False
+                    if a.kind == "move":
+                        if avoid:
+                            from .state import position_key
+                            if position_key(state.apply(a)) in avoid:
+                                root_avoid_hit = True
+                        root_move_adj = compute_root_urgency_adjustment(state, a)
+                        shuttle_pen = idle_camp_shuttle_penalty(state, a)
+                        if shuttle_pen > 0.0:
+                            root_move_adj -= shuttle_pen
+                        if is_unfavorable_bomb_trade(state, a):
+                            root_move_adj -= UNFAVORABLE_BOMB_TRADE_PENALTY
+
+                    need_tac_bonus = (
+                        a.kind == "move"
+                        and current_d_best_act is not None
+                        and current_d_best_act.kind == "flip"
+                        and _is_tactical(a)
+                    )
                     if exact_root_scores:
                         # C3 修复：多候选展示/蒸馏需要**可互相比较的精确分**。
                         # 默认路径用收窄后的 [alpha, beta) 窗口，fail-low 时返回的
@@ -1310,21 +1548,25 @@ class ExpertSearchEngine:
                             bounded = False   # 机会节点走 Star1 期望，本身即精确估值
                         else:
                             child = state.apply(a)
-                            score = -self._negamax(child, d - 1, 1, -beta, -alpha,
+                            s_alpha = alpha
+                            if math.isfinite(s_alpha):
+                                if root_move_adj > 0.0:
+                                    s_alpha -= root_move_adj
+                                if need_tac_bonus:
+                                    s_alpha -= 0.5
+                                if root_move_adj > 0.0 or need_tac_bonus:
+                                    s_alpha -= 1e-4
+                            score = -self._negamax(child, d - 1, 1, -beta, -s_alpha,
                                                    path_history)
-                            # fail-low（score <= alpha）时这个值只是上界
-                            bounded = score <= alpha
+                            # fail-low（score <= s_alpha）时这个值只是上界，绝不得靠 -0.5 伪战胜当前最佳翻棋！
+                            bounded = score <= s_alpha
 
-                    # 避免命中 avoid 集合、无目的营间空窜及主动拿炸弹碰小子的期权亏损
+                    # 避免命中 avoid 集合、无目的营间空窜、主动拿炸弹碰小子及无章法出营/路边逛街
                     if a.kind == "move":
-                        if avoid:
-                            from .state import position_key
-                            if position_key(state.apply(a)) in avoid:
-                                score -= 150.0
-                        if is_idle_camp_shuttle(state, a):
-                            score -= IDLE_CAMP_SHUTTLE_PENALTY
-                        if is_unfavorable_bomb_trade(state, a):
-                            score -= UNFAVORABLE_BOMB_TRADE_PENALTY
+                        if root_avoid_hit:
+                            score -= 150.0
+                        soft_scale = 0.0 if abs(score) >= WIN_SCORE * 0.5 else 1.0
+                        score += soft_scale * root_move_adj
 
                     d_scores.append((a, score))
                     d_bounded.append(bounded)
@@ -1332,6 +1574,8 @@ class ExpertSearchEngine:
                     is_better = False
                     if current_d_best_act is None:
                         is_better = True
+                    elif bounded:
+                        is_better = False
                     elif a.kind == "flip" and current_d_best_act.kind == "move":
                         if _is_tactical(current_d_best_act):
                             if score > current_d_best_score + 0.5:
@@ -1367,6 +1611,10 @@ class ExpertSearchEngine:
                 # 根节点置换表条目（实际只是下界）。
                 partial_layer = interrupted
                 if partial_layer:
+                    # 若调用方请求全动作精确根分表（如 P2 蒸馏打标 exact_root_scores=True）且上一层 d-1 已完整搜完，
+                    # 直接保留 d-1 完整精确分布退出，绝不用残缺的半层结果覆盖完整层并误标 degraded=True 丢弃样本！
+                    if exact_root_scores and self.stats.root_scores:
+                        break
                     self.stats.degraded = True
 
                 if d_scores:

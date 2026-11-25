@@ -51,6 +51,7 @@ void ExpertSearch::clear_tt() {
         tt_mask_ = tt_.size() - 1;
     }
     for (auto& e : tt_) e.used = false;
+    null_cache_valid_ = false;
 }
 
 void ExpertSearch::set_deadline_ms(double ms) {
@@ -237,7 +238,9 @@ double ExpertSearch::chance_flip_(JunqiBoard& b, uint8_t pos, int depth, int ply
         }
     }
 
-    const int flip_qdepth = std::min(2, qsearch_depth);
+    const int flip_qdepth = std::min(
+        (ply_depth >= 2 || (ply_depth >= 1 && depth <= 1)) ? 1 : 2,
+        qsearch_depth);
     bool rail_attack_link = false;
     if (is_rail_idx(static_cast<uint8_t>(pos))) {
         static const int drs[4] = {-1, 1, 0, 0};
@@ -267,29 +270,84 @@ double ExpertSearch::chance_flip_(JunqiBoard& b, uint8_t pos, int depth, int ply
     double quiet_1ply_delta = 0.0;
     const bool need_ply2_quiet = (ply_depth == 1 && depth >= 2);
     if (b.first_flip_done && (flip_qdepth > 0 || need_ply2_quiet)) {
-        JunqiBoard null_b = b;
-        null_b.turn = 1 - null_b.turn;
-        null_b.ply = b.ply + 1;
-        null_b.quiet = b.quiet + 1;
-        double base_opp = eval_expert_board(null_b, static_cast<int>(null_b.turn), w, false);
-        if (flip_qdepth > 0) {
-            double qs_opp = _qsearch(null_b, -EXPERT_WIN_SCORE, EXPERT_WIN_SCORE, flip_qdepth);
-            if (qs_opp > base_opp) ambient_qdelta = qs_opp - base_opp;
-        }
-        if (need_ply2_quiet) {
-            int sub_qd = (flip_qdepth > 1) ? (flip_qdepth - 1) : 1;
-            std::vector<Action> n_acts = null_b.legal_actions();
-            double best_qm = base_opp;
-            for (const Action& na : n_acts) {
-                if (na.kind != ActionKind::MOVE) continue;
-                if (!null_b.cells[na.to].is_empty()) continue;
-                if (is_camp_idx(na.frm) && is_camp_idx(na.to)) continue;
-                JunqiBoard qchild = null_b;
-                apply_expert(qchild, na);
-                double qv = -_qsearch(qchild, -EXPERT_WIN_SCORE, EXPERT_WIN_SCORE, sub_qd);
-                if (qv > best_qm) best_qm = qv;
+        uint64_t b_zkey = b.compute_zobrist();
+        if (null_cache_valid_ && null_cache_key_ == b_zkey &&
+            null_cache_ply_ == b.ply && null_cache_quiet_ == b.quiet &&
+            null_cache_fqd_ == flip_qdepth && null_cache_need_q_ == need_ply2_quiet) {
+            ambient_qdelta = null_cache_ambient_;
+            quiet_1ply_delta = null_cache_quiet_d_;
+        } else {
+            JunqiBoard null_b = b;
+            null_b.turn = 1 - null_b.turn;
+            null_b.ply = b.ply + 1;
+            null_b.quiet = b.quiet + 1;
+            double base_opp = eval_expert_board(null_b, static_cast<int>(null_b.turn), w, false);
+            if (flip_qdepth > 0) {
+                double qs_opp = _qsearch(null_b, -EXPERT_WIN_SCORE, EXPERT_WIN_SCORE, flip_qdepth);
+                if (qs_opp > base_opp) ambient_qdelta = qs_opp - base_opp;
             }
-            if (best_qm > base_opp) quiet_1ply_delta = best_qm - base_opp;
+            if (need_ply2_quiet) {
+                int sub_qd = (flip_qdepth > 1) ? (flip_qdepth - 1) : 1;
+                std::vector<Action> n_acts = null_b.legal_actions();
+                Color null_my = null_b.my_color();
+                Color null_opp = other_color(null_my);
+                double best_qm = base_opp;
+                for (const Action& na : n_acts) {
+                    if (na.kind != ActionKind::MOVE) continue;
+                    if (!null_b.cells[na.to].is_empty()) continue;
+                    if (is_camp_idx(na.frm) && is_camp_idx(na.to)) continue;
+                    const Piece& mv = null_b.cells[na.frm];
+                    bool keep = is_camp_idx(na.to);
+                    if (!keep && !is_camp_idx(na.frm) &&
+                        (static_cast<int>(mv.rank) >= static_cast<int>(Rank::SHI) ||
+                         mv.rank == Rank::ZHA)) {
+                        const CellNeighbors& tnb = get_road_neighbors()[na.to];
+                        for (int k = 0; k < tnb.count; ++k) {
+                            uint8_t c2 = tnb.neighbors[k];
+                            if (is_camp_idx(c2) && null_b.cells[c2].is_empty()) {
+                                keep = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!keep && mv.rank == Rank::GONG && null_opp != Color::NONE) {
+                        const CellNeighbors& tnb = get_road_neighbors()[na.to];
+                        for (int k = 0; k < tnb.count; ++k) {
+                            const Piece& ep = null_b.cells[tnb.neighbors[k]];
+                            if (!ep.is_empty() && ep.revealed && ep.color == null_opp &&
+                                (ep.rank == Rank::LEI || ep.rank == Rank::QI)) {
+                                keep = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!keep && is_camp_idx(na.frm) && null_my != Color::NONE) {
+                        const CellNeighbors& fnb = get_road_neighbors()[na.frm];
+                        for (int k = 0; k < fnb.count; ++k) {
+                            const Piece& fp = null_b.cells[fnb.neighbors[k]];
+                            if (!fp.is_empty() && fp.revealed && fp.color == null_my &&
+                                (fp.rank == Rank::SI || fp.rank == Rank::JUN)) {
+                                keep = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!keep) continue;
+                    JunqiBoard qchild = null_b;
+                    apply_expert(qchild, na);
+                    double qv = -_qsearch(qchild, -EXPERT_WIN_SCORE, -best_qm, sub_qd);
+                    if (qv > best_qm) best_qm = qv;
+                }
+                if (best_qm > base_opp) quiet_1ply_delta = best_qm - base_opp;
+            }
+            null_cache_valid_ = true;
+            null_cache_key_ = b_zkey;
+            null_cache_ply_ = b.ply;
+            null_cache_quiet_ = b.quiet;
+            null_cache_fqd_ = flip_qdepth;
+            null_cache_need_q_ = need_ply2_quiet;
+            null_cache_ambient_ = ambient_qdelta;
+            null_cache_quiet_d_ = quiet_1ply_delta;
         }
     }
 
@@ -359,14 +417,30 @@ double ExpertSearch::chance_flip_(JunqiBoard& b, uint8_t pos, int depth, int ply
     double remaining_prob = 1.0;
 
     constexpr size_t kRestrictedStar1Slots = 3;
+    constexpr size_t kRootFullStar1Slots = 8;
+    // 仅在 depth == 3 时紧邻空行营的翻棋禁用分层（此时 d-2=1 会只算对手 ply-1 进营、漏算己方 ply-2 进营，
+    // 产生 -6 分偶数层截断偏差；depth >= 4 时 d-2>=2 已同时覆盖双方进营回合，无单边偏差）
+    bool has_adj_empty_camp = false;
+    for (uint8_t i = 0; i < rn.count; ++i) {
+        uint8_t np = rn.neighbors[i];
+        if (is_camp_idx(np) && b.cells[np].is_empty()) {
+            has_adj_empty_camp = true;
+            break;
+        }
+    }
+    const bool stratify_root_star1 =
+        (!allow_restricted_star1 && ply_depth == 0 && depth >= 3 &&
+         !(depth == 3 && has_adj_empty_camp) && outcomes.size() > kRootFullStar1Slots);
     int sub_depth = allow_restricted_star1 ? (depth - 2) : (depth - 1);
 
-    // 受限展开时的**搜索子集**：按"战术重要性 → 出现概率 → color → 规范序"取前 3。
-    // 累加顺序与 Star1 剪枝时机保持不变，因此只影响"哪 3 个身份被递归搜索"。
+    // 受限展开 / 根层分层展开的**搜索子集**：按"战术重要性 → 出现概率 → color → 规范序"排序。
+    // 累加顺序与 Star1 剪枝时机保持不变，只影响各身份的递归深度：
+    //   - allow_restricted_star1 (ply==1, d>=3): Top-3 搜 d-2，长尾走 child_value；
+    //   - stratify_root_star1    (ply==0, d>=3, >8项): Top-8 关键主力/炸弹全深 d-1，长尾小子搜 d-2（保留完整 1-ply 战术应对+QS）。
     // ⚠ 排序键必须与 Python `_evaluate_chance_flip` 的 ranking key 逐项一致。
     std::vector<char> do_search(outcomes.size(), 1);
-    if (allow_restricted_star1) {
-        std::fill(do_search.begin(), do_search.end(), 0);
+    std::vector<int> outcome_depth(outcomes.size(), sub_depth);
+    if (allow_restricted_star1 || stratify_root_star1) {
         std::vector<size_t> ranked(outcomes.size());
         for (size_t i = 0; i < ranked.size(); ++i) ranked[i] = i;
         std::sort(ranked.begin(), ranked.end(), [&](size_t x, size_t y) {
@@ -379,8 +453,16 @@ double ExpertSearch::chance_flip_(JunqiBoard& b, uint8_t pos, int depth, int ply
             if (ox[0] != oy[0]) return ox[0] < oy[0];
             return ox[1] < oy[1];
         });
-        for (size_t j = 0; j < ranked.size() && j < kRestrictedStar1Slots; ++j) {
-            do_search[ranked[j]] = 1;
+        if (allow_restricted_star1) {
+            std::fill(do_search.begin(), do_search.end(), 0);
+            for (size_t j = 0; j < ranked.size() && j < kRestrictedStar1Slots; ++j) {
+                do_search[ranked[j]] = 1;
+            }
+        } else {
+            std::fill(outcome_depth.begin(), outcome_depth.end(), depth - 2);
+            for (size_t j = 0; j < ranked.size() && j < kRootFullStar1Slots; ++j) {
+                outcome_depth[ranked[j]] = depth - 1;
+            }
         }
     }
 
@@ -398,7 +480,7 @@ double ExpertSearch::chance_flip_(JunqiBoard& b, uint8_t pos, int depth, int ply
         JunqiBoard child = make_child(o[0], o[1]);
         double v;
         if (do_search[i]) {
-            v = -negamax_(child, sub_depth, ply_depth + 1, -EXPERT_WIN_SCORE, EXPERT_WIN_SCORE);
+            v = -negamax_(child, outcome_depth[i], ply_depth + 1, -EXPERT_WIN_SCORE, EXPERT_WIN_SCORE);
         } else {
             // ⚠ 长尾必须取负：与上方解析期望分支 `prob * (-child_value(child))` 同一约定
             // （child_value 返回的是"翻出该身份后、对手视角"的值）。曾漏负号，
