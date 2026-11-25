@@ -22,8 +22,10 @@ from __future__ import annotations
 import math
 import os
 import random
+import threading
 import time
-from typing import Dict, List, Optional, Set, Tuple
+from collections import OrderedDict
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 import numpy as np
 import torch
@@ -34,10 +36,106 @@ from .belief import BeliefTracker
 from .config import EvalWeights
 from .encoder import action_to_index, encode_state_np, legal_action_mask
 from .eval_expert import iter_direct_attack_targets
+from .mcts import MCTSNode
 from .net import JunqiNet
 from .rules import Rank, battle, is_camp
 from .search import ExpertSearchEngine
-from .state import WIN_SCORE, Action, GameState, position_key
+from .state import WIN_SCORE, Action, GameState, Piece, position_key
+
+
+class MCTSTreeBank:
+    """线程安全的随机博弈树跨步子树缓存池（严格基于公共态 position_key + ply 索引，零暗子泄漏）。"""
+
+    def __init__(self, max_entries: int = 128):
+        self.max_entries = max(16, int(max_entries))
+        self._lock = threading.Lock()
+        self._store: "OrderedDict[Tuple[Any, int], MCTSNode]" = OrderedDict()
+
+    def clear(self) -> None:
+        with self._lock:
+            self._store.clear()
+
+    def _put_locked(self, key: Tuple[Any, int], node: MCTSNode) -> None:
+        existing = self._store.get(key)
+        if existing is not None and existing.visit_count > node.visit_count:
+            return
+        self._store[key] = node
+        self._store.move_to_end(key)
+        while len(self._store) > self.max_entries:
+            self._store.popitem(last=False)
+
+    def get_reusable_root(self, state: GameState, decay: float = 0.85,
+                          min_visits: int = 4) -> Optional[MCTSNode]:
+        if state.is_terminal():
+            return None
+        key = (position_key(state), int(state.ply))
+        with self._lock:
+            hit = self._store.get(key)
+            if hit is None or hit.visit_count < min_visits or not hit.children:
+                return None
+            self._store.move_to_end(key)
+            return hit.clone_subtree(max_depth=4, decay=decay)
+
+    def put_tree(self, state: GameState, root_node: MCTSNode,
+                 max_ply_index: int = 2) -> None:
+        if state.is_terminal() or root_node.visit_count < 4:
+            return
+        entries: List[Tuple[Tuple[Any, int], MCTSNode]] = [
+            ((position_key(state), int(state.ply)), root_node)
+        ]
+        if max_ply_index >= 1:
+            for act, edge in root_node.children.items():
+                if edge.visit_count < 2:
+                    continue
+                if act.kind == "move":
+                    s1 = state.apply(act)
+                    if not s1.is_terminal():
+                        entries.append(((position_key(s1), int(s1.ply)), edge))
+                        if max_ply_index >= 2 and edge.visit_count >= 6 and edge.children:
+                            top2 = sorted(
+                                edge.children.items(),
+                                key=lambda kv: kv[1].visit_count,
+                                reverse=True,
+                            )[:4]
+                            for act2, edge2 in top2:
+                                if edge2.visit_count < 3:
+                                    continue
+                                if act2.kind == "move":
+                                    s2 = s1.apply(act2)
+                                    if not s2.is_terminal():
+                                        entries.append(((position_key(s2), int(s2.ply)), edge2))
+                                else:
+                                    for (clr2, rk2), oc2 in edge2.outcomes.items():
+                                        if oc2.visit_count < 2:
+                                            continue
+                                        tmp2 = s1.copy()
+                                        tmp2.board[act2.frm] = Piece(clr2, rk2, revealed=False)
+                                        s2 = tmp2.apply(act2)
+                                        if not s2.is_terminal():
+                                            entries.append(((position_key(s2), int(s2.ply)), oc2))
+                else:
+                    for (clr, rk), oc in edge.outcomes.items():
+                        if oc.visit_count < 2:
+                            continue
+                        tmp1 = state.copy()
+                        tmp1.board[act.frm] = Piece(clr, rk, revealed=False)
+                        s1 = tmp1.apply(act)
+                        if not s1.is_terminal():
+                            entries.append(((position_key(s1), int(s1.ply)), oc))
+                            if max_ply_index >= 2 and oc.visit_count >= 6 and oc.children:
+                                top2 = sorted(
+                                    oc.children.items(),
+                                    key=lambda kv: kv[1].visit_count,
+                                    reverse=True,
+                                )[:3]
+                                for act2, edge2 in top2:
+                                    if edge2.visit_count >= 3 and act2.kind == "move":
+                                        s2 = s1.apply(act2)
+                                        if not s2.is_terminal():
+                                            entries.append(((position_key(s2), int(s2.ply)), edge2))
+        with self._lock:
+            for k, nd in entries:
+                self._put_locked(k, nd)
 
 
 class HybridDecisionEngine:
@@ -86,10 +184,13 @@ class HybridDecisionEngine:
         self.rep_penalty = float(rep_penalty)
         self.last_completed_depth: int = 0
         self.last_mcts_sims: int = 0
+        self.last_reused_sims: int = 0
         self.last_root_wdl: Tuple[float, float, float] = (0.33, 0.34, 0.33)
         self.last_analysis: List[dict] = []
         self._last_after_wdl: Dict[Action, Tuple[float, float, float]] = {}
         self._last_mcts_stats: Dict[Action, Tuple[int, float, float]] = {}
+        self._last_corridor_ctx: Optional[dict] = None
+        self.tree_bank: MCTSTreeBank = MCTSTreeBank()
 
         from .ai import default_play_model_path, load_net_cached
         resolved_path = model_path if model_path is not None else default_play_model_path()
@@ -101,8 +202,14 @@ class HybridDecisionEngine:
             self.net.eval()
 
     def reset(self):
-        """重置内部信念跟踪器。"""
+        """重置内部信念跟踪器与跨步 MCTS 子树缓存。"""
         self.tracker = BeliefTracker(seed=self.rng.randint(0, 2**31 - 1))
+        self.tree_bank.clear()
+        self._last_corridor_ctx = None
+
+    def set_shared_tree_bank(self, bank: MCTSTreeBank) -> None:
+        """挂载外部共享的线程安全 MCTS 子树池（供 GUI 后台 Pondering 与前台 AI 零锁竞争复用）。"""
+        self.tree_bank = bank
 
     def _infer_public(self, state: GameState, acts: List[Action],
                       history_counts: Optional[dict] = None) -> Tuple[Dict[Action, float], Tuple[float, float, float, float]]:
@@ -398,25 +505,31 @@ class HybridDecisionEngine:
         avoid: Optional[Set],
         deadline: Optional[float],
         max_sims: int,
+        reuse_decay: float = 0.85,
+        contempt_override: Optional[float] = None,
     ) -> Dict[Action, float]:
         """在 C++ 战术排雷验证后的安全走法走廊（safe_corridor）内运行带 Contempt 的神经网络长线 MCTS，
-        让 62ch 战略大脑自主规划多步让营换防、调子集结与算牌拓荒，同时绝对不越出战术安全红线。
+        支持从 `tree_bank` 继承前序回合/后台 Pondering 累积的子树访问统计。
         """
         self._last_mcts_stats = {}
+        self.last_reused_sims = 0
         if len(safe_corridor) < 2 or max_sims < 16 or self.prior_weight == 0.0 or self.strategic_weight <= 0.0:
             self.last_mcts_sims = 0
             return {}
         from .mcts import MCTS
         bsz = 8 if str(self.device).startswith("cuda") else 4
-        # safe_corridor 已浓缩至 2~8 个精选候选，不再存在 46 暗子稀释效应；
-        # 关闭强制 55%/45% 类配额，防止走廊内唯一劣质走子（如炸弹碰小子）白拿巨额先验回声
+        reuse_root = self.tree_bank.get_reusable_root(state, decay=reuse_decay)
+        if reuse_root is not None:
+            self.last_reused_sims = sum(
+                ch.visit_count for a, ch in reuse_root.children.items() if a in safe_corridor
+            )
         mcts = MCTS(
             self.net,
             simulations=max_sims,
             c_puct=0.90,
             device=self.device,
             batch_size=bsz,
-            contempt=self.contempt,
+            contempt=self.contempt if contempt_override is None else float(contempt_override),
             root_policy_temp=1.20,
             balance_move_flip_priors=False,
         )
@@ -430,6 +543,7 @@ class HybridDecisionEngine:
             avoid=avoid,
             allowed_actions=safe_corridor,
             deadline=deadline,
+            reuse_root=reuse_root,
             _debug_out_root=root_holder,
         )
         if not root_holder:
@@ -438,6 +552,8 @@ class HybridDecisionEngine:
         root_node = root_holder[0]
         tot_v = sum(ch.visit_count for ch in root_node.children.values())
         self.last_mcts_sims = int(tot_v)
+        if tot_v >= 8:
+            self.tree_bank.put_tree(state, root_node, max_ply_index=2)
         if tot_v < 8:
             return {}
         for a, ch in root_node.children.items():
@@ -504,9 +620,10 @@ class HybridDecisionEngine:
                     return [(a, float(WIN_SCORE))]
 
         from .core_bridge import encode_state_blob
-        from .search import (IDLE_CAMP_SHUTTLE_PENALTY,
-                             UNFAVORABLE_BOMB_TRADE_PENALTY, compute_zobrist,
-                             is_idle_camp_shuttle, is_unfavorable_bomb_trade)
+        from .search import (UNFAVORABLE_BOMB_TRADE_PENALTY,
+                             compute_root_urgency_adjustment, compute_zobrist,
+                             idle_camp_shuttle_penalty,
+                             is_unfavorable_bomb_trade)
 
         root_zkey = compute_zobrist(state)
         _, tt_move = self.engine.tt.lookup(root_zkey, 0, -WIN_SCORE, WIN_SCORE)
@@ -524,11 +641,11 @@ class HybridDecisionEngine:
             if self.candidate_k >= len(policy_probs):
                 cand_set.update(flips)
             else:
-                max_flips = 6 if moves else 8
+                max_flips = 4 if moves else 8
                 by_heur = sorted(flips, key=lambda a: self.engine._score_action(a, state, 0, tt_move), reverse=True)
                 by_nn = sorted(flips, key=lambda a: policy_probs.get(a, 0.0), reverse=True)
                 cand_set.update(by_heur[:max_flips])
-                cand_set.update(by_nn[:2])
+                cand_set.update(by_nn[:1])
 
         prior_map = self._build_group_prior_map(policy_probs, moves, flips)
 
@@ -539,6 +656,7 @@ class HybridDecisionEngine:
         )
         nxt_cache: Dict[Action, GameState] = {}
         rep_cache: Dict[Action, Tuple[float, bool]] = {}
+        urgency_map: Dict[Action, float] = {}
         bad_bomb_set: Set[Action] = set()
         for a in ordered_cands:
             if a.kind == "move":
@@ -557,17 +675,29 @@ class HybridDecisionEngine:
                         hit = True
                     elif c == 1:
                         pen += self.rep_penalty * 0.1
-                if is_idle_camp_shuttle(state, a):
-                    pen += IDLE_CAMP_SHUTTLE_PENALTY
+                shuttle_pen = idle_camp_shuttle_penalty(state, a)
+                if shuttle_pen > 0.0:
+                    pen += shuttle_pen
                 if is_unfavorable_bomb_trade(state, a):
                     pen += UNFAVORABLE_BOMB_TRADE_PENALTY
                     bad_bomb_set.add(a)
+                urgency_map[a] = compute_root_urgency_adjustment(state, a)
                 rep_cache[a] = (pen, hit)
             else:
+                urgency_map[a] = 0.0
                 rep_cache[a] = (0.0, False)
 
         from .mcts import compute_effective_contempt
         eff_contempt = compute_effective_contempt(self.contempt, root_scalar_val)
+        # 深度门控 Contempt：当战术搜索仅 <=2 层且无 MCTS 二阶段长线校验时，自动衰减和棋蔑视，杜绝浅层盲目拒和送困毙
+        if self.tactical_depth <= 2 and self.time_limit_ms < 350 and self.strategic_sims == 0:
+            eff_contempt *= 0.25
+        # 优势久攻不下动态增压：当客观胜率明确占优且连续无吃子步数持续攀升时，平滑提高和棋蔑视打破僵持
+        mcts_contempt = self.contempt
+        if root_scalar_val > 0.18 and state.quiet >= 15 and self.contempt > 0.0:
+            quiet_boost = min(0.22, ((state.quiet - 15) / 25.0) * 0.22)
+            eff_contempt = min(0.55, eff_contempt + quiet_boost)
+            mcts_contempt = min(0.55, self.contempt + quiet_boost)
         sel_flips = [a for a in ordered_cands if a.kind == "flip"]
         after_val_map = self._compute_afterstate_value_bonuses(
             state, nxt_cache, flip_cands=sel_flips, eff_contempt=eff_contempt
@@ -597,20 +727,54 @@ class HybridDecisionEngine:
         need_corridor = (self.strategic_sims > 0 or use_dual_stage_budget)
         win_margin = (self.tactical_corridor_margin + 0.25) if need_corridor else 0.25
 
-        max_d = max(1, self.tactical_depth)
-        start_d = 1 if self.time_limit_ms > 0 else max_d
+        # 纯明残局自适应加深（2v1/3v2 围杀与少子排雷收官）：暗子归零且可动子极少时，C++ 分支因子骤降，
+        # 自动把战术视野放宽至 d=5~7（零时限模式下加 65ms 安全上限，保证基线层必完且绝不卡顿）
+        base_d = max(1, self.tactical_depth)
+        max_d = base_d
+        if cs is not None and base_d >= 3 and state.remaining_hidden_count() == 0:
+            mobile_cnt = sum(
+                1 for pc in state.board.values()
+                if pc.revealed and pc.rank not in (Rank.LEI, Rank.QI)
+            )
+            if mobile_cnt <= 4:
+                max_d = max(base_d, 6)
+            elif mobile_cnt <= 6:
+                max_d = max(base_d, 5)
+            elif mobile_cnt <= 8 and len(ordered_cands) <= 16:
+                max_d = max(base_d, 4)
+
+        start_d = 1 if self.time_limit_ms > 0 else base_d
+        bonus_deadline_set = False
         val_map: Dict[Action, float] = {}
         exact_mask: Dict[Action, bool] = {}
         self.last_completed_depth = 0
         try:
             for d in range(start_d, max_d + 1):
+                if self.time_limit_ms == 0 and d > base_d and not bonus_deadline_set:
+                    bonus_deadline_set = True
+                    bonus_ms = 55.0
+                    self.engine.deadline = time.perf_counter() + bonus_ms / 1000.0
+                    if cs is not None:
+                        cs.set_deadline_ms(bonus_ms)
                 layer_vals: Dict[Action, float] = {}
                 layer_exact: Dict[Action, bool] = {}
                 layer_totals: Dict[Action, float] = {}
                 best_total_so_far = -math.inf
                 aborted = False
-                for idx, a in enumerate(ordered_cands):
-                    if self.time_limit_ms > 0 and time.perf_counter() >= self.engine.deadline:
+                if d >= 3 and self.time_limit_ms > 0 and moves and val_map:
+                    # 深层（d>=3）限时模式：100% 保留全部合法 move，翻棋仅复检 d-1 排序前 3 候选，确保中盘稳定穿透 d=3
+                    layer_cands: List[Action] = []
+                    kept_flips = 0
+                    for cand_a in ordered_cands:
+                        if cand_a.kind == "move":
+                            layer_cands.append(cand_a)
+                        elif kept_flips < 3:
+                            layer_cands.append(cand_a)
+                            kept_flips += 1
+                else:
+                    layer_cands = ordered_cands
+                for idx, a in enumerate(layer_cands):
+                    if math.isfinite(self.engine.deadline) and time.perf_counter() >= self.engine.deadline:
                         self.engine.stopped = True
                         if cs is not None:
                             cs.stopped = True
@@ -619,7 +783,8 @@ class HybridDecisionEngine:
                         break
 
                     r_pen, _ = rep_cache[a]
-                    adj_offset = prior_map.get(a, 0.0) + after_val_map.get(a, 0.0) - r_pen
+                    urg_a = urgency_map.get(a, 0.0)
+                    adj_offset = prior_map.get(a, 0.0) + after_val_map.get(a, 0.0) + urg_a - r_pen
                     use_window = (not exact_scores) and idx > 0 and best_total_so_far > -WIN_SCORE * 0.5
                     if use_window and best_total_so_far >= WIN_SCORE * 0.5:
                         alpha_needed = max(-float(WIN_SCORE), min(float(WIN_SCORE) - 0.5, best_total_so_far + r_pen - 0.5))
@@ -666,17 +831,25 @@ class HybridDecisionEngine:
                     layer_vals[a] = val
                     layer_exact[a] = is_exact_eval
                     soft_scale = 0.01 if abs(val) >= WIN_SCORE * 0.5 else 1.0
-                    tot_a = (val - r_pen) + soft_scale * (prior_map.get(a, 0.0) + after_val_map.get(a, 0.0))
+                    tot_a = (val - r_pen) + soft_scale * (prior_map.get(a, 0.0) + after_val_map.get(a, 0.0) + urg_a)
                     layer_totals[a] = tot_a
                     if is_exact_eval and tot_a > best_total_so_far:
                         best_total_so_far = tot_a
 
                 if not aborted or not val_map:
-                    val_map.update(layer_vals)
-                    exact_mask.update(layer_exact)
+                    if not aborted and len(layer_cands) < len(ordered_cands):
+                        ordered_cands = list(layer_cands)
+                        val_map = dict(layer_vals)
+                        exact_mask = dict(layer_exact)
+                    else:
+                        val_map.update(layer_vals)
+                        exact_mask.update(layer_exact)
                     self.last_completed_depth = d
                     if layer_totals and d < max_d:
                         ordered_cands.sort(key=lambda act: (1 if layer_exact.get(act) else 0, layer_totals.get(act, -math.inf)), reverse=True)
+                    # 已搜到明确必胜杀棋（迭代加深首次见杀即最短杀），立即早停省时
+                    if not aborted and d >= base_d and best_total_so_far >= WIN_SCORE * 0.5:
+                        break
                 if aborted:
                     break
         finally:
@@ -692,18 +865,18 @@ class HybridDecisionEngine:
         self.last_mcts_sims = 0
         self._last_mcts_stats = {}
         non_rep_tacs = [
-            val_map.get(a, 0.0) - rep_cache[a][0]
+            val_map.get(a, 0.0) - rep_cache[a][0] + (0.0 if abs(val_map.get(a, 0.0)) >= WIN_SCORE * 0.5 else urgency_map.get(a, 0.0))
             for a in ordered_cands
             if (not rep_cache[a][1]) and exact_mask.get(a, True)
         ]
-        if non_rep_tacs and need_corridor:
-            best_tac = max(non_rep_tacs)
+        best_tac: Optional[float] = max(non_rep_tacs) if non_rep_tacs else None
+        if best_tac is not None and need_corridor:
             if abs(best_tac) < WIN_SCORE * 0.5:
                 safe_corridor = {
                     a for a in ordered_cands
                     if (not rep_cache[a][1])
                     and exact_mask.get(a, True)
-                    and (val_map.get(a, 0.0) - rep_cache[a][0]) >= (best_tac - self.tactical_corridor_margin)
+                    and (val_map.get(a, 0.0) - rep_cache[a][0] + urgency_map.get(a, 0.0)) >= (best_tac - self.tactical_corridor_margin)
                 }
                 # 若走廊内存在正常非亏本自爆着法，剔除主动拿炸弹撞小子的着法进入 MCTS 战略重排
                 non_bomb_waste = safe_corridor - bad_bomb_set
@@ -713,7 +886,8 @@ class HybridDecisionEngine:
                     if self.strategic_sims > 0:
                         mcts_dl = (overall_deadline - 0.015) if overall_deadline is not None else None
                         strat_mcts_map = self._run_strategic_corridor_mcts(
-                            state, safe_corridor, history_counts, avoid, mcts_dl, self.strategic_sims
+                            state, safe_corridor, history_counts, avoid, mcts_dl, self.strategic_sims,
+                            contempt_override=mcts_contempt,
                         )
                     elif overall_deadline is not None:
                         rem_s = (overall_deadline - 0.015) - time.perf_counter()
@@ -721,7 +895,8 @@ class HybridDecisionEngine:
                             cap_sims = 800 if str(self.device).startswith("cuda") else 240
                             strat_mcts_map = self._run_strategic_corridor_mcts(
                                 state, safe_corridor, history_counts, avoid,
-                                overall_deadline - 0.015, cap_sims
+                                overall_deadline - 0.015, cap_sims,
+                                contempt_override=mcts_contempt,
                             )
 
         best_exact_tac = max(non_rep_tacs) if non_rep_tacs else None
@@ -740,7 +915,8 @@ class HybridDecisionEngine:
             total = (
                 val - r_pen
                 + soft_scale * (
-                    prior_map.get(a, 0.0)
+                    urgency_map.get(a, 0.0)
+                    + prior_map.get(a, 0.0)
                     + after_val_map.get(a, 0.0)
                     + strat_mcts_map.get(a, 0.0)
                 )
@@ -766,10 +942,88 @@ class HybridDecisionEngine:
             scored.append((a, total))
 
         scored.sort(key=lambda t: t[1], reverse=True)
+        self._last_corridor_ctx = {
+            "pkey": position_key(state),
+            "ply": int(state.ply),
+            "policy_probs": dict(policy_probs),
+            "prior_map": dict(prior_map),
+            "after_val_map": dict(after_val_map),
+            "urgency_map": dict(urgency_map),
+            "clamped_tac_map": dict(clamped_tac_map),
+            "exact_mask": dict(exact_mask),
+            "ordered_cands": list(ordered_cands),
+            "safe_corridor": (
+                {
+                    a for a in ordered_cands
+                    if (not rep_cache[a][1])
+                    and exact_mask.get(a, True)
+                    and best_exact_tac is not None
+                    and abs(best_exact_tac) < WIN_SCORE * 0.5
+                    and (val_map.get(a, 0.0) - rep_cache[a][0] + urgency_map.get(a, 0.0)) >= (best_tac - self.tactical_corridor_margin)
+                } - bad_bomb_set
+            ) if non_rep_tacs else set(),
+        }
         self.last_analysis = self._build_candidate_telemetry(
             scored[:6], policy_probs, clamped_tac_map, exact_mask
         )
         return scored
+
+    def ponder_mcts_slice(
+        self,
+        state: GameState,
+        sims_slice: int = 160,
+        history_counts: Optional[dict] = None,
+        avoid: Optional[Set] = None,
+    ) -> Optional[List[dict]]:
+        """在玩家思考空闲期增量扩展 MCTS 机会树（每次 sims_slice 模拟，decay=1.0 无损累加），
+        并将全部 1~2 层走子与翻牌结果后继子树实时推入 `tree_bank` 供玩家落子后 AI 瞬间继承。
+        """
+        if state.is_terminal():
+            return None
+        ctx = self._last_corridor_ctx
+        if ctx is not None and ctx.get("ply") == int(state.ply) and ctx.get("pkey") == position_key(state):
+            corridor = set(ctx.get("safe_corridor") or ())
+            if len(corridor) < 2:
+                corridor = set(ctx.get("ordered_cands", [])[:8])
+        else:
+            acts = state.legal_actions()
+            if len(acts) < 2:
+                return None
+            corridor = set(acts[:12])
+
+        if len(corridor) < 2:
+            return None
+
+        strat_mcts_map = self._run_strategic_corridor_mcts(
+            state, corridor, history_counts, avoid,
+            deadline=None, max_sims=max(16, int(sims_slice)),
+            reuse_decay=1.0,
+        )
+        if ctx is None or ctx.get("ply") != int(state.ply) or ctx.get("pkey") != position_key(state):
+            return None
+
+        clamped_tac_map = ctx["clamped_tac_map"]
+        prior_map = ctx["prior_map"]
+        after_val_map = ctx["after_val_map"]
+        urg_map = ctx.get("urgency_map") or {}
+        policy_probs = ctx["policy_probs"]
+        exact_mask = ctx["exact_mask"]
+        rescored: List[Tuple[Action, float]] = []
+        for a in ctx["ordered_cands"]:
+            tac_v = clamped_tac_map.get(a, 0.0)
+            soft_scale = 0.01 if abs(tac_v) >= WIN_SCORE * 0.5 else 1.0
+            tot = tac_v + soft_scale * (
+                urg_map.get(a, 0.0)
+                + prior_map.get(a, 0.0)
+                + after_val_map.get(a, 0.0)
+                + strat_mcts_map.get(a, 0.0)
+            )
+            rescored.append((a, tot))
+        rescored.sort(key=lambda t: t[1], reverse=True)
+        self.last_analysis = self._build_candidate_telemetry(
+            rescored[:6], policy_probs, clamped_tac_map, exact_mask
+        )
+        return self.last_analysis
 
     def _build_candidate_telemetry(
         self,

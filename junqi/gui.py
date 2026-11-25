@@ -399,6 +399,9 @@ class GuiApp:
         self.pos_seen = Counter([position_key(self.state)])   # 可观察局面计数（循环判和）
         # 新局清理跨局启发式与重置信念跟踪器；若旧后台线程仍在搜索则安全通知停止并换新缓存（防并发数据竞争）
         self._stop_background_ponder()
+        bank = getattr(self, "_shared_mcts_bank", None)
+        if bank is not None:
+            bank.clear()
         if self._katago_analyzer is not None:
             try:
                 self._katago_analyzer.reset()
@@ -442,6 +445,9 @@ class GuiApp:
         if self.busy or not self.history:
             return
         self._stop_background_ponder()
+        bank = getattr(self, "_shared_mcts_bank", None)
+        if bank is not None:
+            bank.clear()
         self.gen = getattr(self, "gen", 0) + 1
         while self.history:
             st, log_len = self.history.pop()
@@ -586,8 +592,10 @@ class GuiApp:
 
     def _active_model_path(self) -> str:
         from .ai import default_play_model_path
-        if self.ai_engine.get() == "p4_hybrid" and os.path.exists("models/v3_62ch_selfplay_best.pt"):
-            return "models/v3_62ch_selfplay_best.pt"
+        if self.ai_engine.get() == "p4_hybrid":
+            for cand in ("models/v3_1_62ch_micro_best.pt", "models/v3_62ch_selfplay_best.pt"):
+                if os.path.exists(cand):
+                    return cand
         return default_play_model_path()
 
     def _save_live_snapshot(self):
@@ -710,19 +718,25 @@ class GuiApp:
                 agent.engine.qsearch_depth = qdepth
         elif engine_type == "p4_hybrid":
             p4_depth = {1: 3, 2: 5, 3: 7, 4: 10}.get(diff_level, 5)
-            p4_mp = "models/v3_62ch_selfplay_best.pt" if os.path.exists("models/v3_62ch_selfplay_best.pt") else mp
+            p4_mp = next(
+                (p for p in ("models/v3_1_62ch_micro_best.pt", "models/v3_62ch_selfplay_best.pt")
+                 if os.path.exists(p)),
+                mp,
+            )
             if agent is None:
                 agent = HybridDecisionEngine(
                     model_path=p4_mp, k_worlds=k_worlds, candidate_k=12,
                     tactical_depth=p4_depth, time_limit_ms=budget_ms,
                     weights=self.weights, seed=seed
                 )
+                agent.set_shared_tree_bank(self._get_shared_mcts_bank())
                 cache[engine_type] = agent
             else:
                 agent.k_worlds = k_worlds
                 agent.tactical_depth = p4_depth
                 agent.time_limit_ms = budget_ms
                 agent.engine.qsearch_depth = qdepth
+                agent.set_shared_tree_bank(self._get_shared_mcts_bank())
         elif engine_type == "apk":
             apk_lvl = spec["apk_level"]
             apk_d = {1: 3, 2: 5, 3: 7, 4: 10}.get(diff_level, 5)
@@ -804,8 +818,16 @@ class GuiApp:
             return
         self._ponder_after_id = self.root.after(delay_ms, self._start_background_ponder)
 
+    def _get_shared_mcts_bank(self):
+        from .hybrid_engine import MCTSTreeBank
+        bank = getattr(self, "_shared_mcts_bank", None)
+        if bank is None:
+            bank = MCTSTreeBank(max_entries=160)
+            self._shared_mcts_bank = bank
+        return bank
+
     def _get_katago_analyzer(self):
-        """获取独立的后台 KataGo 实时推演实例（与前台 _agent_cache 物理隔离，杜绝并发数据竞争）。"""
+        """获取独立的后台 KataGo 实时推演实例（与前台 _agent_cache 物理隔离 C++ 搜索核，但通过线程安全 MCTSTreeBank 共享后台 Pondering 子树）。"""
         from .hybrid_engine import HybridDecisionEngine
         mp = self._active_model_path()
         analyzer = getattr(self, "_katago_analyzer", None)
@@ -815,8 +837,11 @@ class GuiApp:
                 tactical_depth=4, time_limit_ms=600,
                 weights=self.weights, seed=2026,
             )
+            analyzer.set_shared_tree_bank(self._get_shared_mcts_bank())
             self._katago_analyzer = analyzer
             self._katago_analyzer_mp = mp
+        else:
+            analyzer.set_shared_tree_bank(self._get_shared_mcts_bank())
         return analyzer
 
     def compute_katago_analysis(
@@ -952,6 +977,46 @@ class GuiApp:
                     )
                     if not stop_ev.is_set():
                         self.result_q.put(("katago", deep_res, gen_snap))
+                    # Wave 3：利用玩家思考时间持续增量扩展 MCTS 机会树（每片 160 sims ~30ms，点击瞬间即停），
+                    # 既实时刷新选点访问量，又将玩家落子/翻牌后的各分支子树预先存入 _shared_mcts_bank 供 AI 瞬间继承
+                    analyzer = self._get_katago_analyzer()
+                    max_slices = {1: 3, 2: 6, 3: 10, 4: 14}.get(diff_level, 6)
+                    for sl_idx in range(max_slices):
+                        if stop_ev.is_set():
+                            return
+                        updated = analyzer.ponder_mcts_slice(
+                            st_snap, sims_slice=160, history_counts=seen_snap, avoid=avoid_snap
+                        )
+                        if stop_ev.is_set() or not updated:
+                            return
+                        if (sl_idx + 1) % 2 == 0 or sl_idx == max_slices - 1:
+                            cands_p = []
+                            for item in updated[:5]:
+                                entry = dict(item)
+                                entry["label"] = self.format_public_action_short(st_snap, entry["action"])
+                                cands_p.append(entry)
+                            self.result_q.put(("katago", {
+                                "ply": st_snap.ply,
+                                "turn": st_snap.turn,
+                                "stage": "deep",
+                                "depth": int(getattr(analyzer, "last_completed_depth", 0) or analyzer.tactical_depth),
+                                "sims": int(getattr(analyzer, "last_mcts_sims", 0)),
+                                "candidates": cands_p,
+                            }, gen_snap))
+                elif engine_type == "p4_hybrid":
+                    # 即使玩家关闭视觉图层，P4 混合引擎仍静默利用玩家思考时间预热共享 MCTS 子树与置换表
+                    analyzer = self._get_katago_analyzer()
+                    self.compute_katago_analysis(
+                        st_snap, pos_seen=seen_snap, avoid=avoid_snap, fast=False, max_cands=5
+                    )
+                    max_slices = {1: 3, 2: 6, 3: 10, 4: 14}.get(diff_level, 6)
+                    for _ in range(max_slices):
+                        if stop_ev.is_set():
+                            return
+                        if not analyzer.ponder_mcts_slice(
+                            st_snap, sims_slice=160, history_counts=seen_snap, avoid=avoid_snap
+                        ):
+                            break
                 elif fg_eng is not None:
                     spec = DIFFICULTY_PRESETS.get(diff_level, DIFFICULTY_PRESETS[2])
                     ponder_ms = min(1200, max(400, int(spec.get("time_ms", 1000))))
@@ -1269,12 +1334,19 @@ class GuiApp:
         if self.state.turn != self.human_seat:
             return False
         ai_win, draw_pct, ai_loss, ai_exp = self._ai_situation_metrics()
+        from .analysis import describe_dead_draw_reason, is_dead_draw
+        is_struct_dead, struct_reason = (
+            is_dead_draw(self.state, ignore_quiet_limit=True)
+            if self.state.remaining_hidden_count() == 0 else (False, "")
+        )
         act_kind, self._ai_lost_streak = evaluate_ai_proactive_endgame(
             self.state.ply, self.state.quiet,
             ai_win, draw_pct, ai_loss, ai_exp,
             getattr(self, "_ai_lost_streak", 0),
             getattr(self, "_ai_draw_offered", False),
         )
+        if act_kind == "none" and is_struct_dead and not getattr(self, "_ai_draw_offered", False) and self.state.quiet >= 12:
+            act_kind = "offer_draw"
         if act_kind == "resign":
             self.state.winner = self.human_seat
             self.state.win_reason = "resign"
@@ -1285,14 +1357,16 @@ class GuiApp:
             return True
         if act_kind == "offer_draw":
             self._ai_draw_offered = True
-            agree = messagebox.askyesno(
-                "AI 提议和棋",
-                f"连续 {self.state.quiet} 手无吃子，AI 评估局势已入僵持死区（和棋率 {draw_pct:.1f}%）。\n是否同意握手言和？",
-            )
+            if is_struct_dead:
+                reason_cn = describe_dead_draw_reason(struct_reason)
+                prompt_msg = f"局面已进入理论死和（{reason_cn}）。\n继续对局无法分出胜负，是否同意握手言和？"
+            else:
+                prompt_msg = f"连续 {self.state.quiet} 手无吃子，AI 评估局势已入僵持死区（和棋率 {draw_pct:.1f}%）。\n是否同意握手言和？"
+            agree = messagebox.askyesno("AI 提议和棋", prompt_msg)
             if agree:
                 self.state.winner = -1
                 self.state.win_reason = "draw_agreement"
-                self.log("draw", f"AI 提议和棋（和率 {draw_pct:.1f}%），你同意握手言和。")
+                self.log("draw", f"AI 提议和棋（{describe_dead_draw_reason(struct_reason) if is_struct_dead else f'和率 {draw_pct:.1f}%'}），你同意握手言和。")
                 self.save_record()
                 self.refresh()
                 return True
@@ -1311,8 +1385,16 @@ class GuiApp:
                 messagebox.showinfo("提示", "请在你的行动回合提出求和！")
             return False
 
-        ai_win_pct, draw_pct, ai_loss_pct, ai_exp = self._ai_situation_metrics()
-        accepted, msg = decide_draw_offer(ai_win_pct, draw_pct, ai_loss_pct, ai_exp)
+        from .analysis import describe_dead_draw_reason, is_dead_draw
+        is_struct_dead, struct_reason = (
+            is_dead_draw(self.state, ignore_quiet_limit=True)
+            if self.state.remaining_hidden_count() == 0 else (False, "")
+        )
+        if is_struct_dead:
+            accepted, msg = True, f"局面已满足理论死和条件（{describe_dead_draw_reason(struct_reason)}），AI 同意和棋"
+        else:
+            ai_win_pct, draw_pct, ai_loss_pct, ai_exp = self._ai_situation_metrics()
+            accepted, msg = decide_draw_offer(ai_win_pct, draw_pct, ai_loss_pct, ai_exp)
         if accepted:
             self.state.winner = -1
             self.state.win_reason = "draw_agreement"
