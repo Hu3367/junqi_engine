@@ -20,6 +20,183 @@
 > sha256 可复现），探针/重锚/审计脚本的默认路径都已迁移。
 > 详见第二十四批（根因与修复）与第二十五批（泄漏、认输、上限、稳健性）。
 
+## [2026-11-25] 第四十六批 — 实战复盘五大根因专项根治：中盘搜索提速、去重围杀消除守营强迫症、主动拆弹护主与反逛街纪律（P1/P4）
+
+阶段归属：**`P1 专家搜索提速与评估函数校准 + P4 混合引擎深层翻棋收敛与实战复盘回归`**（Python 与 C++ 双端逐位一致 `< 1e-11`，纯公共态 `world=None` 零暗子泄漏，零 RL 中间奖励，受保护模型检查点零改动）。
+
+### 一、中盘搜索 `2×~3.5×` 提速与根除 `d=1/d=2` 视界塌陷（`junqi/search.py`、`src_cpp/src/expert_qsearch.cpp`、`src_cpp/src/expert_search.cpp`、`junqi/hybrid_engine.py`）
+
+针对 `game_20261125_2021_02_p4hybrid_vs_expert.json` 中盘 `d=2/d=3` 因 `qnodes` 爆炸至 `60k~170k` 导致 `380ms` 预算反复截断在 `d=1/d=2`（Ply 28/33/39/46/50/64 集体漏算）：
+1. **`_qsearch` 非吃子进营避险前两层门控（`qply <= 1`）**：保留前 2 层 QSearch 对受直接致命威胁大子及刚交火（`quiet<=1`）中小子的退营避险，杜绝深层 16 层交火树中的静步避险组合爆炸（Python QTT 同步混入 `allow_retreat` 哈希位保证零串表）。
+2. **`chance_flip_` 静步前瞻精选、缓存与分层展开**：
+   - `need_ply2_quiet`（`ply_depth==1, depth>=2`）由遍历全部 30~50 条空走静步精选为 4 类高价值战术静步（进空营、营外大子靠空营中继、工兵贴敌雷/旗、腾营救主），并传入 fail-hard 界 `-best_qm` 触发立即 stand-pat 截断；
+   - C++ `ExpertSearch` 新增同节点单槽 `null_b` 纯缓存（相邻翻棋零重复算 `null_b`，零数值偏差）；
+   - 深层叶几率节点（`ply_depth>=2` 或 `ply_depth>=1 && depth<=1`）收敛至 `flip_qdepth=1`；
+   - 根层 `d>=3` 超过 8 项身份时按 `STAR1_IMPORTANCE` 分层展开（Top-8 高危主力/炸弹全深 `d-1`，长尾小子搜 `d-2` 仍保留完整 1-ply 战术应对 + QSearch；**当 `depth==3` 且翻棋格紧邻空行营时自动解除分层**，消除长尾 `d-2=1` 只算对手 ply-1 进营、漏算己方 ply-2 进营的 `-6.0` 分偶数层截断偏差，`b46_02` Ply 15 翻 `(2,2)` 由 `-31.28` 恢复至无偏 `-25.36`）。
+3. **`HybridDecisionEngine` 深层翻棋收敛**：常规含走子局面根翻棋上限由 `6+2` 收敛至 `4+1`，且 `d>=3` 限时复检仅保留 100% 合法走子 + `d-1` 排名前 3 翻棋（同步替换整层 `val_map/exact_mask` 防止浅层残留分跨层混比）。
+4. **实测提速**：`game_02` 7 个关键中盘局面（Ply 28/33/39/46/50/60/64）全套 `d=1..3` 耗时由原 `225~466ms` 降至 **`107~224ms`**，全面稳定穿透 `d=3`。
+
+### 二、按目标去重根治“三营养肥一连长不吃”与守营强迫症（`junqi/eval_expert.py`、`src_cpp/src/eval_expert.cpp`、`junqi/config.py`、`src_cpp/include/eval_expert.h`）
+
+1. **按被攻目标去重（消除多营叠刷“养肥不吃”反噬）**：
+   - 诊断发现 Ply 28 红方三营围住 1 枚 `蓝连长 (24)` 时，旧估值叠算了 `3×camp_siege (+9.0)` + `3×attack_camp (+14.4)` = **`+23.4` 假分**，叠加行营差价导致吃掉自由 `蓝连长` 反而静态倒扣 `-13.4` 分；
+   - 改为 `camp_siege` 按 60 位被围敌子掩码去重（同 1 敌子仅计 1 次），`attack/attack_camp/threat` 改为按受害格位 `0..59` 规范序取最大威胁（1 枚敌子只能被吃 1 次，同时自然奖励单子双抽叉攻）。
+2. **行营权重平滑校准与修复 `lock_hidden` 翻开倒扣 bug**：单营基础由 `camp_occ+5.0` 调至 `camp_occ+2.0`，中营枢纽由 `0.85` 调至 `0.55`，邻营暗子/友军由 `0.06/0.16` 调至 `0.04/0.10`，默认 `camp_matrix_weight` 由 `12.0` 平滑至 `6.0`（保留 `k=2 -> factor=1.0` 契约与 `camp_occ=10.0` 默认值）；同时修复边营支点 `lock_hidden` 仅计未翻暗子导致翻出己方作战子反而倒扣 `-1.0` 分的反激励 bug（改为 `lock_ctrl` 同时计入零漏口暗子与己方明作战子，零人为翻棋偏好偏置）。
+
+### 三、明炸弹活性威慑与营外司/军暴露惩罚（`junqi/eval_expert.py`、`src_cpp/src/eval_expert.cpp`）
+
+- 百元分制（`not use_dynamic_bomb`）下：已翻明炸弹按敌是否存活司/军/师赋予 `+12.0/+5.0` 活性威慑分（营内炸弹掩体同步由 `16/10` 回调至 `6/4`，确保驻营明炸弹总值 `< 军长 112` 不抑制炸军长）；敌有明炸弹在盘时，己方暴露在营外的司令/军长额外扣 `-10.0/-7.0`；
+- 效果：用冗余工兵/旅/连主动拆掉暴露敌炸弹净赚 `+21~+45` 分（Ply 50 `红旅(6,4)->(6,3)`、Ply 64 `红工(7,3)->(6,4)` 立即拆弹护主），同时己方炸弹撞小子净亏扩大至 `-28~-62` 分，炸弹纪律仍保持 `JBS-L1 100.0` 满分。
+
+### 四、反无章法逛街、PVS 根界修复与残局早破阵（`junqi/search.py`、`junqi/eval_expert.py`、`src_cpp/src/eval_expert.cpp`）
+
+1. **`ExpertSearchEngine.search` 根纪律补齐与双缺陷修复**：
+   - 接入 `compute_root_urgency_adjustment`（新增规则 5：中盘 `hidden>=12` 弱子排/连/营无吃子/非逃命/非靠营/非构威胁拆弹的营外道路闲走扣 `-5.0`；新增规则 2 立即入空营 `+2.0/+1.0` 子博弈完美性时效微调）；
+   - 修复既有根 PVS 漏洞：非精确搜索下 fail-low 走法（`bounded=True`）绝不得凭 `-0.5` 战术偏好伪战胜当前最佳翻棋，并针对正时效加分与 `-0.5` 偏好动态放宽 `s_alpha`；强制杀棋区间（`|score| >= WIN_SCORE * 0.5`）`soft_scale` 严格置 `0.0`，杜绝入营微调覆盖一步扛旗；
+   - 扩展 `is_idle_camp_shuttle` / `idle_camp_shuttle_penalty` 覆盖纯明残局（`hidden==0`）：放行拉近与最近敌子/敌雷/敌旗距离的前进跨营，对原地后撤/横跳空窜（如 Ply 234 `(7,1)->(8,2)`）施加 `-8.0` 惩罚。
+2. **敌旗暴露后提前激活工兵破阵**：`eval_expert` Section 6.05 Part B 在 `hidden<=24` 且敌旗已暴露时按 `0.60` 权重提前激活工兵排雷/护航引导（`hidden==0` 仍保持 `1.0` 满权不变，双端逐位一致）。
+
+### 五、量化验收与回归证据
+
+- **实战复盘临床回归（`tests/test_game02_clinical_fixes.py`，新增 7 项）**：Ply 28 & 46（`p4_hybrid 380ms`）稳定穿透 `d=3` 并果断吃掉 `(2,2)` 蓝连长；Ply 33（`expert 380ms`）`d=3` 不再送蓝旅长；Ply 39（`expert 380ms`）`d=3` 彻底消除蓝连长 `(4,1)` 出营逛街；Ply 50 & 64（`expert 380ms`）`d=3` 果断拆掉暴露蓝炸弹护住红军长；零漏口 `lock_ctrl` 不再倒扣 `-1.0` 且空营旁翻棋 `d=3` 双端逐位无偏（`< 1e-9`）；
+- **全量核心测试**：18 个核心测试文件 **`124/124` 通过** + `tests/test_p4_cpp_search.py` **`12/12` 通过**（全深度 Python/C++ 逐位一致 `< 1e-9`），合计 **`136/136`（100%）**；
+- **`JBS-L1`（36 题）**：`p4_hybrid = 93.47`（平均遗憾 `0.00`，白吃/炸弹/破循环三项 `100.0`）、`expert3 = 92.08`（`0.5s`）；
+- **破阵微战区复核（`p4hybrid3 vs expert2`，各 10 局）**：`sapper_escort = 8W/2D/0L (80%)`、`encirclement_2v1 = 5W/5D/0L`、`simplify_3v2 = 3W/7D/0L`（全程 `0` 负）。
+
+## [2026-11-25] 第四十五批 — V3.2 破和去噪全链路前置接口打通（P1/P2/P3/P4）
+
+阶段归属：**`P1 护雷守军驱离封板 + P2/P3 全 7 轨微战区与和棋尾段 Policy 截断/不对称破和采样 + P4 真死和提前终止与 GUI 死和判据明示`**（纯公共态 `world=None` 零暗子泄漏、零 RL 中间奖励、受保护检查点零改动）。
+
+### 一、P1 双端护雷守军驱离压迫与工兵安全通道封板（`junqi/eval_expert.py`、`src_cpp/src/eval_expert.cpp`）
+
+- 在纯明残局（`hidden == 0`）工兵护航势能中，Python 与 C++ 逐位一致（残差 `< 1e-11`）补齐：
+  1. **护雷/护旗敌方守军清障与强子定向驱离**：统计贴靠敌明雷/明旗的敌方作战守军数（`max(0, 3 - guard_cnt) * 2.2`），并对最强守军奖励我方最高可压制/可强兑重兵逼近施压（`max(0, 8 - min_c) * 0.70`）；
+  2. **工兵无阻直达安全通道**：检测己方明工兵沿公路/直线铁路是否直瞄敌明雷/明旗，未受敌方火力覆盖时赋予 `+5.5` 安全排雷/扛旗通道势能（受覆盖时 `+1.5`）。
+
+### 二、全 7 轨微战区扩展与训练管线打通（`junqi/micro_sandbox.py`、`junqi/p2_dual_distill.py`、`junqi/train_rl.py`）
+
+- 新增 `_gen_sapper_escort`（`sapper_escort` 赛道，严格 50 子守恒与双旗在盘，专练“重兵驱离护雷守军 + 工兵排雷拔旗”），与 `encirclement_2v1`、`simplify_3v2` 共同组成 `BREAKTHROUGH_TRACKS`；
+- 将全部 7 条微战区赛道（`ALL_MICRO_TRACKS`）统一接入 `label_teacher`（`generate_micro_teacher_positions`）与 `train_rl`（`--micro-prob`），同时保持原 `MICRO_TRACKS`（4 轨）不变以确保历史 `JBS-L2` 评测完全向后兼容。
+
+### 三、P3 破和去噪机制与 P4 真死和提前终止（`junqi/train_rl.py`、`junqi/selfplay.py`、`junqi/analysis.py`、`junqi/gui.py`、`junqi/__main__.py`）
+
+1. **和棋局尾段 Policy 截断（`--draw-policy-max-quiet`，默认 `20`）**：和棋局中仅保留 `quiet < draw_policy_max_quiet` 的有效博弈步进入 `policy_buckets`，丢弃后半段无效营间互倒步（`value_buckets` 仍保留 `quiet < 60` 的客观 `0.0` 终局样本防乐观偏差），每轮打印 `和棋尾段Policy滤除` 计数。
+2. **不对称破和算力采样（`--asym-prob`，默认 `0.0`，建议 `0.25`）**：对按概率选中的 `mirror/best` 对局，主训练侧采用更高模拟数（`max(focal_sims, 1.5*sims)`）与增强 `Contempt`（`+0.12`，上限 `0.45`）对抗轻量防守侧（`max(32, sims//2)`、`contempt=0.0`），且**仅采集主侧高模拟 Policy、严格禁止写入 Value 池**，在零 Value 偏差前提下高频生成真实残局破阵胜局策略样本。
+3. **严格结构真死和提前终止（`early_dead_draw=True`，`dead_draw_min_quiet=16`，回滚开关 `--no-early-dead-draw`）**：在 `selfplay.play_game` 与 `train_rl.play_selfplay_game` 中，当 `hidden == 0` 且 `quiet >= 16` 且满足严格结构死锁 `is_dead_draw(st, ignore_quiet_limit=True)` 时直接以 `reason="dead_draw"` 收局，省去无意义的 50~100 步空转。
+4. **GUI 理论死和原因明示（`junqi/analysis.py::describe_dead_draw_reason`、`junqi/gui.py`）**：进入结构性理论死和时，AI 主动提和与回应玩家求和均直接展示清晰中文死和判据（如双无工兵物理隔断、单子追击无法困毙驻营孤子等）。
+
+### 四、验收证据（`tests/test_p3_p4_draw_mitigation_pipeline.py`、`reports/jbs_v3_1_pre_v3_2_l1.json`）
+
+- 新增 `tests/test_p3_p4_draw_mitigation_pipeline.py`（5 项单测），连同既有双端等价、围杀、门控与 GUI 回归套件共 **87 项核心单元测试 100% 通过**；
+- `JBS-L1` 36 题复验：`p4_hybrid = 93.47`、`expert3 = 92.50`（平均遗憾双双 **`0.00`**）。
+
+## [2026-11-25] 第四十四批 — `2v1 / 3v2` 残局多打少围杀势能 + 兑子降维修复 + 极简残局自适应深算与 `quiet` 动态增压 Contempt（P1/P4）
+
+阶段归属：**`P1 残局围杀估值与死和判据修复 + P4 极简残局自适应深算与微战区赛道扩展`**（Python 与 C++ 逐位一致 `< 1e-11`，纯公共态零暗子泄漏、零 RL 中间奖励）。
+
+### 一、理论摸底与 `is_dead_draw` 可降维残局盲区修复（`junqi/analysis.py`、`src_cpp/src/eval_expert.cpp`）
+
+1. **`12×5` 真实棋盘精确逆推分析（Retrograde Analysis）**：
+   - 全盘遍历 `185,136`（仅双旗）/ `166,320`（含护旗雷）状态实证：`2v1`（2 枚同等以上子力对 1 枚敌子）一旦压缩进半场围杀网，**95% 必杀在 `DTM <= 7` 半回合内完成（最大 `9` 半回合）**；这也是此前固定 `d=3` 引擎在 `2v1` 里仅赢 `20%~25%` 的核心视野瓶颈。
+2. **修复 `is_dead_draw` / `is_dead_draw_cpp` 漏计同级强兑子力缺陷**：
+   - 原实现仅统计 `p.rank > max_rank_opp`，导致诸如 **`司+旅+旅`（3 枚 `>= 旅`）对 `双营旅+旅`** 这类可先强兑 `旅×旅` 降维成 `2v1` 围杀的胜势残局被误判为死和 `0.0`；
+   - 改为同步计入可强兑/压制子数 `reducible = count(ZHA or rank >= opp_max)`，仅当 `reducible < len(opp_combat) + 1` 且无多枚严格压制大子时才判死和。
+
+### 二、双端残局合围困毙、兑子简化与工兵排雷护航势能（`junqi/eval_expert.py`、`src_cpp/src/eval_expert.cpp`）
+
+在纯明残局（`hidden_total == 0`）下以 Python/C++ 逐位一致方式接入（开中局零耗时开销）：
+1. **`(m+1) vs m` 主动兑子降维激励**：当己方拥有 `>= m + 1` 枚可压制/强兑子力对阵敌方 `m <= 3` 枚作战子时，按 `m = 3/2/1` 赋予 `+4.0 / +12.0 / +26.0` 递增势能，使 `3v2` 主动同级兑子化归 `2v1` 获得 `+14.0` 净增益，彻底根除“怕丢营分拒绝简化”的僵持毛病；
+2. **双猎手围杀与逃逸格剥夺**：选取己方拥有 `>= 2` 枚同等以上猎手的最高阶敌方目标子，联合计分：① 最近 2 枚猎手曼哈顿距离之和收敛（治“一追一躺”）；② 抢占目标所在半场中心行营 `(3,2)/(8,2)`（`+7.0`）；③ 穿透目标子计算猎手铁路+公路火力网并统计目标剩余安全空营/空地逃逸权重（最高 `+16.8`）；
+3. **工兵排雷与重兵护航势能**：己方存活明工兵且敌方尚存明雷/明旗时，连续奖励工兵与最强非工兵重兵向敌雷/敌旗簇协同前压。
+
+### 三、极简残局自适应加深、`quiet` 感知 Contempt 与新增围杀微战区（`junqi/hybrid_engine.py`、`junqi/micro_sandbox.py`）
+
+1. **纯明残局自适应加深（`base_d >= 3`）**：当 `hidden == 0` 且 C++ 搜索启用时，按盘面总作战子数 `<= 4 / <= 6 / <= 8` 自动深化至 `d = 6 / 5 / 4`（零时限模式加 `55ms` 附加层上限，且首次见必杀立即早停），显式保留 `base_d <= 2` 轻档行为不变。
+2. **`quiet` 感知动态增压 `Contempt`**：当客观标量胜率 `> +0.18` 且 `state.quiet >= 15` 久攻不下时，在后继态与安全走廊 MCTS 中平滑抬升 `contempt`（最多 `+0.22`，上限 `0.55`）。
+3. **微战区扩展**：[micro_sandbox.py](file:///e:/Local%20code/军棋/junqi_engine/junqi/micro_sandbox.py) 新增 `encirclement_2v1` 与 `simplify_3v2` 两条严格 50 子守恒围杀赛道（保持原 `MICRO_TRACKS` 4 轨道向后兼容）。
+
+### 四、前后量化对比与回归验证（`reports/jbs_v3_1_encirclement_l1.json`、`reports/gate_v3_1_p4hybrid3_encirclement_mid100.json`、`tests/test_p1_p4_endgame_encirclement.py`）
+
+- **围杀专项赛道（各 20 局，防守方为同步升级变强后的 `expert2`）**：
+  - `encirclement_2v1`：`p4hybrid3` 胜率由 **`25.0% (5W/15D)` 跃升至 `80.0% (16W/4D)`**（和率 `-55.0pp`）；
+  - `simplify_3v2`：`p4hybrid3` 胜率由 **`10.0% (2W/18D)` 飙升至 `60.0% (12W/8D)`（`6.0×`）**，和率由 `90.0%` 降至 `40.0%`，重复和棋 `4 -> 0`；`p4_hybrid(250ms)` 胜率由 `35.0%` 升至 `45.0%`（重复和棋 `4 -> 0`）。
+- **`JBS-L1` 六维标准题库（36 题，刷新全项目历史最高分）**：
+  - `p4_hybrid(v3_1_62ch_micro_best.pt, 500ms)`：**`92.64 -> 93.47`**（平均遗憾 **`0.00`**，主力避险 **`80.8 -> 85.8`**）；
+  - `expert3`：**`89.72 -> 92.50`（`+2.78`）**，Top-1 `83.3% -> 86.1%`，恶手率 `5.6% -> 2.8%`，平均遗憾 **`0.00`**。
+- **全盘中盘 100 局同种子实战门控（`p4hybrid3 vs expert2`，`seeds 50000..50049`）**：
+  - 总战绩 **`25W/72D/3L (0.6100)`，`SPRT=accept_h1`，配对 `Δ` 检验 `t = +6.076`（优于原 `+5.30`）**；其中**困毙围杀胜局由 `9` 增至 `13`（`+44.4%`）**、重复和棋 `3 -> 2`、和棋局中位优势分差由 `203.8` 收敛至 `143.7`（同时因基准 `expert2` 共享新版估值防守增强，拔旗胜由 `18` 变为 `12`）。
+- **回归测试**：新增 `tests/test_p1_p4_endgame_encirclement.py`（5 项单测），连同既有 P1/P4 核心套件共 **56 项测试 100% 通过**。
+
+## [2026-11-25] 第四十三批 — 双端非线性残局棋理 + `Rank.ZHA` 假死和根治 + 跨回合随机 MCTS 子树复用与 GUI Pondering 上线（P1/P4）
+
+阶段归属：**`P1 传统搜索与专家估值非线性增强 + P4 混合决策引擎跨回合子树继承与人机后台思考`**（Python 与 C++ 双端逐位一致，残差 `< 1e-11`，100% 纯公共态 `world=None` 零暗子泄漏，受保护模型检查点零改动）。
+
+### 一、`is_dead_draw` 历史级漏洞根治与三大双端非线性棋理落地（`junqi/analysis.py`、`junqi/eval_expert.py`、`src_cpp/src/eval_expert.cpp`、`junqi/search.py`）
+
+1. **修复 `is_dead_draw` / `is_dead_draw_cpp` 中 `Rank.ZHA(20) > Rank.SI(13)` 枚举比较漏洞与过早归零断崖**：
+   - *根因*：`Rank` 枚举中 `ZHA = 20` 大于 `SI = 13`，原 `max_rank_my / my_dominating` 未过滤 `Rank.ZHA`，导致任何持有炸弹的一方被误判为拥有可吃死敌司令的 20 阶无敌大子，再叠加不等子全驻营无条件判和（`0.0`），使得无工兵司令/炸弹残局（如 `BD_06`、`CE_01`、`CE_02`、`bomb_commander_duel`）在胜招与败招上全部塌缩为 `0.0`；
+   - *修复*：双端同步在 `max_rank_*` 与 `*_dominating` 中排除 `Rank.ZHA`，并对不等子全驻营/`1v1` 僵持增设 `len >= 2` 与僵持步数门槛（`quiet >= 12 or ply >= 120`），彻底恢复残局交火期真实估值梯度。
+2. **Python + C++ 逐位一致补齐三项纯公共态非线性棋理（`evaluate_expert` / `eval_expert_cpp`）**：
+   - **唯一工兵火种溢价**：当敌方尚存地雷且己方仅存最后 1 枚工兵（`my_gong == 1 and opp_lei > 0`）时赋予 `+18.0` 胜机保留溢价；
+   - **高阶主帅与炸弹入营掩体溢价**：敌存炸弹时己方司令驻营 `+10.0`、敌存炸弹或司令时己方军长驻营 `+6.0`、己方炸弹驻营按敌存司/军赋予 `+16.0 / +10.0` 不可侵犯核威慑溢价；
+   - **营外主帅死棺重罚与零空营暴露折价**：营外 `0` 合法移动的司令/军长分别施加 `-28.0 / -20.0` 被困惩罚，邻格无空行营缓冲时施加 `-5.0 / -3.5` 暴露折价；
+   - 同步将双端 `_qsearch` 局部 delta 剪枝裕量由 `50.0` 放宽至 `75.0`，并在纯 Python `SearchEngine._qsearch` 的 `QTT` 哈希键中混入 `(state.quiet, state.ply)`，消除跨 `quiet/ply` 阈值串表，确保 `test_p4_cpp_eval_expert.py`、`test_p4_cpp_qsearch.py` 与 `test_p4_cpp_search.py` 全深度 `<= 1e-9` 逐位一致。
+3. **根节点子博弈完美性时效微调（`compute_root_urgency_adjustment`）**：
+   - 在不触碰强制杀棋排序（`|val| >= WIN_SCORE * 0.5` 自动 `0.01×` 衰减）的前提下，解决固定深度无时间折现（`γ=1`）导致的“第 1 步入营/腾营救主 vs 先走闲棋第 3 步才入营”平局盲区：低阶守营子腾空受困司/军邻接行营 `+16.0`（其余闲步 `-4.0`）、受一步直瞄主力直入空营 `+6.5`、无友军接防下守营弱子弃营资敌 `-18.5`、封堵仍有暗子时“先出营踏空、下步缩回营”绕过 `is_idle_camp_shuttle` 的伪机动漏洞 `-9.5`。
+
+### 二、深度门控 Contempt、跨回合随机 MCTS 子树继承与 GUI 后台 Pondering（`junqi/mcts.py`、`junqi/hybrid_engine.py`、`junqi/gui.py`、`junqi/selfplay.py`）
+
+1. **深度门控 `Contempt` 与 `p4hybrid` 默认深度对齐**：
+   - 将 `make_strategy("p4hybrid")` 默认战术深度对齐至 GUI 同档 `d=3`（保留 `p4hybrid2` 显式选 `d=2`），并在 `HybridDecisionEngine` 中对 `tactical_depth <= 2` 且无二阶段 MCTS 校验的快速模式自动施加 `0.25×` Contempt 衰减，杜绝浅层视野盲目拒和。
+2. **跨回合随机博弈子树复用（`MCTSTreeBank` + `MCTSNode.clone_subtree`）**：
+   - 支持 `MCTS.search(..., reuse_root=None)` 无损热启动（自动剥离旧根节点 Dirichlet 探索噪声、重归一化先验并继承子树累积访问量与价值）；
+   - `HybridDecisionEngine` 内置线程安全 LRU `MCTSTreeBank`，在每次战略搜索或后台思考切片后将根、1 层后继与 2 层后继（同时覆盖确定性 `move` 边与随机翻牌机会节点 `outcomes[(color, rank)]` 全部分支）按 `(position_key(state), state.ply)` 索引入库，对手走子或翻出任意明子后 AI 回合零损耗瞬间命中继承。
+3. **GUI 玩家回合非阻塞增量 Pondering（`junqi/gui.py`）**：
+   - 玩家思考期间后台工作线程在完成快扫与精算两波 KataGo 候选刷新后，无缝转入 `160 sims/片` 的 Wave-3 增量 MCTS Pondering，实时刷新棋盘 `#1~#5` 胜率/访问量图层并将推演树同步注入与对局 AI 共享的 `_shared_mcts_bank`；玩家点击落子时通过 `_katago_stop_evt` 在 `<35ms` 内平滑让出算力。
+
+### 三、量化基准与回归测试证据（`reports/jbs_v3_1_p1p4_upgraded_all.json`、`tests/test_p1_p4_nonlinear_and_ponder.py`）
+
+- **`JBS-L1` 六维标准题库（36 题，题库零改动）**：
+  - `p4_hybrid(v3_1_62ch_micro_best.pt, 500ms)`：总分由 **`88.33` 跃升至 `92.64`（`+4.31` 分）**，Top-1 命中率 **`80.6% -> 88.9%`（`32/36`）**，恶手率由 **`8.3%` 骤降至 `2.8%`（仅 `1/36`）**，平均遗憾由 `1.49` 降至 **`0.38`（`-74.5%`）**；六维中 **白吃扑杀 `100.0`、炸弹纪律 `100.0`（`+16.7`）、优势破循环 `100.0`** 三项满分，**主力避险与腾营救主由 `63.3` 跃升至 `80.8`（`+17.5`）**；
+  - `expert3`：总分同步由 **`85.00` 升至 `89.72`（`+4.72` 分）**，Top-1 **`75.0% -> 83.3%`**，平均遗憾 **`0.00`**。
+- **`JBS-L2` 48 局原生 `12×5` 微战区接力赛（对阵同步升级变强的 `expert2`，`350ms`）**：
+  - `p4_hybrid` 打出 **`20 胜 / 19 和 / 9 负`（综合得分率 `61.46%`，决胜局胜率 `68.97%`，`Elo +81.1`，`paired_z = 3.11, p = 0.0018`，`paired_Δ = +123.96`）**，**四大轨道 100% 净胜**（`half_board_brawl` `70.8%`、`open_endgame_sprint` `62.5%`、`bomb_commander_duel` 打破历史全和僵局以 **`2W/10D/0L = 58.3%`** 零败赢棋、`fortress_breaker` `54.2%` 且执优破阵转化率 **`100.0%`**），每百步往复踱步率进一步压降至 **`7.95`**（对照 `expert2` 为 `42.78`），平均赢棋收官缩短至 **`29.9` 手**。
+- **回归测试**：新增 `tests/test_p1_p4_nonlinear_and_ponder.py`（5 项单测）并跑通双端估值/QSearch/`d=3` Star1 搜索逐位等价与 GUI 无泄漏套件共 **53 项核心回归测试 100% 通过**。
+
+## [2026-11-25] 第四十二批 — V3.1「微战区自适应深搜蒸馏 + 动态 Contempt 焦点自博弈 + JBS 三重门控」8 小时全链路演进收官（P2/P3/P4）
+
+阶段归属：**`P2 微战区深搜蒸馏 + P3 高密度微战区强化自博弈 + P4 JBS 六维雷达与 480+100 局跨代门控验收`**（100% 纯公共态 `world=None` 零暗子泄漏、零中间奖励、6 个历史保护检查点 SHA-256 逐位未变）。
+
+### 一、离线教师打标保真度修复与双头协同蒸馏（`junqi/search.py`、`datasets/p2_teacher_v4_micro_62ch`、`models/v3_1_62ch_micro_distill.pt`）
+
+1. **修复 `ExpertSearchEngine.search` 在 `exact_root_scores=True` 下超时覆盖低层完整根分的缺陷（`junqi/search.py`）**：
+   - *根因*：离线打标开启 `exact_root_scores=True` 时，若迭代加深已完成 `d=3` 全合法动作打分、但在推进 `d=4` 中途触发时间预算截止，旧逻辑会用残缺的 `d=4` 局部字典覆盖完整的 `d=3` `root_scores` 并标记 `degraded=True`（实测降级率约 `20%`）；
+   - *修复*：当 `exact_root_scores=True` 且上一层已产出完整 `self.stats.root_scores` 时，中途超时直接安全回退保留上一完成层的全量精确分值。
+2. **`42,000` 混合微战区自适应深搜教师集与双头蒸馏**：
+   - 生成 `datasets/p2_teacher_v4_micro_62ch`（`train=37,000, val=5,000`，`50%` 实战去重局面 + `50%` 原生 `12×5` 四大微战区自适应深搜 `d=4->8`），**`degraded_count = 1/37000 (0.00%)`**；
+   - 热启动自 `models/v3_62ch_selfplay_best.pt` 蒸馏产出 `models/v3_1_62ch_micro_distill.pt`：混合验证集 `teacher_KL` 下降 **`57.9%`（`0.9255 -> 0.3898`）**，`teacher_top1` 升至 **`34.9%`（`+10.1pp`）**，独立留出 `p1_v6_62ch/test` Value 健康度 **`bal_acc=0.4802, MAE=0.4968, AUC=0.8008, collapse=False`**；在 48 局微战区接力赛中首战即以 **`21W/22D/5L = 66.67%`（`Elo +120.4, SPRT=accept_h1`）** 击败上代冠军。
+
+### 二、30 轮两段式「高密度微战区 → 全盘衔接精炼」联盟自博弈（`models_p3_v5_micro_62ch/`）
+
+1. **第一波微战区强化（`Ep 01 -> 20`）与中途 JBS 决策门**：
+   - 以 `micro_prob=0.55, contempt=0.14, sims=180/focal=380@0.30, diverse_hard` 采样，中途 `Ep 20` 在 64 局微战区接力赛对阵上代冠军打出 **`25W/33D/6L = 64.84%`（`Elo +106.3, paired_z=4.72, SPRT=accept_h1`）**，其中 `fortress_breaker` 优势转化率 **`75.0% vs 12.5%`**，`bomb_commander_duel` 飙升至 **`6W/10D/0L`**，往复踱步率削减 `44.4%`；
+   - 按中途 JBS 诊断将 `cand_v3_1_ep10.pt` 与 `cand_v3_1_ep20.pt` 双双注入联盟对手池，并将 `--policy-kl-weight` 上调至 `0.18`。
+2. **第二波全盘衔接与超低学习率精炼（`Ep 21 -> 30`）**：
+   - 回补 `20%` 完整开局发牌 + `30%` 中盘衔接（`micro_prob=0.40, sims=200/focal=400@0.25, lr=2.5e-5->2.4e-6 cosine`），经验池累积至 `Policy=94,218 / Value=186,576` 样本，全周期 **30/30 轮通过 `p1_v6_62ch/test` 健康度验收、零熔断回滚**；
+   - 经全快照 `JBS-L1 + JBS-L2` 选拔，`cand_v3_1_ep27.pt` 正式加冕导出为 **`models/v3_1_62ch_micro_best.pt`**（`p1_v6_62ch/test`：`bal_acc=0.4732, MAE=0.4962, AUC=0.8016, collapse=False`）。
+
+### 三、三重标准终局验收与治理交付（`reports/jbs_v3_1_final.json`、`reports/gate_v3_1_*.json`、`junqi/gui.py`）
+
+1. **标尺 1（JBS 六维雷达 + 80 局微战区对阵上代总冠军）**：
+   - 裸网 `nn_policy` 总分从基线 **`50.14` 跃升至 `62.22`（`+12.08` 分）**，Top-1 `38.9% -> 52.8%`，Top-3 `69.4% -> 80.6%`，平均遗憾从 `31.16` 腰斩至 **`14.44`（`-53.7%`）**；优势破循环与收官突破从 `37.5` 升至**满分 `100.0`**，白吃扑杀 `30.8 -> 55.0`，炸弹纪律 `56.7 -> 66.7`，工兵残局 `48.3 -> 54.2`；
+   - `JBS-L2` 80 局接力赛对阵 `v3_62ch_selfplay_best.pt`：**`21胜 49和 10负`（`56.87%`, `paired_z=2.43, p=0.0151`）**，四轨道全胜，优势破阵转化率 **`60.0% vs 20.0%`（3×）**，平均赢棋手数 **`23.8 vs 49.6` 手（快 2.08×）**。
+2. **标尺 2（跨阶段 480 局 `nn_mcts_48` 正式门控 vs `models/best.pt`）**：
+   - 总战绩：**`80胜 368和 32负`**（净胜 **`+48` 局**，为上代 V3 `+12` 局的 **4 倍**），综合得分率 **`0.5500`**，**Wilson 95% CI `[0.5053, 0.5939]` 首次突破 `>0.500` 下界**，决胜局胜率 **`71.43%`**，配对 **`z=+4.734 (p=2.2e-6)`**，配对 `Δ=+98.95 (p=0.0006)`；分阶段 `opening=0.5125`、`midgame=0.5500 (p=0.0017)`、**`endgame=0.5650 (39W/148D/13L, p=0.0001, SPRT=accept_h1)`**；
+   - 因全盘 `76.7%` 高和棋率下 `elo1=65` 三元 SPRT 为 `LLR=-3.642`，严格执行 `AGENTS.md` 硬判据**保留 `models/best.pt` 原样不变**。
+3. **标尺 3（实战混合体对抗验证）与默认推荐升级**：
+   - 对齐 GUI 档位深度的 `p4hybrid3 vs expert2` 中盘 100 局打出 **`27胜 71和 2负 = 0.6250`（决胜胜率 `93.10%`，拔旗 `18:2`、困毙 `9:0`，`paired_z=+5.217, p<1e-6`，`SPRT=accept_h1`，专家裁决 `76胜24负 = 0.7600`）**；微战区 `p4_hybrid(320ms) vs expert2` 48 局得分率 **`60.42%`（`p=0.0018`）** 且 **`fortress_breaker` 优势转化率达满分 `100.0%`**；
+   - 更新 `junqi/gui.py`（`p4_hybrid` 模式及 KataGo 分析器）与 `junqi/jbs_suite.py` 默认优先加载 `models/v3_1_62ch_micro_best.pt`（原 `models/v3_62ch_selfplay_best.pt` 完整保留作回退）。
+
 ## [2026-11-24] 第四十一批 — 建立 JBS 军棋科学量化评测基准与原生 `12×5` 同拓扑微缩战区沙盒 & 根除两处残局杀棋绕圈/误判死和缺陷（P1/P4）
 
 阶段归属：**`P1 残局死和判定与杀棋保序修复 + P4 JBS 科学评测基准与微战区基础设施`**（Python / C++ 双端逐位一致 `<= 1e-12`）。

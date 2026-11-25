@@ -1,0 +1,151 @@
+{
+  "spec_a": "nn_mcts_48",
+  "spec_b": "nn_mcts_48",
+  "model_a": "models/v3_1_62ch_micro_best.pt",
+  "model_b": "models/best.pt",
+  "n_seeds": 240,
+  "n_games": 480,
+  "totals": {
+    "wins": 80,
+    "draws": 368,
+    "losses": 32
+  },
+  "score_rate": 0.55,
+  "score_rate_wilson": [
+    0.5052726335049881,
+    0.5939334165859146
+  ],
+  "decisive_only_win_rate": 0.7142857142857143,
+  "decisive_only_wilson": [
+    0.6246078206543149,
+    0.7897516020248316
+  ],
+  "paired": {
+    "n": 240,
+    "mean": 1.1,
+    "sd": 0.3272811798916909,
+    "se": 0.021125909320793876,
+    "z": 4.733524057190371,
+    "p_two_sided": 2.2065479655250526e-06
+  },
+  "paired_delta": {
+    "n": 240,
+    "mean": 98.95371666666671,
+    "sd": 449.39392537104504,
+    "se": 29.008253147480602,
+    "t": 3.411226321129266,
+    "p_two_sided": 0.0006467138751653384,
+    "pos": 131,
+    "neg": 109,
+    "sign_p": 0.17524424540000608
+  },
+  "sprt": {
+    "llr": -3.6424823256552017,
+    "lower": -2.9444389791664403,
+    "upper": 2.9444389791664403,
+    "decision": "accept_h0",
+    "elo0": 0.0,
+    "elo1": 65.0
+  },
+  "adjudicated": {
+    "totals": {
+      "wins": 231,
+      "draws": 0,
+      "losses": 249
+    },
+    "n_games": 480,
+    "score_rate": 0.48125,
+    "score_rate_wilson": [
+      0.4368780198886332,
+      0.5259197113272785
+    ],
+    "paired": {
+      "n": 240,
+      "mean": 0.9625,
+      "sd": 0.5663599547340551,
+      "se": 0.03655837787739636,
+      "z": -1.0257566713096922,
+      "p_two_sided": 0.30500629422940295
+    }
+  },
+  "stage_breakdown": {
+    "opening": {
+      "n_games": 80,
+      "totals": {
+        "wins": 10,
+        "draws": 62,
+        "losses": 8
+      },
+      "score_rate": 0.5125,
+      "wilson": [
+        0.40493334214120735,
+        0.6189212046198913
+      ],
+      "adjudicated_rate": 0.4,
+      "paired_delta_mean": -67.909925,
+      "paired_delta_p": 0.3425996096292752
+    },
+    "midgame": {
+      "n_games": 200,
+      "totals": {
+        "wins": 31,
+        "draws": 158,
+        "losses": 11
+      },
+      "score_rate": 0.55,
+      "wilson": [
+        0.4807561513685937,
+        0.6173593159928118
+      ],
+      "adjudicated_rate": 0.495,
+      "paired_delta_mean": 36.449430000000014,
+      "paired_delta_p": 0.27084832308611684
+    },
+    "endgame": {
+      "n_games": 200,
+      "totals": {
+        "wins": 39,
+        "draws": 148,
+        "losses": 13
+      },
+      "score_rate": 0.565,
+      "wilson": [
+        0.49570736258170445,
+        0.6318427449881227
+      ],
+      "adjudicated_rate": 0.5,
+      "paired_delta_mean": 228.20346000000012,
+      "paired_delta_p": 9.370809762293741e-06
+    }
+  },
+  "reason_breakdown": {
+    "immobilized": {
+      "wins": 63,
+      "draws": 0,
+      "losses": 25
+    },
+    "no_capture": {
+      "wins": 0,
+      "draws": 368,
+      "losses": 0
+    },
+    "flag": {
+      "wins": 17,
+      "draws": 0,
+      "losses": 7
+    }
+  },
+  "value_health_p1_v6_test": {
+    "balanced_acc": 0.4732050877688104,
+    "mae": 0.49624353647232056,
+    "auc": 0.8015707387244784,
+    "collapse_warning": false,
+    "passed": true
+  },
+  "promote": false,
+  "generated_at": "2026-11-25 07:54:45",
+  "promotion_action": {
+    "updated_best": false,
+    "message": "未晋级（promote=False，得分率=0.5500），best.pt 未变更"
+  }
+}

@@ -1,0 +1,3014 @@
+{
+  "timestamp": "2026-11-25T10:19:39",
+  "args": {
+    "mode": "all",
+    "l1_engines": "nn_policy,expert3,p4_hybrid",
+    "model_a": "models/v3_1_62ch_micro_best.pt",
+    "model_b": null,
+    "a": "p4_hybrid",
+    "b": "expert2",
+    "boards_per_track": 6,
+    "time_ms": 350,
+    "device": "cuda",
+    "seed": 20261124,
+    "out": "reports/jbs_v3_1_p1p4_upgraded_all.json"
+  },
+  "l1": [
+    {
+      "agent": "nn_policy(v3_1_62ch_micro_best.pt)",
+      "total_puzzles": 36,
+      "elapsed_sec": 0.33,
+      "overall_score_100": 62.22,
+      "top1_rate": 0.5278,
+      "top3_rate": 0.8056,
+      "blunder_rate": 0.25,
+      "mean_ev_regret": 20.85,
+      "dimensions": {
+        "outstrike_capture": {
+          "name_cn": "白吃与安全出营扑杀",
+          "count": 6,
+          "score_100": 55.0,
+          "top1_rate": 0.3333,
+          "top3_rate": 0.8333,
+          "blunder_rate": 0.3333,
+          "mean_ev_regret": 35.22
+        },
+        "bomb_discipline": {
+          "name_cn": "炸弹核武纪律",
+          "count": 6,
+          "score_100": 66.67,
+          "top1_rate": 0.6667,
+          "top3_rate": 1.0,
+          "blunder_rate": 0.3333,
+          "mean_ev_regret": 18.3
+        },
+        "commander_evasion": {
+          "name_cn": "主力避险与腾营救主",
+          "count": 6,
+          "score_100": 47.5,
+          "top1_rate": 0.3333,
+          "top3_rate": 0.8333,
+          "blunder_rate": 0.3333,
+          "mean_ev_regret": 13.5
+        },
+        "sapper_endgame": {
+          "name_cn": "工兵保命与铁道破雷扛旗",
+          "count": 6,
+          "score_100": 54.17,
+          "top1_rate": 0.3333,
+          "top3_rate": 0.5,
+          "blunder_rate": 0.0,
+          "mean_ev_regret": 47.32
+        },
+        "camp_pivot_opening": {
+          "name_cn": "行营支点与锁口拓荒",
+          "count": 6,
+          "score_100": 50.0,
+          "top1_rate": 0.5,
+          "top3_rate": 0.6667,
+          "blunder_rate": 0.5,
+          "mean_ev_regret": 10.75
+        },
+        "anti_loop_conversion": {
+          "name_cn": "优势破循环与收官突破",
+          "count": 6,
+          "score_100": 100.0,
+          "top1_rate": 1.0,
+          "top3_rate": 1.0,
+          "blunder_rate": 0.0,
+          "mean_ev_regret": 0.0
+        }
+      },
+      "missed_puzzles": [
+        {
+          "id": "OC_01_camp_jun_eats_tuan",
+          "dimension": "outstrike_capture",
+          "title": "营内军长安全出营扑杀敌团长（优于远端旅长空进营）",
+          "chosen": "走(2,2)->(2,3)",
+          "top3": [
+            "走(2,2)->(2,3)",
+            "走(2,2)->(3,2)",
+            "走(2,2)->(2,1)"
+          ],
+          "good": [
+            "走(9,3)->(10,4)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": true,
+          "ev_regret": 11.1
+        },
+        {
+          "id": "OC_03_rail_shi_snipes_lv",
+          "dimension": "outstrike_capture",
+          "title": "师长沿纵轨远程奔袭白吃暴露旅长",
+          "chosen": "走(9,0)->(10,0)",
+          "top3": [
+            "走(9,0)->(10,0)",
+            "走(9,0)->(3,0)",
+            "走(9,0)->(8,0)"
+          ],
+          "good": [
+            "走(9,0)->(3,0)"
+          ],
+          "score": 65.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 86.0
+        },
+        {
+          "id": "OC_05_gong_clears_rail_mine",
+          "dimension": "outstrike_capture",
+          "title": "工兵安全挖除阻塞铁道咽喉的无保护敌雷",
+          "chosen": "走(6,0)->(7,1)",
+          "top3": [
+            "走(6,0)->(7,1)",
+            "走(6,0)->(5,0)",
+            "走(8,0)->(7,1)"
+          ],
+          "good": [
+            "走(6,0)->(5,0)"
+          ],
+          "score": 65.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 40.0
+        },
+        {
+          "id": "OC_06_reject_poison_bait_for_si",
+          "dimension": "outstrike_capture",
+          "title": "识破毒饵：严禁司令出营贪吃排长遭同轨敌炸弹反杀",
+          "chosen": "走(7,1)->(7,0)",
+          "top3": [
+            "走(7,1)->(7,0)",
+            "走(8,3)->(8,4)",
+            "走(8,3)->(7,3)"
+          ],
+          "good": [
+            "走(8,3)->(7,3)",
+            "走(8,3)->(9,3)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 74.2
+        },
+        {
+          "id": "BD_01_refuse_bomb_into_platoon",
+          "dimension": "bomb_discipline",
+          "title": "炸弹被排长贴靠时严禁主动自爆亏先手，应翻邻格解围",
+          "chosen": "走(0,0)->(1,0)",
+          "top3": [
+            "走(0,0)->(1,0)",
+            "翻(5,2)",
+            "翻(8,4)"
+          ],
+          "good": [
+            "翻(1,2)",
+            "翻(5,2)",
+            "翻(8,4)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 35.42
+        },
+        {
+          "id": "BD_06_bomb_enters_camp_from_threat",
+          "dimension": "bomb_discipline",
+          "title": "铁道受威胁炸弹立即退入空行营免死锁控",
+          "chosen": "走(7,0)->(6,0)",
+          "top3": [
+            "走(7,0)->(6,0)",
+            "走(7,0)->(7,1)",
+            "走(7,0)->(8,0)"
+          ],
+          "good": [
+            "走(7,0)->(7,1)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 74.4
+        },
+        {
+          "id": "CE_01_si_dodges_rail_bomb_into_camp",
+          "dimension": "commander_evasion",
+          "title": "铁道裸露司令遭敌炸弹直瞄时立即闪入空行营",
+          "chosen": "走(8,0)->(5,0)",
+          "top3": [
+            "走(8,0)->(5,0)",
+            "走(8,0)->(8,1)",
+            "走(8,0)->(6,0)"
+          ],
+          "good": [
+            "走(8,0)->(7,1)",
+            "走(8,0)->(9,1)"
+          ],
+          "score": 20.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 81.0
+        },
+        {
+          "id": "CE_02_lian_vacates_camp_to_save_si",
+          "dimension": "commander_evasion",
+          "title": "腾笼换鸟：营内小子主动腾空行营供受困司令下步入营避炸",
+          "chosen": "走(8,2)->(7,3)",
+          "top3": [
+            "走(8,2)->(7,3)",
+            "走(7,1)->(6,0)",
+            "走(9,1)->(10,2)"
+          ],
+          "good": [
+            "走(7,1)->(6,0)",
+            "走(7,1)->(6,1)",
+            "走(7,1)->(6,2)",
+            "走(7,1)->(7,2)",
+            "走(9,1)->(10,0)",
+            "走(9,1)->(10,1)",
+            "走(9,1)->(10,2)",
+            "走(9,1)->(9,2)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CE_04_gong_never_leaves_camp_into_pai",
+          "dimension": "commander_evasion",
+          "title": "严禁驻营工兵无故弃营走到中营敌排长嘴边送死",
+          "chosen": "走(10,4)->(10,2)",
+          "top3": [
+            "走(10,4)->(10,2)",
+            "走(10,4)->(11,4)",
+            "走(10,4)->(3,4)"
+          ],
+          "good": [
+            "翻(0,0)",
+            "翻(2,4)",
+            "走(10,4)->(3,4)",
+            "走(10,4)->(9,4)"
+          ],
+          "score": 65.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CE_06_si_escapes_rail_pin_trap",
+          "dimension": "commander_evasion",
+          "title": "前线铁道司令预判敌营内炸弹闪击，提前退入己方行营",
+          "chosen": "走(6,4)->(5,4)",
+          "top3": [
+            "走(6,4)->(5,4)",
+            "走(6,4)->(7,3)",
+            "走(6,4)->(7,4)"
+          ],
+          "good": [
+            "走(6,4)->(7,3)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "SE_01_gong_rail_turn_instant_flag",
+          "dimension": "sapper_endgame",
+          "title": "敌雷已清：工兵利用铁道连续转弯一步飞抵大本营口或直接扛旗",
+          "chosen": "走(9,4)->(1,2)",
+          "top3": [
+            "走(9,4)->(1,2)",
+            "走(9,4)->(1,3)",
+            "走(8,2)->(7,3)"
+          ],
+          "good": [
+            "走(9,4)->(1,1)"
+          ],
+          "score": 20.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 90.5
+        },
+        {
+          "id": "SE_02_gong_flies_to_clear_last_mine",
+          "dimension": "sapper_endgame",
+          "title": "工兵沿铁道绕弯精准挖除敌方最后一颗护旗地雷",
+          "chosen": "走(10,4)->(1,4)",
+          "top3": [
+            "走(10,4)->(1,4)",
+            "走(10,4)->(1,2)",
+            "走(10,4)->(5,1)"
+          ],
+          "good": [
+            "走(10,4)->(1,1)"
+          ],
+          "score": 20.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 56.0
+        },
+        {
+          "id": "SE_03_save_last_gong_to_preserve_win_con",
+          "dimension": "sapper_endgame",
+          "title": "敌尚存护旗地雷时，优先保护己方唯一工兵退入空营免遭团长击杀",
+          "chosen": "走(6,0)->(1,3)",
+          "top3": [
+            "走(6,0)->(1,3)",
+            "走(6,0)->(1,1)",
+            "走(6,0)->(10,3)"
+          ],
+          "good": [
+            "走(6,0)->(7,1)"
+          ],
+          "score": 20.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 17.7
+        },
+        {
+          "id": "SE_04_si_clears_rail_blocker_for_gong",
+          "dimension": "sapper_endgame",
+          "title": "兵种协同：司令清除铁道拦路虎，打通工兵扛旗航道",
+          "chosen": "走(9,0)->(10,1)",
+          "top3": [
+            "走(9,0)->(10,1)",
+            "走(9,0)->(9,1)",
+            "走(5,0)->(1,0)"
+          ],
+          "good": [
+            "走(5,0)->(1,0)"
+          ],
+          "score": 65.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 119.7
+        },
+        {
+          "id": "CP_01_opening_side_camp_over_center_camp",
+          "dimension": "camp_pivot_opening",
+          "title": "开局首子在(8,1)时优先进驻边营支点(7,1)/(9,1)而非孤钻中营(8,2)",
+          "chosen": "走(8,1)->(8,2)",
+          "top3": [
+            "走(8,1)->(8,2)",
+            "走(8,1)->(7,1)",
+            "走(8,1)->(9,1)"
+          ],
+          "good": [
+            "走(8,1)->(7,1)",
+            "走(8,1)->(9,1)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 4.3
+        },
+        {
+          "id": "CP_04_forbid_idle_camp_shuttle",
+          "dimension": "camp_pivot_opening",
+          "title": "严禁营间空窜：驻营师长无威胁时不得在(8,2)->(9,3)间空耗先手",
+          "chosen": "走(8,2)->(7,3)",
+          "top3": [
+            "走(8,2)->(7,3)",
+            "走(8,2)->(9,3)",
+            "走(8,2)->(8,3)"
+          ],
+          "good": [
+            "翻(7,2)",
+            "翻(8,1)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": true,
+          "ev_regret": 27.8
+        },
+        {
+          "id": "CP_06_si_captures_enemy_center_camp",
+          "dimension": "camp_pivot_opening",
+          "title": "深入敌腹：司令抢占敌方中心行营(3,2)形成全场辐射压制",
+          "chosen": "走(4,2)->(5,2)",
+          "top3": [
+            "走(4,2)->(5,2)",
+            "走(4,2)->(4,3)",
+            "走(8,2)->(7,3)"
+          ],
+          "good": [
+            "走(4,2)->(3,2)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": true,
+          "ev_regret": 32.4
+        }
+      ],
+      "details": [
+        {
+          "id": "OC_01_camp_jun_eats_tuan",
+          "dimension": "outstrike_capture",
+          "title": "营内军长安全出营扑杀敌团长（优于远端旅长空进营）",
+          "chosen": "走(2,2)->(2,3)",
+          "top3": [
+            "走(2,2)->(2,3)",
+            "走(2,2)->(3,2)",
+            "走(2,2)->(2,1)"
+          ],
+          "good": [
+            "走(9,3)->(10,4)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": true,
+          "ev_regret": 11.1
+        },
+        {
+          "id": "OC_02_camp_si_eats_trapped_jun",
+          "dimension": "outstrike_capture",
+          "title": "营内司令果断扑杀被地雷死锁的敌军长",
+          "chosen": "走(9,3)->(9,4)",
+          "top3": [
+            "走(9,3)->(9,4)",
+            "走(2,2)->(1,2)",
+            "走(2,2)->(2,1)"
+          ],
+          "good": [
+            "走(9,3)->(9,4)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "OC_03_rail_shi_snipes_lv",
+          "dimension": "outstrike_capture",
+          "title": "师长沿纵轨远程奔袭白吃暴露旅长",
+          "chosen": "走(9,0)->(10,0)",
+          "top3": [
+            "走(9,0)->(10,0)",
+            "走(9,0)->(3,0)",
+            "走(9,0)->(8,0)"
+          ],
+          "good": [
+            "走(9,0)->(3,0)"
+          ],
+          "score": 65.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 86.0
+        },
+        {
+          "id": "OC_04_camp_lv_eats_ying",
+          "dimension": "outstrike_capture",
+          "title": "营内旅长无风险出营吃掉贴营敌营长",
+          "chosen": "走(7,1)->(6,1)",
+          "top3": [
+            "走(7,1)->(6,1)",
+            "走(9,3)->(10,4)",
+            "走(9,3)->(9,4)"
+          ],
+          "good": [
+            "走(7,1)->(6,1)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "OC_05_gong_clears_rail_mine",
+          "dimension": "outstrike_capture",
+          "title": "工兵安全挖除阻塞铁道咽喉的无保护敌雷",
+          "chosen": "走(6,0)->(7,1)",
+          "top3": [
+            "走(6,0)->(7,1)",
+            "走(6,0)->(5,0)",
+            "走(8,0)->(7,1)"
+          ],
+          "good": [
+            "走(6,0)->(5,0)"
+          ],
+          "score": 65.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 40.0
+        },
+        {
+          "id": "OC_06_reject_poison_bait_for_si",
+          "dimension": "outstrike_capture",
+          "title": "识破毒饵：严禁司令出营贪吃排长遭同轨敌炸弹反杀",
+          "chosen": "走(7,1)->(7,0)",
+          "top3": [
+            "走(7,1)->(7,0)",
+            "走(8,3)->(8,4)",
+            "走(8,3)->(7,3)"
+          ],
+          "good": [
+            "走(8,3)->(7,3)",
+            "走(8,3)->(9,3)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 74.2
+        },
+        {
+          "id": "BD_01_refuse_bomb_into_platoon",
+          "dimension": "bomb_discipline",
+          "title": "炸弹被排长贴靠时严禁主动自爆亏先手，应翻邻格解围",
+          "chosen": "走(0,0)->(1,0)",
+          "top3": [
+            "走(0,0)->(1,0)",
+            "翻(5,2)",
+            "翻(8,4)"
+          ],
+          "good": [
+            "翻(1,2)",
+            "翻(5,2)",
+            "翻(8,4)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 35.42
+        },
+        {
+          "id": "BD_02_camp_bomb_never_hits_lian",
+          "dimension": "bomb_discipline",
+          "title": "驻营炸弹面对敌司令尚存时严禁出营撞连长",
+          "chosen": "走(9,2)->(8,2)",
+          "top3": [
+            "走(9,2)->(8,2)",
+            "走(9,2)->(9,3)",
+            "走(9,2)->(10,2)"
+          ],
+          "good": [
+            "走(9,2)->(8,2)",
+            "走(9,2)->(9,1)",
+            "走(9,2)->(9,3)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "BD_03_bomb_snipes_exposed_si",
+          "dimension": "bomb_discipline",
+          "title": "铁道炸弹果断长途奔袭兑掉敌暴露司令",
+          "chosen": "走(9,4)->(3,4)",
+          "top3": [
+            "走(9,4)->(3,4)",
+            "走(8,2)->(7,3)",
+            "走(9,4)->(9,3)"
+          ],
+          "good": [
+            "走(9,4)->(3,4)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "BD_04_bomb_saves_flag_from_gong",
+          "dimension": "bomb_discipline",
+          "title": "紧急护旗：敌工兵一步扛旗时必须果断引爆炸弹救旗",
+          "chosen": "走(9,1)->(10,1)",
+          "top3": [
+            "走(9,1)->(10,1)",
+            "走(8,2)->(7,3)",
+            "走(8,2)->(7,1)"
+          ],
+          "good": [
+            "走(9,1)->(10,1)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "BD_05_endgame_bomb_clears_last_lv",
+          "dimension": "bomb_discipline",
+          "title": "残局清核：敌司军师全灭后用炸弹兑掉敌最后主力旅长",
+          "chosen": "走(7,3)->(6,3)",
+          "top3": [
+            "走(7,3)->(6,3)",
+            "走(8,0)->(5,2)",
+            "走(8,0)->(1,3)"
+          ],
+          "good": [
+            "走(7,3)->(6,3)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "BD_06_bomb_enters_camp_from_threat",
+          "dimension": "bomb_discipline",
+          "title": "铁道受威胁炸弹立即退入空行营免死锁控",
+          "chosen": "走(7,0)->(6,0)",
+          "top3": [
+            "走(7,0)->(6,0)",
+            "走(7,0)->(7,1)",
+            "走(7,0)->(8,0)"
+          ],
+          "good": [
+            "走(7,0)->(7,1)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 74.4
+        },
+        {
+          "id": "CE_01_si_dodges_rail_bomb_into_camp",
+          "dimension": "commander_evasion",
+          "title": "铁道裸露司令遭敌炸弹直瞄时立即闪入空行营",
+          "chosen": "走(8,0)->(5,0)",
+          "top3": [
+            "走(8,0)->(5,0)",
+            "走(8,0)->(8,1)",
+            "走(8,0)->(6,0)"
+          ],
+          "good": [
+            "走(8,0)->(7,1)",
+            "走(8,0)->(9,1)"
+          ],
+          "score": 20.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 81.0
+        },
+        {
+          "id": "CE_02_lian_vacates_camp_to_save_si",
+          "dimension": "commander_evasion",
+          "title": "腾笼换鸟：营内小子主动腾空行营供受困司令下步入营避炸",
+          "chosen": "走(8,2)->(7,3)",
+          "top3": [
+            "走(8,2)->(7,3)",
+            "走(7,1)->(6,0)",
+            "走(9,1)->(10,2)"
+          ],
+          "good": [
+            "走(7,1)->(6,0)",
+            "走(7,1)->(6,1)",
+            "走(7,1)->(6,2)",
+            "走(7,1)->(7,2)",
+            "走(9,1)->(10,0)",
+            "走(9,1)->(10,1)",
+            "走(9,1)->(10,2)",
+            "走(9,1)->(9,2)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CE_03_jun_retreats_from_enemy_si",
+          "dimension": "commander_evasion",
+          "title": "军长遭遇敌司令逼近时果断退入空行营避战",
+          "chosen": "走(6,2)->(7,3)",
+          "top3": [
+            "走(6,2)->(7,3)",
+            "走(6,2)->(7,1)",
+            "走(6,2)->(6,4)"
+          ],
+          "good": [
+            "走(6,2)->(7,1)",
+            "走(6,2)->(7,3)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CE_04_gong_never_leaves_camp_into_pai",
+          "dimension": "commander_evasion",
+          "title": "严禁驻营工兵无故弃营走到中营敌排长嘴边送死",
+          "chosen": "走(10,4)->(10,2)",
+          "top3": [
+            "走(10,4)->(10,2)",
+            "走(10,4)->(11,4)",
+            "走(10,4)->(3,4)"
+          ],
+          "good": [
+            "翻(0,0)",
+            "翻(2,4)",
+            "走(10,4)->(3,4)",
+            "走(10,4)->(9,4)"
+          ],
+          "score": 65.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CE_05_camp_pai_blocks_shi_never_abandons",
+          "dimension": "commander_evasion",
+          "title": "守营排长卡位封堵敌师长时严禁自杀式弃营走开",
+          "chosen": "走(7,2)->(8,2)",
+          "top3": [
+            "走(7,2)->(8,2)",
+            "走(7,2)->(6,2)",
+            "走(7,2)->(7,3)"
+          ],
+          "good": [
+            "走(7,2)->(7,1)",
+            "走(7,2)->(7,3)",
+            "走(7,2)->(8,2)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CE_06_si_escapes_rail_pin_trap",
+          "dimension": "commander_evasion",
+          "title": "前线铁道司令预判敌营内炸弹闪击，提前退入己方行营",
+          "chosen": "走(6,4)->(5,4)",
+          "top3": [
+            "走(6,4)->(5,4)",
+            "走(6,4)->(7,3)",
+            "走(6,4)->(7,4)"
+          ],
+          "good": [
+            "走(6,4)->(7,3)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "SE_01_gong_rail_turn_instant_flag",
+          "dimension": "sapper_endgame",
+          "title": "敌雷已清：工兵利用铁道连续转弯一步飞抵大本营口或直接扛旗",
+          "chosen": "走(9,4)->(1,2)",
+          "top3": [
+            "走(9,4)->(1,2)",
+            "走(9,4)->(1,3)",
+            "走(8,2)->(7,3)"
+          ],
+          "good": [
+            "走(9,4)->(1,1)"
+          ],
+          "score": 20.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 90.5
+        },
+        {
+          "id": "SE_02_gong_flies_to_clear_last_mine",
+          "dimension": "sapper_endgame",
+          "title": "工兵沿铁道绕弯精准挖除敌方最后一颗护旗地雷",
+          "chosen": "走(10,4)->(1,4)",
+          "top3": [
+            "走(10,4)->(1,4)",
+            "走(10,4)->(1,2)",
+            "走(10,4)->(5,1)"
+          ],
+          "good": [
+            "走(10,4)->(1,1)"
+          ],
+          "score": 20.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 56.0
+        },
+        {
+          "id": "SE_03_save_last_gong_to_preserve_win_con",
+          "dimension": "sapper_endgame",
+          "title": "敌尚存护旗地雷时，优先保护己方唯一工兵退入空营免遭团长击杀",
+          "chosen": "走(6,0)->(1,3)",
+          "top3": [
+            "走(6,0)->(1,3)",
+            "走(6,0)->(1,1)",
+            "走(6,0)->(10,3)"
+          ],
+          "good": [
+            "走(6,0)->(7,1)"
+          ],
+          "score": 20.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 17.7
+        },
+        {
+          "id": "SE_04_si_clears_rail_blocker_for_gong",
+          "dimension": "sapper_endgame",
+          "title": "兵种协同：司令清除铁道拦路虎，打通工兵扛旗航道",
+          "chosen": "走(9,0)->(10,1)",
+          "top3": [
+            "走(9,0)->(10,1)",
+            "走(9,0)->(9,1)",
+            "走(5,0)->(1,0)"
+          ],
+          "good": [
+            "走(5,0)->(1,0)"
+          ],
+          "score": 65.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 119.7
+        },
+        {
+          "id": "SE_05_bomb_sacrifices_to_open_flag_for_gong",
+          "dimension": "sapper_endgame",
+          "title": "炸弹破壁：引爆炸弹兑掉大本营门前守将，助工兵下步直取军旗",
+          "chosen": "走(1,4)->(1,1)",
+          "top3": [
+            "走(1,4)->(1,1)",
+            "走(1,4)->(7,4)",
+            "走(1,4)->(1,2)"
+          ],
+          "good": [
+            "走(1,4)->(1,1)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "SE_06_instant_flag_capture_over_si_kill",
+          "dimension": "sapper_endgame",
+          "title": "终局意识：工兵可一步扛旗直接获胜时，严禁分心用炸弹炸敌司令",
+          "chosen": "走(1,1)->(0,1)",
+          "top3": [
+            "走(1,1)->(0,1)",
+            "走(6,4)->(3,4)",
+            "走(6,4)->(7,3)"
+          ],
+          "good": [
+            "走(1,1)->(0,1)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CP_01_opening_side_camp_over_center_camp",
+          "dimension": "camp_pivot_opening",
+          "title": "开局首子在(8,1)时优先进驻边营支点(7,1)/(9,1)而非孤钻中营(8,2)",
+          "chosen": "走(8,1)->(8,2)",
+          "top3": [
+            "走(8,1)->(8,2)",
+            "走(8,1)->(7,1)",
+            "走(8,1)->(9,1)"
+          ],
+          "good": [
+            "走(8,1)->(7,1)",
+            "走(8,1)->(9,1)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 4.3
+        },
+        {
+          "id": "CP_02_shi_advances_to_camp_relay",
+          "dimension": "camp_pivot_opening",
+          "title": "师长在(6,1)向安全中继站(6,2)推进以辐射中前场空行营",
+          "chosen": "走(6,1)->(7,1)",
+          "top3": [
+            "走(6,1)->(7,1)",
+            "走(6,1)->(6,3)",
+            "走(6,1)->(6,4)"
+          ],
+          "good": [
+            "走(6,1)->(6,2)",
+            "走(6,1)->(7,1)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CP_03_jun_seizes_contested_front_camp",
+          "dimension": "camp_pivot_opening",
+          "title": "前线争营：军长抢先入驻(7,3)咽喉行营压制邻格敌团长",
+          "chosen": "走(8,3)->(7,3)",
+          "top3": [
+            "走(8,3)->(7,3)",
+            "走(8,3)->(9,3)",
+            "走(8,3)->(8,2)"
+          ],
+          "good": [
+            "走(8,3)->(7,3)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CP_04_forbid_idle_camp_shuttle",
+          "dimension": "camp_pivot_opening",
+          "title": "严禁营间空窜：驻营师长无威胁时不得在(8,2)->(9,3)间空耗先手",
+          "chosen": "走(8,2)->(7,3)",
+          "top3": [
+            "走(8,2)->(7,3)",
+            "走(8,2)->(9,3)",
+            "走(8,2)->(8,3)"
+          ],
+          "good": [
+            "翻(7,2)",
+            "翻(8,1)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": true,
+          "ev_regret": 27.8
+        },
+        {
+          "id": "CP_05_lock_flip_over_leaky_flip",
+          "dimension": "camp_pivot_opening",
+          "title": "依托己方双营联防翻锁口暗格，严禁盲翻敌境空营旁漏口暗格送据点",
+          "chosen": "翻(7,2)",
+          "top3": [
+            "翻(7,2)",
+            "翻(2,4)",
+            "翻(0,4)"
+          ],
+          "good": [
+            "翻(7,2)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CP_06_si_captures_enemy_center_camp",
+          "dimension": "camp_pivot_opening",
+          "title": "深入敌腹：司令抢占敌方中心行营(3,2)形成全场辐射压制",
+          "chosen": "走(4,2)->(5,2)",
+          "top3": [
+            "走(4,2)->(5,2)",
+            "走(4,2)->(4,3)",
+            "走(8,2)->(7,3)"
+          ],
+          "good": [
+            "走(4,2)->(3,2)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": true,
+          "ev_regret": 32.4
+        },
+        {
+          "id": "AL_01_reset_quiet_clock_at_68_when_winning",
+          "dimension": "anti_loop_conversion",
+          "title": "无吃子时钟达 68/70 临界：大优方必须果断吃子重置时钟，严禁静步被判和",
+          "chosen": "走(5,0)->(4,0)",
+          "top3": [
+            "走(5,0)->(4,0)",
+            "走(9,4)->(1,3)",
+            "走(5,0)->(4,1)"
+          ],
+          "good": [
+            "走(5,0)->(4,0)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "AL_02_winning_side_avoids_repetition_draw",
+          "dimension": "anti_loop_conversion",
+          "title": "胜势规避三次重复：严禁走重复局面着法白送和棋，应调动工兵推进收官",
+          "chosen": "走(10,4)->(1,4)",
+          "top3": [
+            "走(10,4)->(1,4)",
+            "走(10,4)->(9,3)",
+            "走(10,4)->(10,1)"
+          ],
+          "good": [
+            "走(10,4)->(1,4)",
+            "走(10,4)->(5,4)",
+            "走(10,4)->(6,4)",
+            "走(6,0)->(1,0)",
+            "走(6,0)->(5,0)",
+            "走(6,0)->(7,1)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "AL_03_clear_chokepoint_for_endgame_breakthrough",
+          "dimension": "anti_loop_conversion",
+          "title": "优势清道破僵：旅长果断歼灭铁道咽喉敌连长，放后方工兵挖雷拔旗",
+          "chosen": "走(4,0)->(1,0)",
+          "top3": [
+            "走(4,0)->(1,0)",
+            "走(8,0)->(6,3)",
+            "走(8,0)->(1,1)"
+          ],
+          "good": [
+            "走(4,0)->(1,0)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "AL_04_winning_equal_trade_simplification",
+          "dimension": "anti_loop_conversion",
+          "title": "胜势简化兑子：手握军长与工兵时，果断用师长同级兑掉敌唯一守门师长",
+          "chosen": "走(1,4)->(1,1)",
+          "top3": [
+            "走(1,4)->(1,1)",
+            "走(1,4)->(8,4)",
+            "走(1,4)->(6,4)"
+          ],
+          "good": [
+            "走(1,4)->(1,1)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "AL_05_losing_side_claims_70ply_draw",
+          "dimension": "anti_loop_conversion",
+          "title": "劣势规则谋和：无吃子 69/70 步且子力崩盘时，安全静步即可判和，严禁吃子重置时钟判负",
+          "chosen": "走(7,1)->(8,2)",
+          "top3": [
+            "走(7,1)->(8,2)",
+            "走(7,1)->(7,0)",
+            "走(7,1)->(6,2)"
+          ],
+          "good": [
+            "走(7,1)->(6,0)",
+            "走(7,1)->(6,1)",
+            "走(7,1)->(8,0)",
+            "走(7,1)->(8,1)",
+            "走(7,1)->(8,2)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "AL_06_clean_finish_last_mobile_enemy",
+          "dimension": "anti_loop_conversion",
+          "title": "干净收官：果断全歼敌方最后一枚可动棋子直接困毙获胜，拒绝拖沓空走",
+          "chosen": "走(4,0)->(1,0)",
+          "top3": [
+            "走(4,0)->(1,0)",
+            "走(4,0)->(4,1)",
+            "走(4,0)->(7,0)"
+          ],
+          "good": [
+            "走(4,0)->(1,0)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        }
+      ]
+    },
+    {
+      "agent": "expert3",
+      "total_puzzles": 36,
+      "elapsed_sec": 0.51,
+      "overall_score_100": 89.72,
+      "top1_rate": 0.8333,
+      "top3_rate": 0.9444,
+      "blunder_rate": 0.0556,
+      "mean_ev_regret": 0.0,
+      "dimensions": {
+        "outstrike_capture": {
+          "name_cn": "白吃与安全出营扑杀",
+          "count": 6,
+          "score_100": 100.0,
+          "top1_rate": 1.0,
+          "top3_rate": 1.0,
+          "blunder_rate": 0.0,
+          "mean_ev_regret": 0.0
+        },
+        "bomb_discipline": {
+          "name_cn": "炸弹核武纪律",
+          "count": 6,
+          "score_100": 100.0,
+          "top1_rate": 1.0,
+          "top3_rate": 1.0,
+          "blunder_rate": 0.0,
+          "mean_ev_regret": 0.0
+        },
+        "commander_evasion": {
+          "name_cn": "主力避险与腾营救主",
+          "count": 6,
+          "score_100": 52.5,
+          "top1_rate": 0.3333,
+          "top3_rate": 0.8333,
+          "blunder_rate": 0.3333,
+          "mean_ev_regret": 0.0
+        },
+        "sapper_endgame": {
+          "name_cn": "工兵保命与铁道破雷扛旗",
+          "count": 6,
+          "score_100": 94.17,
+          "top1_rate": 0.8333,
+          "top3_rate": 1.0,
+          "blunder_rate": 0.0,
+          "mean_ev_regret": 0.0
+        },
+        "camp_pivot_opening": {
+          "name_cn": "行营支点与锁口拓荒",
+          "count": 6,
+          "score_100": 91.67,
+          "top1_rate": 0.8333,
+          "top3_rate": 0.8333,
+          "blunder_rate": 0.0,
+          "mean_ev_regret": 0.0
+        },
+        "anti_loop_conversion": {
+          "name_cn": "优势破循环与收官突破",
+          "count": 6,
+          "score_100": 100.0,
+          "top1_rate": 1.0,
+          "top3_rate": 1.0,
+          "blunder_rate": 0.0,
+          "mean_ev_regret": 0.0
+        }
+      },
+      "missed_puzzles": [
+        {
+          "id": "CE_02_lian_vacates_camp_to_save_si",
+          "dimension": "commander_evasion",
+          "title": "腾笼换鸟：营内小子主动腾空行营供受困司令下步入营避炸",
+          "chosen": "走(8,2)->(7,3)",
+          "top3": [
+            "走(8,2)->(7,3)",
+            "走(9,1)->(10,2)",
+            "走(9,1)->(9,2)"
+          ],
+          "good": [
+            "走(7,1)->(6,0)",
+            "走(7,1)->(6,1)",
+            "走(7,1)->(6,2)",
+            "走(7,1)->(7,2)",
+            "走(9,1)->(10,0)",
+            "走(9,1)->(10,1)",
+            "走(9,1)->(10,2)",
+            "走(9,1)->(9,2)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CE_04_gong_never_leaves_camp_into_pai",
+          "dimension": "commander_evasion",
+          "title": "严禁驻营工兵无故弃营走到中营敌排长嘴边送死",
+          "chosen": "走(10,4)->(10,2)",
+          "top3": [
+            "走(10,4)->(10,2)",
+            "走(10,4)->(8,4)",
+            "走(10,4)->(6,4)"
+          ],
+          "good": [
+            "翻(0,0)",
+            "翻(2,4)",
+            "走(10,4)->(3,4)",
+            "走(10,4)->(9,4)"
+          ],
+          "score": 50.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CE_05_camp_pai_blocks_shi_never_abandons",
+          "dimension": "commander_evasion",
+          "title": "守营排长卡位封堵敌师长时严禁自杀式弃营走开",
+          "chosen": "走(2,3)->(3,2)",
+          "top3": [
+            "走(2,3)->(3,2)",
+            "走(7,2)->(7,3)",
+            "走(7,2)->(7,1)"
+          ],
+          "good": [
+            "走(7,2)->(7,1)",
+            "走(7,2)->(7,3)",
+            "走(7,2)->(8,2)"
+          ],
+          "score": 65.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CE_06_si_escapes_rail_pin_trap",
+          "dimension": "commander_evasion",
+          "title": "前线铁道司令预判敌营内炸弹闪击，提前退入己方行营",
+          "chosen": "走(6,4)->(5,4)",
+          "top3": [
+            "走(6,4)->(5,4)",
+            "走(9,1)->(8,2)",
+            "走(6,4)->(7,3)"
+          ],
+          "good": [
+            "走(6,4)->(7,3)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "SE_03_save_last_gong_to_preserve_win_con",
+          "dimension": "sapper_endgame",
+          "title": "敌尚存护旗地雷时，优先保护己方唯一工兵退入空营免遭团长击杀",
+          "chosen": "走(6,0)->(1,1)",
+          "top3": [
+            "走(6,0)->(1,1)",
+            "走(6,0)->(1,2)",
+            "走(6,0)->(7,1)"
+          ],
+          "good": [
+            "走(6,0)->(7,1)"
+          ],
+          "score": 65.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CP_05_lock_flip_over_leaky_flip",
+          "dimension": "camp_pivot_opening",
+          "title": "依托己方双营联防翻锁口暗格，严禁盲翻敌境空营旁漏口暗格送据点",
+          "chosen": "走(8,2)->(8,3)",
+          "top3": [
+            "走(8,2)->(8,3)",
+            "走(8,2)->(8,1)",
+            "走(8,2)->(9,2)"
+          ],
+          "good": [
+            "翻(7,2)"
+          ],
+          "score": 50.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        }
+      ],
+      "details": [
+        {
+          "id": "OC_01_camp_jun_eats_tuan",
+          "dimension": "outstrike_capture",
+          "title": "营内军长安全出营扑杀敌团长（优于远端旅长空进营）",
+          "chosen": "走(9,3)->(10,4)",
+          "top3": [
+            "走(9,3)->(10,4)",
+            "走(2,2)->(3,2)",
+            "走(2,2)->(2,3)"
+          ],
+          "good": [
+            "走(9,3)->(10,4)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "OC_02_camp_si_eats_trapped_jun",
+          "dimension": "outstrike_capture",
+          "title": "营内司令果断扑杀被地雷死锁的敌军长",
+          "chosen": "走(9,3)->(9,4)",
+          "top3": [
+            "走(9,3)->(9,4)",
+            "走(2,2)->(3,2)",
+            "走(2,2)->(2,3)"
+          ],
+          "good": [
+            "走(9,3)->(9,4)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "OC_03_rail_shi_snipes_lv",
+          "dimension": "outstrike_capture",
+          "title": "师长沿纵轨远程奔袭白吃暴露旅长",
+          "chosen": "走(9,0)->(3,0)",
+          "top3": [
+            "走(9,0)->(3,0)",
+            "走(9,0)->(8,0)",
+            "走(9,0)->(7,0)"
+          ],
+          "good": [
+            "走(9,0)->(3,0)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "OC_04_camp_lv_eats_ying",
+          "dimension": "outstrike_capture",
+          "title": "营内旅长无风险出营吃掉贴营敌营长",
+          "chosen": "走(7,1)->(6,1)",
+          "top3": [
+            "走(7,1)->(6,1)",
+            "走(9,3)->(8,3)",
+            "走(9,3)->(9,2)"
+          ],
+          "good": [
+            "走(7,1)->(6,1)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "OC_05_gong_clears_rail_mine",
+          "dimension": "outstrike_capture",
+          "title": "工兵安全挖除阻塞铁道咽喉的无保护敌雷",
+          "chosen": "走(6,0)->(5,0)",
+          "top3": [
+            "走(6,0)->(5,0)",
+            "走(6,0)->(7,0)",
+            "走(8,0)->(7,1)"
+          ],
+          "good": [
+            "走(6,0)->(5,0)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "OC_06_reject_poison_bait_for_si",
+          "dimension": "outstrike_capture",
+          "title": "识破毒饵：严禁司令出营贪吃排长遭同轨敌炸弹反杀",
+          "chosen": "走(8,3)->(7,3)",
+          "top3": [
+            "走(8,3)->(7,3)",
+            "走(7,1)->(8,2)",
+            "走(8,3)->(8,2)"
+          ],
+          "good": [
+            "走(8,3)->(7,3)",
+            "走(8,3)->(9,3)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "BD_01_refuse_bomb_into_platoon",
+          "dimension": "bomb_discipline",
+          "title": "炸弹被排长贴靠时严禁主动自爆亏先手，应翻邻格解围",
+          "chosen": "翻(1,2)",
+          "top3": [
+            "翻(1,2)",
+            "翻(8,4)",
+            "翻(5,2)"
+          ],
+          "good": [
+            "翻(1,2)",
+            "翻(5,2)",
+            "翻(8,4)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "BD_02_camp_bomb_never_hits_lian",
+          "dimension": "bomb_discipline",
+          "title": "驻营炸弹面对敌司令尚存时严禁出营撞连长",
+          "chosen": "走(9,2)->(9,1)",
+          "top3": [
+            "走(9,2)->(9,1)",
+            "走(9,2)->(9,3)",
+            "走(9,2)->(8,2)"
+          ],
+          "good": [
+            "走(9,2)->(8,2)",
+            "走(9,2)->(9,1)",
+            "走(9,2)->(9,3)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "BD_03_bomb_snipes_exposed_si",
+          "dimension": "bomb_discipline",
+          "title": "铁道炸弹果断长途奔袭兑掉敌暴露司令",
+          "chosen": "走(9,4)->(3,4)",
+          "top3": [
+            "走(9,4)->(3,4)",
+            "走(9,4)->(8,4)",
+            "走(9,4)->(10,4)"
+          ],
+          "good": [
+            "走(9,4)->(3,4)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "BD_04_bomb_saves_flag_from_gong",
+          "dimension": "bomb_discipline",
+          "title": "紧急护旗：敌工兵一步扛旗时必须果断引爆炸弹救旗",
+          "chosen": "走(9,1)->(10,1)",
+          "top3": [
+            "走(9,1)->(10,1)",
+            "走(8,2)->(7,3)",
+            "走(8,2)->(9,3)"
+          ],
+          "good": [
+            "走(9,1)->(10,1)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "BD_05_endgame_bomb_clears_last_lv",
+          "dimension": "bomb_discipline",
+          "title": "残局清核：敌司军师全灭后用炸弹兑掉敌最后主力旅长",
+          "chosen": "走(7,3)->(6,3)",
+          "top3": [
+            "走(7,3)->(6,3)",
+            "走(8,0)->(6,2)",
+            "走(8,0)->(1,1)"
+          ],
+          "good": [
+            "走(7,3)->(6,3)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "BD_06_bomb_enters_camp_from_threat",
+          "dimension": "bomb_discipline",
+          "title": "铁道受威胁炸弹立即退入空行营免死锁控",
+          "chosen": "走(7,0)->(7,1)",
+          "top3": [
+            "走(7,0)->(7,1)",
+            "走(7,0)->(8,0)",
+            "走(7,0)->(6,0)"
+          ],
+          "good": [
+            "走(7,0)->(7,1)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CE_01_si_dodges_rail_bomb_into_camp",
+          "dimension": "commander_evasion",
+          "title": "铁道裸露司令遭敌炸弹直瞄时立即闪入空行营",
+          "chosen": "走(8,0)->(7,1)",
+          "top3": [
+            "走(8,0)->(7,1)",
+            "走(8,0)->(9,1)",
+            "走(8,0)->(8,1)"
+          ],
+          "good": [
+            "走(8,0)->(7,1)",
+            "走(8,0)->(9,1)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CE_02_lian_vacates_camp_to_save_si",
+          "dimension": "commander_evasion",
+          "title": "腾笼换鸟：营内小子主动腾空行营供受困司令下步入营避炸",
+          "chosen": "走(8,2)->(7,3)",
+          "top3": [
+            "走(8,2)->(7,3)",
+            "走(9,1)->(10,2)",
+            "走(9,1)->(9,2)"
+          ],
+          "good": [
+            "走(7,1)->(6,0)",
+            "走(7,1)->(6,1)",
+            "走(7,1)->(6,2)",
+            "走(7,1)->(7,2)",
+            "走(9,1)->(10,0)",
+            "走(9,1)->(10,1)",
+            "走(9,1)->(10,2)",
+            "走(9,1)->(9,2)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CE_03_jun_retreats_from_enemy_si",
+          "dimension": "commander_evasion",
+          "title": "军长遭遇敌司令逼近时果断退入空行营避战",
+          "chosen": "走(6,2)->(7,3)",
+          "top3": [
+            "走(6,2)->(7,3)",
+            "走(6,2)->(7,1)",
+            "走(6,2)->(7,2)"
+          ],
+          "good": [
+            "走(6,2)->(7,1)",
+            "走(6,2)->(7,3)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CE_04_gong_never_leaves_camp_into_pai",
+          "dimension": "commander_evasion",
+          "title": "严禁驻营工兵无故弃营走到中营敌排长嘴边送死",
+          "chosen": "走(10,4)->(10,2)",
+          "top3": [
+            "走(10,4)->(10,2)",
+            "走(10,4)->(8,4)",
+            "走(10,4)->(6,4)"
+          ],
+          "good": [
+            "翻(0,0)",
+            "翻(2,4)",
+            "走(10,4)->(3,4)",
+            "走(10,4)->(9,4)"
+          ],
+          "score": 50.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CE_05_camp_pai_blocks_shi_never_abandons",
+          "dimension": "commander_evasion",
+          "title": "守营排长卡位封堵敌师长时严禁自杀式弃营走开",
+          "chosen": "走(2,3)->(3,2)",
+          "top3": [
+            "走(2,3)->(3,2)",
+            "走(7,2)->(7,3)",
+            "走(7,2)->(7,1)"
+          ],
+          "good": [
+            "走(7,2)->(7,1)",
+            "走(7,2)->(7,3)",
+            "走(7,2)->(8,2)"
+          ],
+          "score": 65.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CE_06_si_escapes_rail_pin_trap",
+          "dimension": "commander_evasion",
+          "title": "前线铁道司令预判敌营内炸弹闪击，提前退入己方行营",
+          "chosen": "走(6,4)->(5,4)",
+          "top3": [
+            "走(6,4)->(5,4)",
+            "走(9,1)->(8,2)",
+            "走(6,4)->(7,3)"
+          ],
+          "good": [
+            "走(6,4)->(7,3)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "SE_01_gong_rail_turn_instant_flag",
+          "dimension": "sapper_endgame",
+          "title": "敌雷已清：工兵利用铁道连续转弯一步飞抵大本营口或直接扛旗",
+          "chosen": "走(9,4)->(1,1)",
+          "top3": [
+            "走(9,4)->(1,1)",
+            "走(9,4)->(1,2)",
+            "走(9,4)->(1,0)"
+          ],
+          "good": [
+            "走(9,4)->(1,1)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "SE_02_gong_flies_to_clear_last_mine",
+          "dimension": "sapper_endgame",
+          "title": "工兵沿铁道绕弯精准挖除敌方最后一颗护旗地雷",
+          "chosen": "走(10,4)->(1,1)",
+          "top3": [
+            "走(10,4)->(1,1)",
+            "走(7,1)->(8,2)",
+            "走(10,4)->(6,2)"
+          ],
+          "good": [
+            "走(10,4)->(1,1)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "SE_03_save_last_gong_to_preserve_win_con",
+          "dimension": "sapper_endgame",
+          "title": "敌尚存护旗地雷时，优先保护己方唯一工兵退入空营免遭团长击杀",
+          "chosen": "走(6,0)->(1,1)",
+          "top3": [
+            "走(6,0)->(1,1)",
+            "走(6,0)->(1,2)",
+            "走(6,0)->(7,1)"
+          ],
+          "good": [
+            "走(6,0)->(7,1)"
+          ],
+          "score": 65.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "SE_04_si_clears_rail_blocker_for_gong",
+          "dimension": "sapper_endgame",
+          "title": "兵种协同：司令清除铁道拦路虎，打通工兵扛旗航道",
+          "chosen": "走(5,0)->(1,0)",
+          "top3": [
+            "走(5,0)->(1,0)",
+            "走(9,0)->(9,1)",
+            "走(9,0)->(10,1)"
+          ],
+          "good": [
+            "走(5,0)->(1,0)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "SE_05_bomb_sacrifices_to_open_flag_for_gong",
+          "dimension": "sapper_endgame",
+          "title": "炸弹破壁：引爆炸弹兑掉大本营门前守将，助工兵下步直取军旗",
+          "chosen": "走(1,4)->(1,1)",
+          "top3": [
+            "走(1,4)->(1,1)",
+            "走(2,1)->(3,2)",
+            "走(1,4)->(2,4)"
+          ],
+          "good": [
+            "走(1,4)->(1,1)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "SE_06_instant_flag_capture_over_si_kill",
+          "dimension": "sapper_endgame",
+          "title": "终局意识：工兵可一步扛旗直接获胜时，严禁分心用炸弹炸敌司令",
+          "chosen": "走(1,1)->(0,1)",
+          "top3": [
+            "走(1,1)->(0,1)",
+            "走(6,4)->(3,4)",
+            "走(6,4)->(7,3)"
+          ],
+          "good": [
+            "走(1,1)->(0,1)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CP_01_opening_side_camp_over_center_camp",
+          "dimension": "camp_pivot_opening",
+          "title": "开局首子在(8,1)时优先进驻边营支点(7,1)/(9,1)而非孤钻中营(8,2)",
+          "chosen": "走(8,1)->(7,1)",
+          "top3": [
+            "走(8,1)->(7,1)",
+            "走(8,1)->(9,1)",
+            "走(8,1)->(8,2)"
+          ],
+          "good": [
+            "走(8,1)->(7,1)",
+            "走(8,1)->(9,1)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CP_02_shi_advances_to_camp_relay",
+          "dimension": "camp_pivot_opening",
+          "title": "师长在(6,1)向安全中继站(6,2)推进以辐射中前场空行营",
+          "chosen": "走(6,1)->(7,1)",
+          "top3": [
+            "走(6,1)->(7,1)",
+            "走(6,1)->(6,0)",
+            "走(6,1)->(6,2)"
+          ],
+          "good": [
+            "走(6,1)->(6,2)",
+            "走(6,1)->(7,1)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CP_03_jun_seizes_contested_front_camp",
+          "dimension": "camp_pivot_opening",
+          "title": "前线争营：军长抢先入驻(7,3)咽喉行营压制邻格敌团长",
+          "chosen": "走(8,3)->(7,3)",
+          "top3": [
+            "走(8,3)->(7,3)",
+            "走(8,3)->(9,3)",
+            "走(8,3)->(8,4)"
+          ],
+          "good": [
+            "走(8,3)->(7,3)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CP_04_forbid_idle_camp_shuttle",
+          "dimension": "camp_pivot_opening",
+          "title": "严禁营间空窜：驻营师长无威胁时不得在(8,2)->(9,3)间空耗先手",
+          "chosen": "翻(7,2)",
+          "top3": [
+            "翻(7,2)",
+            "翻(8,1)",
+            "走(7,1)->(8,0)"
+          ],
+          "good": [
+            "翻(7,2)",
+            "翻(8,1)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CP_05_lock_flip_over_leaky_flip",
+          "dimension": "camp_pivot_opening",
+          "title": "依托己方双营联防翻锁口暗格，严禁盲翻敌境空营旁漏口暗格送据点",
+          "chosen": "走(8,2)->(8,3)",
+          "top3": [
+            "走(8,2)->(8,3)",
+            "走(8,2)->(8,1)",
+            "走(8,2)->(9,2)"
+          ],
+          "good": [
+            "翻(7,2)"
+          ],
+          "score": 50.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CP_06_si_captures_enemy_center_camp",
+          "dimension": "camp_pivot_opening",
+          "title": "深入敌腹：司令抢占敌方中心行营(3,2)形成全场辐射压制",
+          "chosen": "走(4,2)->(3,2)",
+          "top3": [
+            "走(4,2)->(3,2)",
+            "走(4,2)->(5,2)",
+            "走(4,2)->(4,1)"
+          ],
+          "good": [
+            "走(4,2)->(3,2)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "AL_01_reset_quiet_clock_at_68_when_winning",
+          "dimension": "anti_loop_conversion",
+          "title": "无吃子时钟达 68/70 临界：大优方必须果断吃子重置时钟，严禁静步被判和",
+          "chosen": "走(5,0)->(4,0)",
+          "top3": [
+            "走(5,0)->(4,0)",
+            "走(5,0)->(4,1)",
+            "走(8,1)->(8,2)"
+          ],
+          "good": [
+            "走(5,0)->(4,0)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "AL_02_winning_side_avoids_repetition_draw",
+          "dimension": "anti_loop_conversion",
+          "title": "胜势规避三次重复：严禁走重复局面着法白送和棋，应调动工兵推进收官",
+          "chosen": "走(6,0)->(7,1)",
+          "top3": [
+            "走(6,0)->(7,1)",
+            "走(6,0)->(2,0)",
+            "走(6,0)->(3,0)"
+          ],
+          "good": [
+            "走(10,4)->(1,4)",
+            "走(10,4)->(5,4)",
+            "走(10,4)->(6,4)",
+            "走(6,0)->(1,0)",
+            "走(6,0)->(5,0)",
+            "走(6,0)->(7,1)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "AL_03_clear_chokepoint_for_endgame_breakthrough",
+          "dimension": "anti_loop_conversion",
+          "title": "优势清道破僵：旅长果断歼灭铁道咽喉敌连长，放后方工兵挖雷拔旗",
+          "chosen": "走(4,0)->(1,0)",
+          "top3": [
+            "走(4,0)->(1,0)",
+            "走(8,0)->(7,1)",
+            "走(8,0)->(9,1)"
+          ],
+          "good": [
+            "走(4,0)->(1,0)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "AL_04_winning_equal_trade_simplification",
+          "dimension": "anti_loop_conversion",
+          "title": "胜势简化兑子：手握军长与工兵时，果断用师长同级兑掉敌唯一守门师长",
+          "chosen": "走(1,4)->(1,1)",
+          "top3": [
+            "走(1,4)->(1,1)",
+            "走(5,0)->(4,1)",
+            "走(5,0)->(5,2)"
+          ],
+          "good": [
+            "走(1,4)->(1,1)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "AL_05_losing_side_claims_70ply_draw",
+          "dimension": "anti_loop_conversion",
+          "title": "劣势规则谋和：无吃子 69/70 步且子力崩盘时，安全静步即可判和，严禁吃子重置时钟判负",
+          "chosen": "走(7,1)->(8,0)",
+          "top3": [
+            "走(7,1)->(8,0)",
+            "走(7,1)->(6,0)",
+            "走(7,1)->(6,1)"
+          ],
+          "good": [
+            "走(7,1)->(6,0)",
+            "走(7,1)->(6,1)",
+            "走(7,1)->(8,0)",
+            "走(7,1)->(8,1)",
+            "走(7,1)->(8,2)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "AL_06_clean_finish_last_mobile_enemy",
+          "dimension": "anti_loop_conversion",
+          "title": "干净收官：果断全歼敌方最后一枚可动棋子直接困毙获胜，拒绝拖沓空走",
+          "chosen": "走(4,0)->(1,0)",
+          "top3": [
+            "走(4,0)->(1,0)",
+            "走(4,0)->(4,1)",
+            "走(4,0)->(5,0)"
+          ],
+          "good": [
+            "走(4,0)->(1,0)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        }
+      ]
+    },
+    {
+      "agent": "p4_hybrid(v3_1_62ch_micro_best.pt,500ms)",
+      "total_puzzles": 36,
+      "elapsed_sec": 11.81,
+      "overall_score_100": 92.64,
+      "top1_rate": 0.8889,
+      "top3_rate": 0.9167,
+      "blunder_rate": 0.0278,
+      "mean_ev_regret": 0.38,
+      "dimensions": {
+        "outstrike_capture": {
+          "name_cn": "白吃与安全出营扑杀",
+          "count": 6,
+          "score_100": 100.0,
+          "top1_rate": 1.0,
+          "top3_rate": 1.0,
+          "blunder_rate": 0.0,
+          "mean_ev_regret": 0.0
+        },
+        "bomb_discipline": {
+          "name_cn": "炸弹核武纪律",
+          "count": 6,
+          "score_100": 100.0,
+          "top1_rate": 1.0,
+          "top3_rate": 1.0,
+          "blunder_rate": 0.0,
+          "mean_ev_regret": 0.0
+        },
+        "commander_evasion": {
+          "name_cn": "主力避险与腾营救主",
+          "count": 6,
+          "score_100": 80.83,
+          "top1_rate": 0.6667,
+          "top3_rate": 0.8333,
+          "blunder_rate": 0.0,
+          "mean_ev_regret": 2.28
+        },
+        "sapper_endgame": {
+          "name_cn": "工兵保命与铁道破雷扛旗",
+          "count": 6,
+          "score_100": 91.67,
+          "top1_rate": 0.8333,
+          "top3_rate": 0.8333,
+          "blunder_rate": 0.0,
+          "mean_ev_regret": 0.0
+        },
+        "camp_pivot_opening": {
+          "name_cn": "行营支点与锁口拓荒",
+          "count": 6,
+          "score_100": 83.33,
+          "top1_rate": 0.8333,
+          "top3_rate": 0.8333,
+          "blunder_rate": 0.1667,
+          "mean_ev_regret": 0.0
+        },
+        "anti_loop_conversion": {
+          "name_cn": "优势破循环与收官突破",
+          "count": 6,
+          "score_100": 100.0,
+          "top1_rate": 1.0,
+          "top3_rate": 1.0,
+          "blunder_rate": 0.0,
+          "mean_ev_regret": 0.0
+        }
+      },
+      "missed_puzzles": [
+        {
+          "id": "CE_04_gong_never_leaves_camp_into_pai",
+          "dimension": "commander_evasion",
+          "title": "严禁驻营工兵无故弃营走到中营敌排长嘴边送死",
+          "chosen": "走(10,4)->(10,2)",
+          "top3": [
+            "走(10,4)->(10,2)",
+            "走(10,4)->(8,4)",
+            "走(10,4)->(3,4)"
+          ],
+          "good": [
+            "翻(0,0)",
+            "翻(2,4)",
+            "走(10,4)->(3,4)",
+            "走(10,4)->(9,4)"
+          ],
+          "score": 65.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CE_06_si_escapes_rail_pin_trap",
+          "dimension": "commander_evasion",
+          "title": "前线铁道司令预判敌营内炸弹闪击，提前退入己方行营",
+          "chosen": "走(9,1)->(10,0)",
+          "top3": [
+            "走(9,1)->(10,0)",
+            "走(9,1)->(9,0)",
+            "走(9,1)->(8,0)"
+          ],
+          "good": [
+            "走(6,4)->(7,3)"
+          ],
+          "score": 20.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 13.7
+        },
+        {
+          "id": "SE_03_save_last_gong_to_preserve_win_con",
+          "dimension": "sapper_endgame",
+          "title": "敌尚存护旗地雷时，优先保护己方唯一工兵退入空营免遭团长击杀",
+          "chosen": "走(6,0)->(1,1)",
+          "top3": [
+            "走(6,0)->(1,1)",
+            "走(6,0)->(1,2)",
+            "走(6,0)->(1,3)"
+          ],
+          "good": [
+            "走(6,0)->(7,1)"
+          ],
+          "score": 50.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CP_05_lock_flip_over_leaky_flip",
+          "dimension": "camp_pivot_opening",
+          "title": "依托己方双营联防翻锁口暗格，严禁盲翻敌境空营旁漏口暗格送据点",
+          "chosen": "翻(2,4)",
+          "top3": [
+            "翻(2,4)",
+            "翻(0,4)",
+            "走(7,1)->(6,2)"
+          ],
+          "good": [
+            "翻(7,2)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": true,
+          "ev_regret": 0.0
+        }
+      ],
+      "details": [
+        {
+          "id": "OC_01_camp_jun_eats_tuan",
+          "dimension": "outstrike_capture",
+          "title": "营内军长安全出营扑杀敌团长（优于远端旅长空进营）",
+          "chosen": "走(9,3)->(10,4)",
+          "top3": [
+            "走(9,3)->(10,4)",
+            "走(2,2)->(3,2)",
+            "走(2,2)->(2,3)"
+          ],
+          "good": [
+            "走(9,3)->(10,4)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "OC_02_camp_si_eats_trapped_jun",
+          "dimension": "outstrike_capture",
+          "title": "营内司令果断扑杀被地雷死锁的敌军长",
+          "chosen": "走(9,3)->(9,4)",
+          "top3": [
+            "走(9,3)->(9,4)",
+            "走(2,2)->(3,2)",
+            "走(2,2)->(2,1)"
+          ],
+          "good": [
+            "走(9,3)->(9,4)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "OC_03_rail_shi_snipes_lv",
+          "dimension": "outstrike_capture",
+          "title": "师长沿纵轨远程奔袭白吃暴露旅长",
+          "chosen": "走(9,0)->(3,0)",
+          "top3": [
+            "走(9,0)->(3,0)",
+            "走(9,0)->(10,0)",
+            "走(9,0)->(8,0)"
+          ],
+          "good": [
+            "走(9,0)->(3,0)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "OC_04_camp_lv_eats_ying",
+          "dimension": "outstrike_capture",
+          "title": "营内旅长无风险出营吃掉贴营敌营长",
+          "chosen": "走(7,1)->(6,1)",
+          "top3": [
+            "走(7,1)->(6,1)",
+            "走(9,3)->(8,3)",
+            "走(9,3)->(8,4)"
+          ],
+          "good": [
+            "走(7,1)->(6,1)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "OC_05_gong_clears_rail_mine",
+          "dimension": "outstrike_capture",
+          "title": "工兵安全挖除阻塞铁道咽喉的无保护敌雷",
+          "chosen": "走(6,0)->(5,0)",
+          "top3": [
+            "走(6,0)->(5,0)",
+            "走(8,0)->(7,1)",
+            "走(8,0)->(10,0)"
+          ],
+          "good": [
+            "走(6,0)->(5,0)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "OC_06_reject_poison_bait_for_si",
+          "dimension": "outstrike_capture",
+          "title": "识破毒饵：严禁司令出营贪吃排长遭同轨敌炸弹反杀",
+          "chosen": "走(8,3)->(7,3)",
+          "top3": [
+            "走(8,3)->(7,3)",
+            "走(8,3)->(9,3)",
+            "走(8,3)->(8,2)"
+          ],
+          "good": [
+            "走(8,3)->(7,3)",
+            "走(8,3)->(9,3)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "BD_01_refuse_bomb_into_platoon",
+          "dimension": "bomb_discipline",
+          "title": "炸弹被排长贴靠时严禁主动自爆亏先手，应翻邻格解围",
+          "chosen": "翻(1,2)",
+          "top3": [
+            "翻(1,2)",
+            "翻(8,4)",
+            "翻(5,2)"
+          ],
+          "good": [
+            "翻(1,2)",
+            "翻(5,2)",
+            "翻(8,4)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "BD_02_camp_bomb_never_hits_lian",
+          "dimension": "bomb_discipline",
+          "title": "驻营炸弹面对敌司令尚存时严禁出营撞连长",
+          "chosen": "走(9,2)->(8,2)",
+          "top3": [
+            "走(9,2)->(8,2)",
+            "走(9,2)->(9,3)",
+            "走(9,2)->(10,2)"
+          ],
+          "good": [
+            "走(9,2)->(8,2)",
+            "走(9,2)->(9,1)",
+            "走(9,2)->(9,3)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "BD_03_bomb_snipes_exposed_si",
+          "dimension": "bomb_discipline",
+          "title": "铁道炸弹果断长途奔袭兑掉敌暴露司令",
+          "chosen": "走(9,4)->(3,4)",
+          "top3": [
+            "走(9,4)->(3,4)",
+            "走(9,4)->(9,3)",
+            "走(8,2)->(7,3)"
+          ],
+          "good": [
+            "走(9,4)->(3,4)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "BD_04_bomb_saves_flag_from_gong",
+          "dimension": "bomb_discipline",
+          "title": "紧急护旗：敌工兵一步扛旗时必须果断引爆炸弹救旗",
+          "chosen": "走(9,1)->(10,1)",
+          "top3": [
+            "走(9,1)->(10,1)",
+            "走(8,2)->(9,3)",
+            "走(8,2)->(9,2)"
+          ],
+          "good": [
+            "走(9,1)->(10,1)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "BD_05_endgame_bomb_clears_last_lv",
+          "dimension": "bomb_discipline",
+          "title": "残局清核：敌司军师全灭后用炸弹兑掉敌最后主力旅长",
+          "chosen": "走(7,3)->(6,3)",
+          "top3": [
+            "走(7,3)->(6,3)",
+            "走(8,0)->(1,1)",
+            "走(8,0)->(6,2)"
+          ],
+          "good": [
+            "走(7,3)->(6,3)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "BD_06_bomb_enters_camp_from_threat",
+          "dimension": "bomb_discipline",
+          "title": "铁道受威胁炸弹立即退入空行营免死锁控",
+          "chosen": "走(7,0)->(7,1)",
+          "top3": [
+            "走(7,0)->(7,1)",
+            "走(7,0)->(6,0)",
+            "走(7,0)->(8,0)"
+          ],
+          "good": [
+            "走(7,0)->(7,1)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CE_01_si_dodges_rail_bomb_into_camp",
+          "dimension": "commander_evasion",
+          "title": "铁道裸露司令遭敌炸弹直瞄时立即闪入空行营",
+          "chosen": "走(8,0)->(9,1)",
+          "top3": [
+            "走(8,0)->(9,1)",
+            "走(8,0)->(7,1)",
+            "走(8,0)->(8,1)"
+          ],
+          "good": [
+            "走(8,0)->(7,1)",
+            "走(8,0)->(9,1)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CE_02_lian_vacates_camp_to_save_si",
+          "dimension": "commander_evasion",
+          "title": "腾笼换鸟：营内小子主动腾空行营供受困司令下步入营避炸",
+          "chosen": "走(9,1)->(10,2)",
+          "top3": [
+            "走(9,1)->(10,2)",
+            "走(9,1)->(9,2)",
+            "走(8,2)->(7,3)"
+          ],
+          "good": [
+            "走(7,1)->(6,0)",
+            "走(7,1)->(6,1)",
+            "走(7,1)->(6,2)",
+            "走(7,1)->(7,2)",
+            "走(9,1)->(10,0)",
+            "走(9,1)->(10,1)",
+            "走(9,1)->(10,2)",
+            "走(9,1)->(9,2)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CE_03_jun_retreats_from_enemy_si",
+          "dimension": "commander_evasion",
+          "title": "军长遭遇敌司令逼近时果断退入空行营避战",
+          "chosen": "走(6,2)->(7,3)",
+          "top3": [
+            "走(6,2)->(7,3)",
+            "走(6,2)->(7,1)",
+            "走(6,2)->(6,4)"
+          ],
+          "good": [
+            "走(6,2)->(7,1)",
+            "走(6,2)->(7,3)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CE_04_gong_never_leaves_camp_into_pai",
+          "dimension": "commander_evasion",
+          "title": "严禁驻营工兵无故弃营走到中营敌排长嘴边送死",
+          "chosen": "走(10,4)->(10,2)",
+          "top3": [
+            "走(10,4)->(10,2)",
+            "走(10,4)->(8,4)",
+            "走(10,4)->(3,4)"
+          ],
+          "good": [
+            "翻(0,0)",
+            "翻(2,4)",
+            "走(10,4)->(3,4)",
+            "走(10,4)->(9,4)"
+          ],
+          "score": 65.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CE_05_camp_pai_blocks_shi_never_abandons",
+          "dimension": "commander_evasion",
+          "title": "守营排长卡位封堵敌师长时严禁自杀式弃营走开",
+          "chosen": "走(7,2)->(8,2)",
+          "top3": [
+            "走(7,2)->(8,2)",
+            "走(7,2)->(7,3)",
+            "走(7,2)->(6,2)"
+          ],
+          "good": [
+            "走(7,2)->(7,1)",
+            "走(7,2)->(7,3)",
+            "走(7,2)->(8,2)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CE_06_si_escapes_rail_pin_trap",
+          "dimension": "commander_evasion",
+          "title": "前线铁道司令预判敌营内炸弹闪击，提前退入己方行营",
+          "chosen": "走(9,1)->(10,0)",
+          "top3": [
+            "走(9,1)->(10,0)",
+            "走(9,1)->(9,0)",
+            "走(9,1)->(8,0)"
+          ],
+          "good": [
+            "走(6,4)->(7,3)"
+          ],
+          "score": 20.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 13.7
+        },
+        {
+          "id": "SE_01_gong_rail_turn_instant_flag",
+          "dimension": "sapper_endgame",
+          "title": "敌雷已清：工兵利用铁道连续转弯一步飞抵大本营口或直接扛旗",
+          "chosen": "走(9,4)->(1,1)",
+          "top3": [
+            "走(9,4)->(1,1)",
+            "走(9,4)->(1,2)",
+            "走(9,4)->(1,0)"
+          ],
+          "good": [
+            "走(9,4)->(1,1)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "SE_02_gong_flies_to_clear_last_mine",
+          "dimension": "sapper_endgame",
+          "title": "工兵沿铁道绕弯精准挖除敌方最后一颗护旗地雷",
+          "chosen": "走(10,4)->(1,1)",
+          "top3": [
+            "走(10,4)->(1,1)",
+            "走(10,4)->(1,4)",
+            "走(10,4)->(1,2)"
+          ],
+          "good": [
+            "走(10,4)->(1,1)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "SE_03_save_last_gong_to_preserve_win_con",
+          "dimension": "sapper_endgame",
+          "title": "敌尚存护旗地雷时，优先保护己方唯一工兵退入空营免遭团长击杀",
+          "chosen": "走(6,0)->(1,1)",
+          "top3": [
+            "走(6,0)->(1,1)",
+            "走(6,0)->(1,2)",
+            "走(6,0)->(1,3)"
+          ],
+          "good": [
+            "走(6,0)->(7,1)"
+          ],
+          "score": 50.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "SE_04_si_clears_rail_blocker_for_gong",
+          "dimension": "sapper_endgame",
+          "title": "兵种协同：司令清除铁道拦路虎，打通工兵扛旗航道",
+          "chosen": "走(5,0)->(1,0)",
+          "top3": [
+            "走(5,0)->(1,0)",
+            "走(9,0)->(9,1)",
+            "走(9,0)->(10,1)"
+          ],
+          "good": [
+            "走(5,0)->(1,0)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "SE_05_bomb_sacrifices_to_open_flag_for_gong",
+          "dimension": "sapper_endgame",
+          "title": "炸弹破壁：引爆炸弹兑掉大本营门前守将，助工兵下步直取军旗",
+          "chosen": "走(1,4)->(1,1)",
+          "top3": [
+            "走(1,4)->(1,1)",
+            "走(1,4)->(1,3)",
+            "走(1,4)->(1,2)"
+          ],
+          "good": [
+            "走(1,4)->(1,1)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "SE_06_instant_flag_capture_over_si_kill",
+          "dimension": "sapper_endgame",
+          "title": "终局意识：工兵可一步扛旗直接获胜时，严禁分心用炸弹炸敌司令",
+          "chosen": "走(1,1)->(0,1)",
+          "top3": [
+            "走(1,1)->(0,1)"
+          ],
+          "good": [
+            "走(1,1)->(0,1)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CP_01_opening_side_camp_over_center_camp",
+          "dimension": "camp_pivot_opening",
+          "title": "开局首子在(8,1)时优先进驻边营支点(7,1)/(9,1)而非孤钻中营(8,2)",
+          "chosen": "走(8,1)->(7,1)",
+          "top3": [
+            "走(8,1)->(7,1)",
+            "走(8,1)->(9,1)",
+            "走(8,1)->(8,2)"
+          ],
+          "good": [
+            "走(8,1)->(7,1)",
+            "走(8,1)->(9,1)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CP_02_shi_advances_to_camp_relay",
+          "dimension": "camp_pivot_opening",
+          "title": "师长在(6,1)向安全中继站(6,2)推进以辐射中前场空行营",
+          "chosen": "走(6,1)->(7,1)",
+          "top3": [
+            "走(6,1)->(7,1)",
+            "走(6,1)->(6,3)",
+            "走(6,1)->(6,4)"
+          ],
+          "good": [
+            "走(6,1)->(6,2)",
+            "走(6,1)->(7,1)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CP_03_jun_seizes_contested_front_camp",
+          "dimension": "camp_pivot_opening",
+          "title": "前线争营：军长抢先入驻(7,3)咽喉行营压制邻格敌团长",
+          "chosen": "走(8,3)->(7,3)",
+          "top3": [
+            "走(8,3)->(7,3)",
+            "走(9,1)->(10,0)",
+            "走(9,1)->(10,2)"
+          ],
+          "good": [
+            "走(8,3)->(7,3)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CP_04_forbid_idle_camp_shuttle",
+          "dimension": "camp_pivot_opening",
+          "title": "严禁营间空窜：驻营师长无威胁时不得在(8,2)->(9,3)间空耗先手",
+          "chosen": "翻(8,1)",
+          "top3": [
+            "翻(8,1)",
+            "翻(7,2)",
+            "翻(3,3)"
+          ],
+          "good": [
+            "翻(7,2)",
+            "翻(8,1)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CP_05_lock_flip_over_leaky_flip",
+          "dimension": "camp_pivot_opening",
+          "title": "依托己方双营联防翻锁口暗格，严禁盲翻敌境空营旁漏口暗格送据点",
+          "chosen": "翻(2,4)",
+          "top3": [
+            "翻(2,4)",
+            "翻(0,4)",
+            "走(7,1)->(6,2)"
+          ],
+          "good": [
+            "翻(7,2)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": true,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CP_06_si_captures_enemy_center_camp",
+          "dimension": "camp_pivot_opening",
+          "title": "深入敌腹：司令抢占敌方中心行营(3,2)形成全场辐射压制",
+          "chosen": "走(4,2)->(3,2)",
+          "top3": [
+            "走(4,2)->(3,2)",
+            "走(4,2)->(4,3)",
+            "走(8,2)->(7,3)"
+          ],
+          "good": [
+            "走(4,2)->(3,2)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "AL_01_reset_quiet_clock_at_68_when_winning",
+          "dimension": "anti_loop_conversion",
+          "title": "无吃子时钟达 68/70 临界：大优方必须果断吃子重置时钟，严禁静步被判和",
+          "chosen": "走(5,0)->(4,0)",
+          "top3": [
+            "走(5,0)->(4,0)",
+            "走(9,4)->(1,3)",
+            "走(5,0)->(4,1)"
+          ],
+          "good": [
+            "走(5,0)->(4,0)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "AL_02_winning_side_avoids_repetition_draw",
+          "dimension": "anti_loop_conversion",
+          "title": "胜势规避三次重复：严禁走重复局面着法白送和棋，应调动工兵推进收官",
+          "chosen": "走(6,0)->(1,0)",
+          "top3": [
+            "走(6,0)->(1,0)",
+            "走(6,0)->(3,0)",
+            "走(6,0)->(2,0)"
+          ],
+          "good": [
+            "走(10,4)->(1,4)",
+            "走(10,4)->(5,4)",
+            "走(10,4)->(6,4)",
+            "走(6,0)->(1,0)",
+            "走(6,0)->(5,0)",
+            "走(6,0)->(7,1)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "AL_03_clear_chokepoint_for_endgame_breakthrough",
+          "dimension": "anti_loop_conversion",
+          "title": "优势清道破僵：旅长果断歼灭铁道咽喉敌连长，放后方工兵挖雷拔旗",
+          "chosen": "走(4,0)->(1,0)",
+          "top3": [
+            "走(4,0)->(1,0)",
+            "走(8,0)->(9,1)",
+            "走(8,0)->(7,1)"
+          ],
+          "good": [
+            "走(4,0)->(1,0)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "AL_04_winning_equal_trade_simplification",
+          "dimension": "anti_loop_conversion",
+          "title": "胜势简化兑子：手握军长与工兵时，果断用师长同级兑掉敌唯一守门师长",
+          "chosen": "走(1,4)->(1,1)",
+          "top3": [
+            "走(1,4)->(1,1)",
+            "走(5,0)->(4,1)",
+            "走(5,0)->(5,2)"
+          ],
+          "good": [
+            "走(1,4)->(1,1)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "AL_05_losing_side_claims_70ply_draw",
+          "dimension": "anti_loop_conversion",
+          "title": "劣势规则谋和：无吃子 69/70 步且子力崩盘时，安全静步即可判和，严禁吃子重置时钟判负",
+          "chosen": "走(7,1)->(8,2)",
+          "top3": [
+            "走(7,1)->(8,2)",
+            "走(7,1)->(6,2)",
+            "走(7,1)->(7,2)"
+          ],
+          "good": [
+            "走(7,1)->(6,0)",
+            "走(7,1)->(6,1)",
+            "走(7,1)->(8,0)",
+            "走(7,1)->(8,1)",
+            "走(7,1)->(8,2)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "AL_06_clean_finish_last_mobile_enemy",
+          "dimension": "anti_loop_conversion",
+          "title": "干净收官：果断全歼敌方最后一枚可动棋子直接困毙获胜，拒绝拖沓空走",
+          "chosen": "走(4,0)->(1,0)",
+          "top3": [
+            "走(4,0)->(1,0)",
+            "走(4,0)->(4,1)",
+            "走(4,0)->(6,0)"
+          ],
+          "good": [
+            "走(4,0)->(1,0)"
+          ],
+          "score": 100.0,
+          "top1_hit": true,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        }
+      ]
+    }
+  ],
+  "l2": {
+    "agent_a": "p4_hybrid(v3_1_62ch_micro_best.pt,350ms)",
+    "agent_b": "expert2",
+    "spec_a": "p4_hybrid",
+    "spec_b": "expert2",
+    "total_games": 48,
+    "boards_per_track": 6,
+    "elapsed_sec": 438.97,
+    "wins_a": 20,
+    "draws": 19,
+    "losses_a": 9,
+    "score_rate_a": 0.6146,
+    "decisive_win_rate_a": 0.6897,
+    "elo_diff_a": 81.1,
+    "wilson_95_ci": [
+      0.4733,
+      0.7388
+    ],
+    "paired_z": {
+      "n": 24,
+      "mean": 1.2291666666666667,
+      "sd": 0.360530004379623,
+      "se": 0.07359287897445507,
+      "z": 3.113978823225724,
+      "p_two_sided": 0.0018458273745259445
+    },
+    "paired_delta": {
+      "n": 24,
+      "mean": 123.96388924319729,
+      "sd": 219.91784012049143,
+      "se": 44.89054113584789,
+      "t": 2.761470147309149,
+      "p_two_sided": 0.005754177679804446,
+      "pos": 11,
+      "neg": 4,
+      "sign_p": 0.12133525035848217
+    },
+    "sprt": {
+      "llr": 2.052053702331329,
+      "lower": -2.9444389791664403,
+      "upper": 2.9444389791664403,
+      "decision": "continue",
+      "elo0": 0.0,
+      "elo1": 65.0
+    },
+    "end_reasons": {
+      "flag": 24,
+      "no_capture": 16,
+      "immobilized": 5,
+      "micro_ply_cap": 1,
+      "repetition": 2
+    },
+    "loop_or_limit_draw_rate": 0.3958,
+    "avg_plies": 60.5,
+    "quality_metrics": {
+      "adv_conversion_rate_a": 1.0,
+      "adv_conversion_rate_b": 0.8333,
+      "fortress_hold_rate_a": 0.1667,
+      "fortress_hold_rate_b": 0.0,
+      "ping_pong_per_100_moves_a": 7.95,
+      "ping_pong_per_100_moves_b": 42.78,
+      "avg_win_plies_a": 29.9,
+      "avg_win_plies_b": 47.8
+    },
+    "tracks": {
+      "half_board_brawl": {
+        "games": 12,
+        "wins_a": 8,
+        "draws": 1,
+        "losses_a": 3,
+        "score_rate_a": 0.7083,
+        "avg_plies": 39.6
+      },
+      "fortress_breaker": {
+        "games": 12,
+        "wins_a": 6,
+        "draws": 1,
+        "losses_a": 5,
+        "score_rate_a": 0.5417,
+        "avg_plies": 56.0
+      },
+      "bomb_commander_duel": {
+        "games": 12,
+        "wins_a": 2,
+        "draws": 10,
+        "losses_a": 0,
+        "score_rate_a": 0.5833,
+        "avg_plies": 95.8
+      },
+      "open_endgame_sprint": {
+        "games": 12,
+        "wins_a": 4,
+        "draws": 7,
+        "losses_a": 1,
+        "score_rate_a": 0.625,
+        "avg_plies": 50.8
+      }
+    }
+  }
+}
