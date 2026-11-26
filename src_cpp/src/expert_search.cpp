@@ -1,8 +1,12 @@
 #include "expert_search.h"
 
+#include "endgame_tb.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <mutex>
+#include <thread>
 
 namespace junqi {
 
@@ -500,10 +504,13 @@ double ExpertSearch::negamax_(JunqiBoard& b, int depth, int ply_depth,
                               double alpha, double beta) {
     stats.nodes++;
 
-    if ((stats.nodes & 511) == 0 && has_deadline_ &&
-        std::chrono::steady_clock::now().time_since_epoch() >= deadline_) {
-        stopped = true;
-        return alpha;
+    if ((stats.nodes & 511) == 0) {
+        if ((shared_stop_ != nullptr && shared_stop_->load(std::memory_order_relaxed)) ||
+            (has_deadline_ && std::chrono::steady_clock::now().time_since_epoch() >= deadline_)) {
+            stopped = true;
+            if (shared_stop_ != nullptr) shared_stop_->store(true, std::memory_order_relaxed);
+            return alpha;
+        }
     }
 
     if (b.is_terminal()) {
@@ -516,6 +523,11 @@ double ExpertSearch::negamax_(JunqiBoard& b, int depth, int ply_depth,
 
     uint64_t zk = b.compute_zobrist();
     if (in_path(zk)) return 0.0;
+
+    double tb_score = 0.0;
+    if (probe_endgame_tb(b, &tb_score)) {
+        return tb_score;
+    }
 
     bool has_tt_move = false;
     Action tt_move{};
@@ -602,6 +614,255 @@ double ExpertSearch::chance_flip_blob(const std::string& blob, int pos, int dept
     JunqiBoard b = board_from_blob(blob);
     path_ = base_path_;
     return chance_flip_(b, static_cast<uint8_t>(pos), depth, ply_depth, alpha, beta);
+}
+
+double ExpertSearch::eval_single_root_cand_(JunqiBoard& root_b, const RootCandSpec& spec,
+                                            int depth, bool use_window, double alpha_needed,
+                                            bool* out_exact) {
+    if (spec.is_terminal_move) {
+        *out_exact = true;
+        return spec.terminal_val;
+    }
+    const double win_sc = static_cast<double>(EXPERT_WIN_SCORE);
+    if (spec.act.kind == ActionKind::MOVE) {
+        JunqiBoard nxt = board_from_blob(spec.child_blob);
+        path_ = base_path_;
+        if (use_window && alpha_needed > -win_sc + 2.0) {
+            double val = -negamax_(nxt, depth - 1, 1, -alpha_needed - 0.05, -alpha_needed);
+            *out_exact = false;
+            bool is_stopped = stopped || (shared_stop_ != nullptr && shared_stop_->load(std::memory_order_relaxed));
+            if (val > alpha_needed && !is_stopped) {
+                path_ = base_path_;
+                val = -negamax_(nxt, depth - 1, 1, -win_sc, -alpha_needed);
+                *out_exact = true;
+            }
+            return val;
+        }
+        *out_exact = true;
+        return -negamax_(nxt, depth - 1, 1, -win_sc, win_sc);
+    } else {
+        JunqiBoard b_copy = root_b;
+        path_ = base_path_;
+        double val = chance_flip_(b_copy, spec.act.frm, depth, 0, alpha_needed, win_sc);
+        *out_exact = (!use_window) || (val > alpha_needed);
+        return val;
+    }
+}
+
+std::vector<RootCandResult> ExpertSearch::search_root_parallel(
+    const std::string& root_blob,
+    const std::vector<RootCandSpec>& cands,
+    int depth,
+    double win_margin,
+    bool exact_all,
+    double corridor_margin,
+    int num_threads) {
+    const size_t n = cands.size();
+    std::vector<RootCandResult> results(n);
+    if (n == 0) return results;
+
+    const double win_sc = static_cast<double>(EXPERT_WIN_SCORE);
+    auto compute_total = [&](double val, const RootCandSpec& sp) -> double {
+        double soft_scale = (std::abs(val) >= win_sc * 0.5) ? 0.01 : 1.0;
+        double bonus_part = sp.adj_offset + sp.r_pen;
+        return (val - sp.r_pen) + soft_scale * bonus_part;
+    };
+
+    auto compute_alpha = [&](size_t idx, double cur_best_tot, const RootCandSpec& sp, bool* out_use_w) -> double {
+        if (idx == 0 || cur_best_tot <= -win_sc * 0.5) {
+            *out_use_w = false;
+            return -win_sc;
+        }
+        if (exact_all) {
+            // 战术走廊窗口剪枝：前 3 主变保持全窗口精确估值，第 4 个起以走廊下界 alpha_needed 截断劣着，
+            // 凡进入走廊的候选均自动触发全窗口重搜，确保走廊内分值 100% 精确无损！
+            if (idx < 3) {
+                *out_use_w = false;
+                return -win_sc;
+            }
+            *out_use_w = true;
+            if (cur_best_tot >= win_sc * 0.5) {
+                return std::max(-win_sc, std::min(win_sc - 0.5, cur_best_tot + sp.r_pen - 20.0));
+            }
+            return std::max(-win_sc, std::min(win_sc - 1.0, cur_best_tot - sp.adj_offset - corridor_margin));
+        }
+        *out_use_w = true;
+        if (cur_best_tot >= win_sc * 0.5) {
+            return std::max(-win_sc, std::min(win_sc - 0.5, cur_best_tot + sp.r_pen - 0.5));
+        }
+        return std::max(-win_sc, std::min(win_sc - 1.0, cur_best_tot - sp.adj_offset - win_margin));
+    };
+
+    if (is_stopped() ||
+        (has_deadline_ && std::chrono::steady_clock::now().time_since_epoch() >= deadline_)) {
+        set_stopped(true);
+        return results;
+    }
+
+    JunqiBoard root_b = board_from_blob(root_blob);
+
+    // 1. YBWC 主变先行（PV Move #0）：在主搜索核全窗口跑完第 0 候选，预热主 TT 并建立紧致下界 cur_best_total
+    atomic_stop_.store(stopped, std::memory_order_relaxed);
+    shared_stop_ = &atomic_stop_;
+    {
+        bool ex0 = true;
+        double v0 = eval_single_root_cand_(root_b, cands[0], depth, false, -win_sc, &ex0);
+        if (is_stopped()) {
+            set_stopped(true);
+            shared_stop_ = nullptr;
+            if (depth <= 1) {
+                results[0] = RootCandResult{v0, ex0, true};
+            }
+            return results;
+        }
+        results[0] = RootCandResult{v0, ex0, true};
+    }
+
+    if (n == 1) {
+        shared_stop_ = nullptr;
+        tt_store(root_b.compute_zobrist(), depth, results[0].val, TT_FLAG_EXACT, cands[0].act);
+        return results;
+    }
+
+    double best_total = compute_total(results[0].val, cands[0]);
+    double best_raw = results[0].val;
+    Action best_act = cands[0].act;
+
+    int eff_threads = std::max(1, std::min<int>(num_threads, static_cast<int>(n - 1)));
+    if (depth <= 1) eff_threads = 1;  // d=1 仅微秒级，免除线程唤醒开销
+
+    if (eff_threads == 1) {
+        // 单线程零开销快路径（与历史串行循环逐位等价 + 走廊窗口剪枝）
+        for (size_t i = 1; i < n; ++i) {
+            if (has_deadline_ && std::chrono::steady_clock::now().time_since_epoch() >= deadline_) {
+                set_stopped(true);
+            }
+            if (is_stopped()) {
+                set_stopped(true);
+                break;
+            }
+            bool use_w = false;
+            double a_need = compute_alpha(i, best_total, cands[i], &use_w);
+            bool ex = false;
+            double v = eval_single_root_cand_(root_b, cands[i], depth, use_w, a_need, &ex);
+            if (depth > 1 && is_stopped()) {
+                set_stopped(true);
+                break;
+            }
+            results[i] = RootCandResult{v, ex, true};
+            double tot = compute_total(v, cands[i]);
+            if (ex && tot > best_total) {
+                best_total = tot;
+                best_raw = v;
+                best_act = cands[i].act;
+            }
+        }
+        shared_stop_ = nullptr;
+        if (!is_stopped()) {
+            tt_store(root_b.compute_zobrist(), depth, best_raw, TT_FLAG_EXACT, best_act);
+        }
+        return results;
+    }
+
+    // 2. 多核并行分发 #1 .. n-1（主实例作 Worker 0，持久化 helpers_ 作 Worker 1..eff_threads-1）
+    const size_t need_helpers = static_cast<size_t>(eff_threads - 1);
+    while (helpers_.size() < need_helpers) {
+        auto h = std::make_unique<ExpertSearch>();
+        h->clear_tt();
+        helpers_.push_back(std::move(h));
+    }
+
+    uint64_t root_zk = root_b.compute_zobrist();
+    for (size_t hi = 0; hi < need_helpers; ++hi) {
+        ExpertSearch& h = *helpers_[hi];
+        h.w = this->w;
+        h.qsearch_depth = this->qsearch_depth;
+        h.has_deadline_ = this->has_deadline_;
+        h.deadline_ = this->deadline_;
+        h.set_stopped(false);
+        h.shared_stop_ = &atomic_stop_;
+        h.base_path_ = this->base_path_;
+        h.reset_stats();
+        h.killers_ = this->killers_;
+        h.killer_n_ = this->killer_n_;
+        h.tt_store(root_zk, depth, results[0].val, TT_FLAG_LOWER_BOUND, cands[0].act);
+    }
+
+    std::atomic<size_t> next_idx{1};
+    std::mutex best_mtx;
+
+    auto worker_fn = [&](ExpertSearch* eng) {
+        JunqiBoard local_root = root_b;
+        while (true) {
+            if (atomic_stop_.load(std::memory_order_relaxed)) {
+                eng->stopped = true;
+                break;
+            }
+            if (eng->has_deadline_ &&
+                std::chrono::steady_clock::now().time_since_epoch() >= eng->deadline_) {
+                eng->stopped = true;
+                atomic_stop_.store(true, std::memory_order_relaxed);
+                break;
+            }
+            size_t idx = next_idx.fetch_add(1, std::memory_order_relaxed);
+            if (idx >= n) break;
+
+            double snap_best;
+            {
+                std::lock_guard<std::mutex> lk(best_mtx);
+                snap_best = best_total;
+            }
+            bool use_w = false;
+            double a_need = compute_alpha(idx, snap_best, cands[idx], &use_w);
+            bool ex = false;
+            double v = eng->eval_single_root_cand_(local_root, cands[idx], depth, use_w, a_need, &ex);
+            if (eng->stopped || atomic_stop_.load(std::memory_order_relaxed)) {
+                eng->stopped = true;
+                atomic_stop_.store(true, std::memory_order_relaxed);
+                break;
+            }
+            results[idx] = RootCandResult{v, ex, true};
+            if (ex) {
+                double tot = compute_total(v, cands[idx]);
+                std::lock_guard<std::mutex> lk(best_mtx);
+                if (tot > best_total) {
+                    best_total = tot;
+                    best_raw = v;
+                    best_act = cands[idx].act;
+                }
+            }
+        }
+    };
+
+    std::vector<std::thread> pool;
+    pool.reserve(need_helpers);
+    for (size_t hi = 0; hi < need_helpers; ++hi) {
+        pool.emplace_back(worker_fn, helpers_[hi].get());
+    }
+    worker_fn(this);
+    for (auto& th : pool) {
+        if (th.joinable()) th.join();
+    }
+
+    shared_stop_ = nullptr;
+    for (size_t hi = 0; hi < need_helpers; ++hi) {
+        ExpertSearch& h = *helpers_[hi];
+        h.shared_stop_ = nullptr;
+        if (h.stopped) this->set_stopped(true);
+        this->stats.nodes += h.stats.nodes;
+        this->stats.qnodes += h.stats.qnodes;
+        this->stats.chance_nodes += h.stats.chance_nodes;
+        this->stats.star1_cutoffs += h.stats.star1_cutoffs;
+        this->stats.pvs_researches += h.stats.pvs_researches;
+        this->stats.tt_hits += h.stats.tt_hits;
+    }
+    if (atomic_stop_.load(std::memory_order_relaxed)) {
+        this->set_stopped(true);
+    }
+    if (!this->is_stopped()) {
+        tt_store(root_zk, depth, best_raw, TT_FLAG_EXACT, best_act);
+    }
+    return results;
 }
 
 }  // namespace junqi

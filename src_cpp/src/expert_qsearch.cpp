@@ -1,5 +1,6 @@
 #include "expert_qsearch.h"
 
+#include "endgame_tb.h"
 #include "rules.h"
 
 #include <algorithm>
@@ -365,13 +366,25 @@ double ExpertQSearch::_score_action(const JunqiBoard& b, const Action& act) cons
 
     if (act.kind == ActionKind::FLIP) {
         int pos = act.frm;
-        int r = pos / COLS, c = pos % COLS;
+        int r = pos / COLS;
         Color opp = other_color(my);
+
+        int total_my_combat = 0;
+        if (my != Color::NONE) {
+            for (int p = 0; p < NUM_CELLS; ++p) {
+                const Piece& pc = b.cells[p];
+                if (!pc.is_empty() && pc.revealed && pc.color == my &&
+                    pc.rank != Rank::LEI && pc.rank != Rank::QI) {
+                    total_my_combat++;
+                }
+            }
+        }
 
         double camp_expansion_bonus = 0.0;
         bool has_friendly_camp = false;
         int friendly_camp_combat_rank = 0;
         bool has_safe_empty_camp = false;
+        bool friendly_around_empty_camp = false;
         int empty_adj_camps = 0;
         const CellNeighbors& nb = get_road_neighbors()[pos];
         for (int i = 0; i < nb.count; ++i) {
@@ -390,33 +403,17 @@ double ExpertQSearch::_score_action(const JunqiBoard& b, const Action& act) cons
                 const CellNeighbors& nb2 = get_road_neighbors()[np];
                 for (int j = 0; j < nb2.count; ++j) {
                     const Piece& e = b.cells[nb2.neighbors[j]];
-                    if (!e.is_empty() && e.revealed && e.color == opp) {
-                        enemy_around_camp = true;
-                        break;
+                    if (!e.is_empty() && e.revealed) {
+                        if (e.color == opp) {
+                            enemy_around_camp = true;
+                        } else if (e.color == my && e.rank != Rank::LEI && e.rank != Rank::QI) {
+                            friendly_around_empty_camp = true;
+                        }
                     }
                 }
                 if (!enemy_around_camp) has_safe_empty_camp = true;
             }
         }
-
-        if (has_friendly_camp) {
-            double rank_boost = (friendly_camp_combat_rank >= rank_value(Rank::SHI))
-                                    ? 15'000.0 : 5'000.0;
-            if (empty_adj_camps == 0) {
-                camp_expansion_bonus = 115'000.0 + rank_boost;
-            } else {
-                camp_expansion_bonus = 80'000.0 + rank_boost -
-                                       6'000.0 * std::min(empty_adj_camps, 2);
-            }
-        } else if (has_safe_empty_camp) {
-            camp_expansion_bonus = 40'000.0;
-        }
-
-        double territory_bias = 0.0;
-        if ((r >= 2 && r <= 4) || (r >= 7 && r <= 9)) territory_bias = 25'000.0;
-        else if (r == 5 || r == 6) territory_bias = 20'000.0;
-        else if (r == 1 || r == 10) territory_bias = 5'000.0;
-        else if (r == 0 || r == 11) territory_bias = -20'000.0;
 
         int friendly_guards = 0, enemy_threats = 0;
         for (int i = 0; i < nb.count; ++i) {
@@ -430,6 +427,30 @@ double ExpertQSearch::_score_action(const JunqiBoard& b, const Action& act) cons
                 else if (nbpc.rank != Rank::LEI && nbpc.rank != Rank::QI) enemy_threats += 1;
             }
         }
+
+        if (has_friendly_camp) {
+            double rank_boost = (friendly_camp_combat_rank >= rank_value(Rank::SHI))
+                                    ? 15'000.0 : 5'000.0;
+            if (empty_adj_camps == 0) {
+                camp_expansion_bonus = 115'000.0 + rank_boost;
+            } else {
+                camp_expansion_bonus = 80'000.0 + rank_boost -
+                                       6'000.0 * std::min(empty_adj_camps, 2);
+            }
+        } else if (empty_adj_camps > 0) {
+            bool supported = (total_my_combat == 0 || friendly_guards > 0 || friendly_around_empty_camp);
+            if (has_safe_empty_camp) {
+                camp_expansion_bonus = supported ? 40'000.0 : -15'000.0;
+            } else if (!supported) {
+                camp_expansion_bonus = -25'000.0;
+            }
+        }
+
+        double territory_bias = 0.0;
+        if ((r >= 2 && r <= 4) || (r >= 7 && r <= 9)) territory_bias = 25'000.0;
+        else if (r == 5 || r == 6) territory_bias = 20'000.0;
+        else if (r == 1 || r == 10) territory_bias = 5'000.0;
+        else if (r == 0 || r == 11) territory_bias = -20'000.0;
 
         if (territory_bias < -50'000.0 && friendly_guards > 0) {
             territory_bias = 10'000.0 * friendly_guards;
@@ -458,6 +479,11 @@ double ExpertQSearch::_qsearch(JunqiBoard& b, double alpha, double beta, int dep
         if (b.winner == -1) return 0.0;
         double win = EXPERT_WIN_SCORE - b.ply;
         return (b.winner == static_cast<int>(b.turn)) ? win : -win;
+    }
+
+    double tb_score = 0.0;
+    if (probe_endgame_tb(b, &tb_score)) {
+        return tb_score;
     }
 
     ExpertState est = expert_state_from_board(b);

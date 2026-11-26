@@ -7,6 +7,7 @@
 #include "rules.h"
 #include "eval_apk.h"
 #include "eval_expert.h"
+#include "endgame_tb.h"
 #include "expert_qsearch.h"
 #include "expert_search.h"
 #include "apk_engine.h"
@@ -225,9 +226,32 @@ PYBIND11_MODULE(junqi_core, m) {
         .def_property_readonly("qnodes", [](const ExpertQSearch& e) { return e.stats.qnodes; });
 
     // ---------------------------------------------------------------- 切片 3：完整搜索子树
+    py::class_<EndgameTBProbeResult>(m, "EndgameTBProbeResult")
+        .def_readonly("hit", &EndgameTBProbeResult::hit)
+        .def_readonly("outcome", &EndgameTBProbeResult::outcome)
+        .def_readonly("dtm", &EndgameTBProbeResult::dtm)
+        .def_readonly("score", &EndgameTBProbeResult::score);
+
+    m.def("probe_endgame_tb_blob", &probe_endgame_tb_blob, py::arg("blob"),
+          py::call_guard<py::gil_scoped_release>());
+
+    py::class_<RootCandSpec>(m, "RootCandSpec")
+        .def(py::init<>())
+        .def_readwrite("act", &RootCandSpec::act)
+        .def_readwrite("child_blob", &RootCandSpec::child_blob)
+        .def_readwrite("adj_offset", &RootCandSpec::adj_offset)
+        .def_readwrite("r_pen", &RootCandSpec::r_pen)
+        .def_readwrite("is_terminal_move", &RootCandSpec::is_terminal_move)
+        .def_readwrite("terminal_val", &RootCandSpec::terminal_val);
+
+    py::class_<RootCandResult>(m, "RootCandResult")
+        .def_readonly("val", &RootCandResult::val)
+        .def_readonly("exact", &RootCandResult::exact)
+        .def_readonly("completed", &RootCandResult::completed);
+
     py::class_<ExpertSearch, ExpertQSearch>(m, "ExpertSearch")
         .def(py::init<>())
-        .def_readwrite("stopped", &ExpertSearch::stopped)
+        .def_property("stopped", &ExpertSearch::is_stopped, &ExpertSearch::set_stopped)
         .def("reset_stats", &ExpertSearch::reset_stats)
         .def("clear_heuristics", &ExpertSearch::clear_heuristics)
         .def("clear_tt", &ExpertSearch::clear_tt)
@@ -240,6 +264,11 @@ PYBIND11_MODULE(junqi_core, m) {
         .def("chance_flip_blob", &ExpertSearch::chance_flip_blob, py::arg("blob"),
              py::arg("pos"), py::arg("depth"), py::arg("ply_depth"),
              py::arg("alpha"), py::arg("beta"),
+             py::call_guard<py::gil_scoped_release>())
+        .def("search_root_parallel", &ExpertSearch::search_root_parallel,
+             py::arg("root_blob"), py::arg("cands"), py::arg("depth"),
+             py::arg("win_margin"), py::arg("exact_all"),
+             py::arg("corridor_margin"), py::arg("num_threads"),
              py::call_guard<py::gil_scoped_release>())
         .def_property_readonly("nodes", [](const ExpertSearch& e) { return e.stats.nodes; })
         .def_property_readonly("qnodes", [](const ExpertSearch& e) { return e.stats.qnodes; })

@@ -8,13 +8,30 @@
 // `avoid`、`exact_root_scores`、`root_scores`、`_is_tactical` 等最易错的语义，
 // 留在 Python 可以零风险复用既有实现与既有测试。
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 #include "expert_qsearch.h"
 
 namespace junqi {
+
+struct RootCandSpec {
+    Action act{};
+    std::string child_blob{};  // MOVE 时非空；FLIP 时为空
+    double adj_offset{0.0};    // prior + after_val + urgency - r_pen
+    double r_pen{0.0};
+    bool is_terminal_move{false};
+    double terminal_val{0.0};
+};
+
+struct RootCandResult {
+    double val{0.0};
+    bool exact{false};
+    bool completed{false};
+};
 
 constexpr int TT_FLAG_EXACT = 0;
 constexpr int TT_FLAG_LOWER_BOUND = 1;
@@ -49,6 +66,17 @@ class ExpertSearch : public ExpertQSearch {
 public:
     bool stopped{false};
 
+    bool is_stopped() const {
+        return stopped || atomic_stop_.load(std::memory_order_relaxed);
+    }
+    void set_stopped(bool v) {
+        stopped = v;
+        atomic_stop_.store(v, std::memory_order_relaxed);
+        if (v && shared_stop_ != nullptr) {
+            shared_stop_->store(true, std::memory_order_relaxed);
+        }
+    }
+
     void reset_stats() { stats = ExpertQSearchStats{}; null_cache_valid_ = false; }
     void clear_heuristics();
     void clear_tt();
@@ -67,6 +95,17 @@ public:
                         double alpha, double beta);
     double chance_flip_blob(const std::string& blob, int pos, int depth, int ply_depth,
                             double alpha, double beta);
+
+    // P4 批量/多核根层并行搜索（YBWC + 战术走廊零窗口剪枝，全程释放 GIL）：
+    // 先在主搜索核跑完 #0 主变候选建立紧界，再将 #1..N-1 候选分发至 num_threads 个独立搜索核并行评估。
+    std::vector<RootCandResult> search_root_parallel(
+        const std::string& root_blob,
+        const std::vector<RootCandSpec>& cands,
+        int depth,
+        double win_margin,
+        bool exact_all,
+        double corridor_margin,
+        int num_threads);
 
 private:
     struct TTEntry {
@@ -102,6 +141,13 @@ private:
     bool null_cache_need_q_{false};
     double null_cache_ambient_{0.0};
     double null_cache_quiet_d_{0.0};
+
+    std::atomic<bool> atomic_stop_{false};
+    std::atomic<bool>* shared_stop_{nullptr};
+    std::vector<std::unique_ptr<ExpertSearch>> helpers_{};
+
+    double eval_single_root_cand_(JunqiBoard& root_b, const RootCandSpec& spec, int depth,
+                                  bool use_window, double alpha_needed, bool* out_exact);
 
     double negamax_(JunqiBoard& b, int depth, int ply_depth, double alpha, double beta);
     double chance_flip_(JunqiBoard& b, uint8_t pos, int depth, int ply_depth,
