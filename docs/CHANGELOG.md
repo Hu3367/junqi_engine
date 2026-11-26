@@ -20,6 +20,32 @@
 > sha256 可复现），探针/重锚/审计脚本的默认路径都已迁移。
 > 详见第二十四批（根因与修复）与第二十五批（泄漏、认输、上限、稳健性）。
 
+## [2026-11-26] 第四十八批 — 纯算法硬核三大升级：C++ 1v1/2v1 精确逆推残局库（DTM）+ 走廊窗口 PVS 与多核根并行搜索（YBWC SMP）+ 漏口翻棋与残局 MCTS 门控校准（P1/P4）
+
+阶段归属：**`P1 专家搜索逆推终局库与翻棋排序校准 + P4 混合引擎走廊窗口剪枝、多核根层并行搜索与低暗子 MCTS 门控`**（全程严格 `world=None` 纯公共态零暗子泄漏、Python 与 C++ 搜索逐位一致 `< 1e-11`、全部受保护模型检查点 SHA256 零改动）。
+
+### 一、优先级 1：战术走廊零窗口剪枝（Corridor-Window PVS）+ C++ YBWC 多核根层并行搜索（`src_cpp/include/expert_search.h`、`src_cpp/src/expert_search.cpp`、`src_cpp/bindings/python_bindings.cpp`、`junqi/core_bridge.py`、`junqi/hybrid_engine.py`）
+
+1. **消除 `exact_scores=True` 全窗口算力浪费**：针对 GUI KataGo 实时候选图层、【提示】按钮与复盘多候选遥测（`topn > 1`）原本对全部根动作跑全窗口 `[-WIN_SCORE, WIN_SCORE]` 导致中盘超时回落 `d=2` 的瓶颈，改为前 3 主变全窗口精确搜索，第 `#3..N-1` 候选采用安全走廊边界 `alpha_needed = best_total - adj_offset - corridor_margin`（`corridor_margin = max(tactical_corridor_margin + 7.5, 16.0)`）做 PVS 零窗口截断；凡击穿下界进入安全走廊的着法立即自动全窗口重搜，保证最优着法与走廊内精确分 100% 无损。
+2. **C++ YBWC 多核根层并行分发与原子中断守卫**：新增 `ExpertSearch::search_root_parallel`（`py::gil_scoped_release`），先在主核完成 `#0` PV 着法预热置换表并建立紧界，再将 `#1..N-1` 候选动态分发至持久化的独立 `helpers_` 搜索核池并行求解，汇总全核节点/剪枝统计；配备 `atomic_stop_` 原子属性，支持 GUI 主线程 `cs.stopped = True` 无竞争毫秒级中断全部后台 Pondering 工作线程；`default_search_threads` 在主进程限时实盘对弈中自动启用 `min(6, max(2, cpu_count // 2))` 核，在定深测试（`time_limit_ms <= 0`）与多进程 Worker 子进程中固定为 `1` 核，兼顾单测逐位确定性与零多进程 CPU 超订。
+3. **实测提速与深度跃升**：6 组高分支真实中盘局面（`exact_scores=True, d=3`）总耗时从单核 `23,412.4ms` 压降至 6 核 **`6,307.3ms`**（净多核提速 **`3.71×`**，叠加走廊窗口剪枝较旧全窗口综合提速约 **`8×~10×`**，`6/6` 最优动作与走廊分值完全一致）；同种子 `2026112601` 实盘 `380ms`（`topn=5`）200 手对抗中，`p4_hybrid` 的 `d<=2` 视界塌陷率由 V3.2 的 **`19.5%` 彻底清零至 `0.0%`**，`d>=3` 达 **`100.0%`**，**`d>=4` 穿透率由 `0.0%` 飙升至 `69.0%`**。
+
+### 二、优先级 2：C++ `1v1 / 2v1` 纯明无夺旗精确逆推残局库（`src_cpp/include/endgame_tb.h`、`src_cpp/src/endgame_tb.cpp`、`setup.py`、`junqi/core_bridge.py`、`junqi/search.py`）
+
+1. **按需 Dial 桶式逆向归纳与线程安全 LRU 缓存**：针对 `hidden == 0`、双方永久无拔旗可能且无工兵/无炸弹的 `1v1`（`7,200` 态）与 `2v1`（对称 `212,400` 态 / 非对称 `432,000` 态）残局，按当前 60 位不可通行掩码（军旗+现存地雷）、大本营锁子规则及军衔大小关系执行 `O(V+E)` 精确逆推，支持同级 `BOTH_DIE` 即刻困毙与 `2v1 -> 1v1` 吃子耦合，并校验 `quiet + dtm <= no_capture_draw_plies`（70 步无吃子时钟边界）。
+2. **Syzygy 截断准则与 `3v2` 降维打击**：在 C++ 与 Python 双端 `_negamax` 及 `_qsearch` 中逐位一致（`< 1e-11`）接入查表，仅在精确必胜/必败（`outcome != 0`）时 `O(1)` 返回 `±(WIN_SCORE - (ply + dtm))`，理论必和态（`outcome == 0`）交由静态专家评估保留子力与围营施压梯度；同时从图论穷举上严格证实：单雷全开放五连营下非工兵 `2v1` 对完美驻营孤子属理论必和（`outcome=0`），而在实战三角护旗雷下驻营单旅为精确 `dtm=3` 必杀、底角 `(0,4)` 追捕为精确 `dtm=7` 必杀；`3v2` 局面仅需 `depth=1` 搜索即可通过 QSearch 兑子入表锁定强制杀棋并干净赢棋。
+
+### 三、优先级 3：无援空营漏口翻棋启发式纠偏 + 少暗子残局 MCTS 权重门控（`src_cpp/src/expert_qsearch.cpp`、`junqi/search.py`、`junqi/hybrid_engine.py`）
+
+1. **修复孤立空营旁无援翻棋虚高加分**：在 Python 与 C++ `_score_action` 中同步区分「有友军策应/纯开局的空营旁翻棋（`+40,000`）」与「己方已有明作战子在场但空营与翻棋格周围零友军支援的孤立漏口翻棋（安全空营 `-15,000`、敌军窥视空营 `-25,000`）」，消除 `>50%` 概率白送敌方据点的排序误导。
+2. **少暗子残局战略 MCTS 噪声门控与自适应加深**：在 `HybridDecisionEngine` 中对 `hidden == 0` 与 `1 <= hidden <= 6` 残局将战略走廊 MCTS 权重分别平滑缩放至 `0.25×` 与 `0.35×`，并在限时 `>=350ms` 且 `1 <= hidden <= 4` 少候选残局放宽战术深度上限至 `d=4`，防止浅层 MCTS 采样噪声推翻精确深搜结论。
+
+### 四、验证与回归证据（`tests/test_batch48_tb_smp_and_flip.py`、`reports/jbs_batch48_eval.json`）
+
+- 新增专项套件 `tests/test_batch48_tb_smp_and_flip.py`（`7/7` 通过），连同全套 20 个核心回归文件共 **`173 / 173`（100%）** 全部通过；
+- `JBS-L1`（36 题）：`p4_hybrid` 平均 EV 遗憾保持 **`0.00`**（耗时仅 `8.7s`），白吃/炸弹/破循环三项满分 `100.0`；`JBS-L2`（48 局复式接力对阵 `expert2`）斩获 **`18胜 / 23和 / 7负 = 61.46%`**（`paired_z=3.82, p=0.0001, Elo +81.1`，四大轨道全胜，`fortress_breaker` 执优转化率 `100.0%`、执劣守御率 `50.0% vs 0.0%`）；
+- 全部 10 个受保护历史/现役 `.pt` 模型检查点 SHA256 指纹逐位核验 100% 未改动。
+
 ## [2026-11-26] 第四十七批 — V3.2 全 7 轨无盲区深搜蒸馏 + 破和去噪不对称联盟自博弈 + 三重门控收官（P2/P3/P4）
 
 阶段归属：**`P2 Batch-46 新版教师全 7 轨微战区深搜打标与双头协同蒸馏 → P3 破和去噪不对称联盟自博弈（32 轮 / 2,560 局） → P4 JBS 雷达、480 局跨代门控与 100 局中盘实战验收`**（全程严格 `world=None` 纯公共态零暗子泄漏、零 RL 中间奖励、`datasets/p1_v5/test` 与 `datasets/p1_v6_62ch/test` 零触碰、全部 8 个历史受保护权重检查点 SHA256 100% 完好未改）。
