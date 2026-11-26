@@ -486,6 +486,18 @@ def default_play_model_path() -> str:
     return "models/best.pt"
 
 
+def default_v3_model_path() -> str:
+    """选择推荐的 V3 (62ch 12×128) 树搜索与 P4 强混合推理模型权重（原历史权重保留不动）。"""
+    for cand in (
+        "models/v3_2_62ch_breakout_best.pt",
+        "models/v3_1_62ch_micro_best.pt",
+        "models/v3_62ch_selfplay_best.pt",
+    ):
+        if os.path.exists(cand):
+            return cand
+    return default_play_model_path()
+
+
 class HybridAgent:
     """P4 升级版强混合引擎代理（纯公共态双头先验 + C++ 全走子 PVS/Star1 战术深搜）。
 

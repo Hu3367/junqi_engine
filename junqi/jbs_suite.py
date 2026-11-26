@@ -800,12 +800,9 @@ def make_jbs_agent(spec: str, *,
       - `p4_hybrid` / `p4hybrid`   : 现役最强双阶段安全走廊 + GPU 战略 MCTS 混合引擎
     """
     import torch
+    from .ai import default_v3_model_path
     eff_dev = device if (device != "cuda" or torch.cuda.is_available()) else "cpu"
-    mp = model_path or next(
-        (p for p in ("models/v3_1_62ch_micro_best.pt", "models/v3_62ch_selfplay_best.pt")
-         if os.path.exists(p)),
-        default_play_model_path(),
-    )
+    mp = model_path or default_v3_model_path()
 
     if spec == "search2":
         ag = Agent(SearchConfig(depth=2, samples=4), seed=seed)

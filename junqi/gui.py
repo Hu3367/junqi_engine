@@ -591,11 +591,9 @@ class GuiApp:
             self._schedule_katago_ponder(delay_ms=40)
 
     def _active_model_path(self) -> str:
-        from .ai import default_play_model_path
+        from .ai import default_play_model_path, default_v3_model_path
         if self.ai_engine.get() == "p4_hybrid":
-            for cand in ("models/v3_1_62ch_micro_best.pt", "models/v3_62ch_selfplay_best.pt"):
-                if os.path.exists(cand):
-                    return cand
+            return default_v3_model_path()
         return default_play_model_path()
 
     def _save_live_snapshot(self):
@@ -676,7 +674,7 @@ class GuiApp:
 
     def _get_configured_agent(self, engine_type: str, diff_level: int, seed: int):
         """获取或跨步复用搜索引擎实例，并按当前算力档位动态注入深度与毫秒时间预算。"""
-        from .ai import ExpertAgent, HybridAgent, NNAgent, default_play_model_path
+        from .ai import ExpertAgent, HybridAgent, NNAgent, default_play_model_path, default_v3_model_path
         from .apk_agent import ApkNativeAgent
         from .hybrid_engine import HybridDecisionEngine
 
@@ -718,11 +716,7 @@ class GuiApp:
                 agent.engine.qsearch_depth = qdepth
         elif engine_type == "p4_hybrid":
             p4_depth = {1: 3, 2: 5, 3: 7, 4: 10}.get(diff_level, 5)
-            p4_mp = next(
-                (p for p in ("models/v3_1_62ch_micro_best.pt", "models/v3_62ch_selfplay_best.pt")
-                 if os.path.exists(p)),
-                mp,
-            )
+            p4_mp = default_v3_model_path()
             if agent is None:
                 agent = HybridDecisionEngine(
                     model_path=p4_mp, k_worlds=k_worlds, candidate_k=12,
