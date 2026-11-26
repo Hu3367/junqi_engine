@@ -1,0 +1,48 @@
+{
+  "clinical_game02": {
+    "ply_28_p4hybrid_v3_2": {
+      "chosen": "走(2,3)->(2,2)",
+      "depth": 3
+    },
+    "ply_46_p4hybrid_v3_2": {
+      "chosen": "走(2,1)->(2,2)",
+      "depth": 3
+    },
+    "ply_50_p4hybrid_v3_2": {
+      "chosen": "走(6,4)->(6,3)",
+      "depth": 3
+    },
+    "ply_64_p4hybrid_v3_2": {
+      "chosen": "走(5,0)->(5,1)",
+      "depth": 3
+    },
+    "ply_33_expert": {
+      "chosen": "翻(5,4)",
+      "depth": 3
+    },
+    "ply_39_expert": {
+      "chosen": "翻(3,3)",
+      "depth": 3
+    }
+  },
+  "showcase_replays": [
+    {
+      "file": "games/game_20261126_0739_v3_2_01_p4hybrid_vs_expert.json",
+      "matchup": "p4_hybrid_v3.2 (先手) vs expert_cpp_pro (后手)",
+      "seed": 2026112601,
+      "winner": -1,
+      "reason": "no_capture",
+      "plies": 265,
+      "elapsed_sec": 98.6
+    },
+    {
+      "file": "games/game_20261126_0739_v3_2_02_p4hybrid_mirror.json",
+      "matchup": "p4_hybrid_v3.2 (先手) vs p4_hybrid_v3.2 (后手)",
+      "seed": 2026112602,
+      "winner": 1,
+      "reason": "flag",
+      "plies": 416,
+      "elapsed_sec": 156.7
+    }
+  ]
+}

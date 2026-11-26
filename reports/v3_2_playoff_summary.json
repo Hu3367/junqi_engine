@@ -1,0 +1,243 @@
+{
+  "timestamp": "2026-11-26T06:57:40",
+  "champion_source": "models_p3_v6_breakout_62ch/snapshots\\cand_v3_2_ep20.pt",
+  "champion_output": "models/v3_2_62ch_breakout_best.pt",
+  "champion_sha16": "8d8428cbc515d7c8",
+  "champion_metrics": {
+    "path": "models_p3_v6_breakout_62ch/snapshots\\cand_v3_2_ep20.pt",
+    "name": "cand_v3_2_ep20.pt",
+    "sha16": "8d8428cbc515d7c8",
+    "value_health": {
+      "balanced_acc": 0.4635,
+      "mae": 0.4999,
+      "auc": 0.7864,
+      "collapse_warning": false,
+      "passed": true
+    },
+    "jbs_l1_nn_policy": 64.86,
+    "jbs_l1_nn_blunder": 0.2222,
+    "jbs_l1_p4_hybrid": 93.06,
+    "jbs_l1_p4_regret": 0.0,
+    "jbs_l2_vs_v3_1_48g": {
+      "games": 48,
+      "wins": 17,
+      "draws": 23,
+      "losses": 8,
+      "score_rate": 0.5938,
+      "fb_conv_a": 0.6667,
+      "fb_conv_b": 0.3333,
+      "paired_delta_mean": 114.64,
+      "elapsed_sec": 150.6
+    },
+    "composite_score": 108.166
+  },
+  "head_to_head_finals": {
+    "games": 64,
+    "wins": 15,
+    "draws": 31,
+    "losses": 18,
+    "score_rate": 0.4766,
+    "fb_conv_a": 0.25,
+    "fb_conv_b": 0.25,
+    "paired_delta_mean": -6.54,
+    "elapsed_sec": 187.7
+  },
+  "all_candidates": [
+    {
+      "path": "models/v3_2_62ch_breakout_distill.pt",
+      "name": "v3_2_62ch_breakout_distill.pt",
+      "sha16": "0674a66c40a309bc",
+      "value_health": {
+        "balanced_acc": 0.4664,
+        "mae": 0.5127,
+        "auc": 0.783,
+        "collapse_warning": false,
+        "passed": true
+      },
+      "jbs_l1_nn_policy": 66.67,
+      "jbs_l1_nn_blunder": 0.2222,
+      "jbs_l1_p4_hybrid": 90.56,
+      "jbs_l1_p4_regret": 0.43,
+      "jbs_l2_vs_v3_1_48g": {
+        "games": 48,
+        "wins": 14,
+        "draws": 24,
+        "losses": 10,
+        "score_rate": 0.5417,
+        "fb_conv_a": 0.5,
+        "fb_conv_b": 0.5,
+        "paired_delta_mean": 69.35,
+        "elapsed_sec": 150.2
+      },
+      "composite_score": 102.533
+    },
+    {
+      "path": "models_p3_v6_breakout_62ch/snapshots\\cand_v3_2_ep10.pt",
+      "name": "cand_v3_2_ep10.pt",
+      "sha16": "46aff76d39f4f4c8",
+      "value_health": {
+        "balanced_acc": 0.4611,
+        "mae": 0.5001,
+        "auc": 0.7908,
+        "collapse_warning": false,
+        "passed": true
+      },
+      "jbs_l1_nn_policy": 70.56,
+      "jbs_l1_nn_blunder": 0.1389,
+      "jbs_l1_p4_hybrid": 93.06,
+      "jbs_l1_p4_regret": 0.0,
+      "jbs_l2_vs_v3_1_48g": {
+        "games": 48,
+        "wins": 13,
+        "draws": 27,
+        "losses": 8,
+        "score_rate": 0.5521,
+        "fb_conv_a": 0.1667,
+        "fb_conv_b": 0.1667,
+        "paired_delta_mean": 69.01,
+        "elapsed_sec": 152.2
+      },
+      "composite_score": 105.421
+    },
+    {
+      "path": "models_p3_v6_breakout_62ch/snapshots\\cand_v3_2_ep20.pt",
+      "name": "cand_v3_2_ep20.pt",
+      "sha16": "8d8428cbc515d7c8",
+      "value_health": {
+        "balanced_acc": 0.4635,
+        "mae": 0.4999,
+        "auc": 0.7864,
+        "collapse_warning": false,
+        "passed": true
+      },
+      "jbs_l1_nn_policy": 64.86,
+      "jbs_l1_nn_blunder": 0.2222,
+      "jbs_l1_p4_hybrid": 93.06,
+      "jbs_l1_p4_regret": 0.0,
+      "jbs_l2_vs_v3_1_48g": {
+        "games": 48,
+        "wins": 17,
+        "draws": 23,
+        "losses": 8,
+        "score_rate": 0.5938,
+        "fb_conv_a": 0.6667,
+        "fb_conv_b": 0.3333,
+        "paired_delta_mean": 114.64,
+        "elapsed_sec": 150.6
+      },
+      "composite_score": 108.166
+    },
+    {
+      "path": "models_p3_v6_breakout_62ch/snapshots\\cand_v3_2_ep26.pt",
+      "name": "cand_v3_2_ep26.pt",
+      "sha16": "fb9e10393c9b4d0e",
+      "value_health": {
+        "balanced_acc": 0.4646,
+        "mae": 0.5002,
+        "auc": 0.7882,
+        "collapse_warning": false,
+        "passed": true
+      },
+      "jbs_l1_nn_policy": 64.44,
+      "jbs_l1_nn_blunder": 0.2222,
+      "jbs_l1_p4_hybrid": 92.08,
+      "jbs_l1_p4_regret": 0.0,
+      "jbs_l2_vs_v3_1_48g": {
+        "games": 48,
+        "wins": 18,
+        "draws": 21,
+        "losses": 9,
+        "score_rate": 0.5938,
+        "fb_conv_a": 0.6667,
+        "fb_conv_b": 0.5,
+        "paired_delta_mean": 125.59,
+        "elapsed_sec": 144.4
+      },
+      "composite_score": 107.718
+    },
+    {
+      "path": "models_p3_v6_breakout_62ch/snapshots\\cand_v3_2_ep32.pt",
+      "name": "cand_v3_2_ep32.pt",
+      "sha16": "fd0f378a9d392de9",
+      "value_health": {
+        "balanced_acc": 0.4687,
+        "mae": 0.5011,
+        "auc": 0.7894,
+        "collapse_warning": false,
+        "passed": true
+      },
+      "jbs_l1_nn_policy": 64.03,
+      "jbs_l1_nn_blunder": 0.1944,
+      "jbs_l1_p4_hybrid": 93.06,
+      "jbs_l1_p4_regret": 0.0,
+      "jbs_l2_vs_v3_1_48g": {
+        "games": 48,
+        "wins": 12,
+        "draws": 27,
+        "losses": 9,
+        "score_rate": 0.5312,
+        "fb_conv_a": 0.3333,
+        "fb_conv_b": 0.3333,
+        "paired_delta_mean": 49.6,
+        "elapsed_sec": 153.7
+      },
+      "composite_score": 101.698
+    },
+    {
+      "path": "models_p3_v6_breakout_62ch/snapshots\\cand_v3_2_swa_10_20.pt",
+      "name": "cand_v3_2_swa_10_20.pt",
+      "sha16": "9ffbd6ebd4b4a0cf",
+      "value_health": {
+        "balanced_acc": 0.4582,
+        "mae": 0.5044,
+        "auc": 0.7771,
+        "collapse_warning": false,
+        "passed": false
+      },
+      "jbs_l1_nn_policy": 67.64,
+      "jbs_l1_nn_blunder": 0.1667,
+      "jbs_l1_p4_hybrid": 92.5,
+      "jbs_l1_p4_regret": 0.0,
+      "jbs_l2_vs_v3_1_48g": {
+        "games": 48,
+        "wins": 10,
+        "draws": 27,
+        "losses": 11,
+        "score_rate": 0.4896,
+        "fb_conv_a": 0.1667,
+        "fb_conv_b": 0.3333,
+        "paired_delta_mean": -12.35,
+        "elapsed_sec": 144.7
+      },
+      "composite_score": -999.0
+    },
+    {
+      "path": "models_p3_v6_breakout_62ch/snapshots\\cand_v3_2_swa_10_20_32.pt",
+      "name": "cand_v3_2_swa_10_20_32.pt",
+      "sha16": "d74f0e62d2de486f",
+      "value_health": {
+        "balanced_acc": 0.4609,
+        "mae": 0.505,
+        "auc": 0.7781,
+        "collapse_warning": false,
+        "passed": false
+      },
+      "jbs_l1_nn_policy": 68.19,
+      "jbs_l1_nn_blunder": 0.1667,
+      "jbs_l1_p4_hybrid": 92.5,
+      "jbs_l1_p4_regret": 0.0,
+      "jbs_l2_vs_v3_1_48g": {
+        "games": 48,
+        "wins": 16,
+        "draws": 22,
+        "losses": 10,
+        "score_rate": 0.5625,
+        "fb_conv_a": 0.3333,
+        "fb_conv_b": 0.3333,
+        "paired_delta_mean": 85.82,
+        "elapsed_sec": 145.2
+      },
+      "composite_score": -999.0
+    }
+  ]
+}

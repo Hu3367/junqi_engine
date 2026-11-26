@@ -1,0 +1,112 @@
+{
+  "timestamp": "2026-11-26T03:42:03",
+  "model": "models_p3_v6_breakout_62ch/snapshots/cand_v3_2_ep20.pt",
+  "model_sha16": "8d8428cbc515d7c8",
+  "sims": 48,
+  "batch_size": 8,
+  "n_boards_per_track": 12,
+  "seed_base": 20261125,
+  "vs_expert2": [
+    {
+      "track": "encirclement_2v1",
+      "games": 12,
+      "wins": 0,
+      "draws": 12,
+      "losses": 0,
+      "win_rate": 0.0,
+      "draw_rate": 1.0,
+      "score_rate": 0.5,
+      "avg_win_plies": 0.0,
+      "reasons": {
+        "no_capture": 12
+      },
+      "elapsed_sec": 13.7
+    },
+    {
+      "track": "simplify_3v2",
+      "games": 12,
+      "wins": 0,
+      "draws": 12,
+      "losses": 0,
+      "win_rate": 0.0,
+      "draw_rate": 1.0,
+      "score_rate": 0.5,
+      "avg_win_plies": 0.0,
+      "reasons": {
+        "no_capture": 12
+      },
+      "elapsed_sec": 20.4
+    },
+    {
+      "track": "sapper_escort",
+      "games": 12,
+      "wins": 0,
+      "draws": 9,
+      "losses": 3,
+      "win_rate": 0.0,
+      "draw_rate": 0.75,
+      "score_rate": 0.375,
+      "avg_win_plies": 0.0,
+      "reasons": {
+        "no_capture": 9,
+        "flag": 3
+      },
+      "elapsed_sec": 18.1
+    }
+  ],
+  "vs_self_nn_mcts_48": [
+    {
+      "track": "encirclement_2v1",
+      "games": 12,
+      "wins": 2,
+      "draws": 10,
+      "losses": 0,
+      "win_rate": 0.1667,
+      "draw_rate": 0.8333,
+      "score_rate": 0.5833,
+      "avg_win_plies": 16.0,
+      "reasons": {
+        "no_capture": 10,
+        "immobilized": 2
+      },
+      "elapsed_sec": 26.8
+    },
+    {
+      "track": "simplify_3v2",
+      "games": 12,
+      "wins": 0,
+      "draws": 12,
+      "losses": 0,
+      "win_rate": 0.0,
+      "draw_rate": 1.0,
+      "score_rate": 0.5,
+      "avg_win_plies": 0.0,
+      "reasons": {
+        "no_capture": 12
+      },
+      "elapsed_sec": 39.0
+    },
+    {
+      "track": "sapper_escort",
+      "games": 12,
+      "wins": 3,
+      "draws": 8,
+      "losses": 1,
+      "win_rate": 0.25,
+      "draw_rate": 0.6667,
+      "score_rate": 0.5833,
+      "avg_win_plies": 11.7,
+      "reasons": {
+        "no_capture": 8,
+        "flag": 4
+      },
+      "elapsed_sec": 29.6
+    }
+  ],
+  "delta_vs_v3_1_baseline": {
+    "v3_1_wins_vs_expert2": 0,
+    "v3_2_wins_vs_expert2": 0,
+    "v3_1_draws_vs_expert2": 34,
+    "v3_2_draws_vs_expert2": 33
+  }
+}

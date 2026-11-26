@@ -20,6 +20,37 @@
 > sha256 可复现），探针/重锚/审计脚本的默认路径都已迁移。
 > 详见第二十四批（根因与修复）与第二十五批（泄漏、认输、上限、稳健性）。
 
+## [2026-11-26] 第四十七批 — V3.2 全 7 轨无盲区深搜蒸馏 + 破和去噪不对称联盟自博弈 + 三重门控收官（P2/P3/P4）
+
+阶段归属：**`P2 Batch-46 新版教师全 7 轨微战区深搜打标与双头协同蒸馏 → P3 破和去噪不对称联盟自博弈（32 轮 / 2,560 局） → P4 JBS 雷达、480 局跨代门控与 100 局中盘实战验收`**（全程严格 `world=None` 纯公共态零暗子泄漏、零 RL 中间奖励、`datasets/p1_v5/test` 与 `datasets/p1_v6_62ch/test` 零触碰、全部 8 个历史受保护权重检查点 SHA256 100% 完好未改）。
+
+### 一、P2：Batch-46 强教师全 7 轨混合深搜打标与双头协同蒸馏（`datasets/p2_teacher_v5_breakout_62ch`、`models/v3_2_62ch_breakout_distill.pt`）
+
+1. **零降级全 7 轨教师打标**：运行新版无盲区 C++ 专家教师（吸收第四十六批中盘提速、按受害格位去重围杀、明炸弹拆弹护主、反逛街纪律及无偏空营翻棋全部修复）构建 `datasets/p2_teacher_v5_breakout_62ch`（`train=36,000, val=4,000, micro_ratio=0.55` 覆盖全部 7 条微战区赛道，`depth=3, endgame_max_depth=7, time_limit_ms=750, seed=20261126`），实测吞吐 `28.9 局/s`，**`degraded_count = 0`（`0.00%`）**，`mean_depth_reached = 4.00`。
+2. **双头协同蒸馏**：以 `models/v3_1_62ch_micro_best.pt` 热启动产出 `models/v3_2_62ch_breakout_distill.pt`（`sha16=0674a66c40a309bc`），验证集 `teacher_KL` 由 `0.8006` 骤降至 **`0.3544`**（`-55.7%`），`teacher_top1` 由 `0.209` 升至 **`0.319`**（`+11.0%`），`p1_val AUC` 由 `0.8293` 升至 **`0.8503`**；独立留出集 `p1_v6_62ch/test` 一次通过健康门控（`bal_acc=0.4664, MAE=0.5127, AUC=0.7830, collapse=False`），裸网 `JBS-L1` 由 `62.22` 跃升至 **`66.67`**（`+4.45` 分），48 局 `JBS-L2` 尚未经 RL 即以 `11W/26D/11L = 50.0%` 战平 V3.1 总冠军且每百步踱步率由 `26.18` 降至 `23.00`。
+
+### 二、P3：破和去噪 + 不对称破阵采样两波联盟自博弈（`models_p3_v6_breakout_62ch/`）
+
+1. **Wave 1（`Epochs 1..20`，`1,600` 局）**：启用 `--micro-prob 0.55 --curriculum-prob 0.10 --midgame-prob 0.15 --sims 180 --focal-sims 380 --focal-prob 0.30 --contempt 0.16 --draw-policy-max-quiet 20 --asym-prob 0.25 --opp-preset diverse_hard --pool-weights adaptive --no-resign`，每轮自动滤除 `788~1,411` 步和棋垃圾尾段；`cand_v3_2_ep10.pt` 裸网 `JBS-L1` 飙升至 **`70.56`**（较 V3.1 `+8.34` 分，恶手率降至 `13.9%`）；第 4.4 小时中途诊断门中，`cand_v3_2_ep20.pt` 在 64 局 `JBS-L2` 以 **`15W/36D/13L = 51.56%`（`paired_Δ=+30.51`，`fortress_breaker` 优势转化率 `37.5% vs 12.5%` 翻 3 倍）** 达标通过，`p4_hybrid` `JBS-L1` 达 **`93.47`**（平均遗憾 `0.00`）。
+2. **Wave 2（`Epochs 21..32`，`960` 局）**：回补大棋盘整局与中盘占比（`micro=0.40->0.35, midgame=0.30->0.35, curriculum=0.05`）并提高 `--policy-kl-weight` 至 `0.18->0.25`、降学习率至 `2.2e-5 -> 1.4e-5 (cosine)` 精炼收敛；累计 `32` 轮共 `2,560` 局（入池净样本 `Policy=104,847, Value=140,761`，GPU 集中推理峰值吞吐 `6,275 局面/s`），**连续 32 / 32 轮 100% 通过 `p1_v6_62ch/test` Value 健康验收且零熔断**（归档 `cand_v3_2_ep10/20/26/32.pt`）。
+
+### 三、P4：总冠军选拔赛、三重权威标尺验收与默认 V3 升级
+
+1. **7 候选总冠军选拔（`reports/v3_2_playoff_summary.json`）**：全部 5 个真实演进快照均通过 `p1_v6_62ch/test` 硬门槛并在 48 局批推理 `JBS-L2` 中全面击败 V3.1 冠军（2 个 SWA 候选因 `AUC=0.777/0.778 < 0.78` 被硬门槛自动淘汰）；**`cand_v3_2_ep20.pt`** 以 `17W/23D/8L = 59.4%`（`fortress_breaker` 转化率 `66.7%`，综合分 `108.17`）夺魁并在 64 局巅峰加赛守擂成功，正式导出为 **`models/v3_2_62ch_breakout_best.pt`**（`sha16=8d8428cbc515d7c8`，`bal_acc=0.4635, MAE=0.4999, AUC=0.7864`）。
+2. **标尺 1（`reports/jbs_v3_2_final.json`、`reports/jbs_v3_2_p4hybrid_vs_expert2.json`、`reports/v3_2_breakout_eval.json`）**：
+   - `JBS-L1`（36 题）：`p4_hybrid(v3_2_best)` **`93.06`**（`500ms` 档，平均遗憾 `0.00`，白吃/炸弹/优势破循环三项满分 `100.0`，超越 `expert3=92.08` 与 `search2=92.08`），裸网 `nn_policy` **`64.86`**（较 V3.1 `+2.64` 分）；
+   - 官方 80 局 `JBS-L2` 对阵 V3.1 冠军：`15W/52D/13L = 51.25%`（决胜胜率 `53.57%`，`paired_Δ=+34.50`），`fortress_breaker` 执优转化率 `30.0% vs 20.0%`、执劣守御率 `80.0% vs 70.0%`，平均赢棋收官手数从 `38.0` 手压缩至 **`26.7` 手**；
+   - `p4_hybrid(v3_2_best) vs expert2`（新版强 C++ 专家）48 局 `JBS-L2`：**`16W/28D/4L = 62.50%`**（决胜胜率 **`80.00%`**，`paired_z=3.71, p=0.0002, SPRT=accept_h1, Elo +88.7`），四轨全胜、`fortress_breaker` 优势转化率 **`100.0%`**、踱步率 `11.79 vs 41.17`；
+   - 同种子 3 轨破和复测：`vs_expert2` 和棋率从 `94.4%` 降至 `91.7%`，`vs_self(nn_mcts_48)` 中 `encirclement_2v1` 均胜步从 `35.0` 手压至 **`16.0` 手**、`sapper_escort` 均胜步从 `38.5` 手压至 **`11.7` 手**。
+3. **标尺 2（480 局跨三阶段正式晋级门控，`reports/gate_v3_2_vs_best_480_summary.json`）**：
+   - `nn_mcts_48(v3_2_best)` 对阵 `models/best.pt` 斩获 **`63胜 / 403和 / 14负`**（综合得分率 **`0.5510`** 超越 V3.1 的 `0.5500`，净胜 **`+49` 局**超越 V3.1 的 `+48` 局，**败局由 `32` 局腰斩 `-56.3%` 至 `14` 局**，决胜局胜率由 `71.43%` 跃升至 **`81.82%`**，Wilson 95% CI **`[0.5063, 0.5950]`**，`paired_z=+6.477, p=9.4e-11`，`paired_Δ=+161.50, p=7.5e-12`，困毙胜负比 `46:9`、拔旗胜负比 `17:5`）；
+   - 三阶段全线胜出：`opening 4W/75D/1L = 0.5188`、`midgame 21W/173D/6L = 0.5375`（裁决 `0.5850`）、**`endgame 38W/155D/7L = 0.5775`（`Wilson=[0.5082, 0.6439], SPRT=accept_h1`）**；
+   - 因高和棋率（含 `71` 局 `early_dead_draw` 结构真死和）下 `elo1=65` 三元 `SPRT=accept_h0`，严格遵守 `AGENTS.md` 硬门槛**保持 `models/best.pt` 零改动**。
+4. **标尺 3（100 局中盘实战门控 + 临床复盘展示，`reports/gate_v3_2_p4hybrid3_vs_expert2_mid100.json`、`reports/v3_2_clinical_and_replays.json`）**：
+   - 面对第四十六批提速强化后的新版 C++ `expert2`，`p4hybrid3(v3_2_best)` 在种子 `50000..50049`（100 局）打出 **`22胜 / 74和 / 4负 = 0.5900`**（决胜胜率 **`84.62%`**，拔旗 `13:2`、困毙 `9:2`，`paired_z=+4.846, p=1.3e-6`，`paired_Δ=+359.87, t=+5.758, p<1e-8`，**`SPRT=accept_h1`**，裁决 **`68:32 = 0.6800`**）；
+   - `game_02` 临床复测：搭载 V3.2 冠军的 `p4_hybrid` 在 Ply 28/46 果断吃掉被围连长，在 **Ply 50 果断 `走(6,4)->(6,3)` 主动拆掉暴露明炸弹**，并生成 2 局全新 V3.2 实盘展示复盘至 `games/game_20261126_0739_v3_2_*.json`；
+   - 代码集成（`junqi/ai.py`、`junqi/gui.py`、`junqi/jbs_suite.py`）：新增 `default_v3_model_path()`，将 V3 默认加载优先级平滑升级为 `v3_2_62ch_breakout_best.pt -> v3_1_62ch_micro_best.pt -> v3_62ch_selfplay_best.pt`（原权重保留不动），核心 `pytest` 回归套件全量通过。
+
 ## [2026-11-25] 第四十六批 — 实战复盘五大根因专项根治：中盘搜索提速、去重围杀消除守营强迫症、主动拆弹护主与反逛街纪律（P1/P4）
 
 阶段归属：**`P1 专家搜索提速与评估函数校准 + P4 混合引擎深层翻棋收敛与实战复盘回归`**（Python 与 C++ 双端逐位一致 `< 1e-11`，纯公共态 `world=None` 零暗子泄漏，零 RL 中间奖励，受保护模型检查点零改动）。

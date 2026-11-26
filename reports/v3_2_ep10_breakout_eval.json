@@ -1,0 +1,64 @@
+{
+  "timestamp": "2026-11-26T01:44:16",
+  "model": "models_p3_v6_breakout_62ch/snapshots/cand_v3_2_ep10.pt",
+  "model_sha16": "46aff76d39f4f4c8",
+  "sims": 48,
+  "batch_size": 8,
+  "n_boards_per_track": 12,
+  "seed_base": 20261125,
+  "vs_expert2": [
+    {
+      "track": "encirclement_2v1",
+      "games": 12,
+      "wins": 0,
+      "draws": 12,
+      "losses": 0,
+      "win_rate": 0.0,
+      "draw_rate": 1.0,
+      "score_rate": 0.5,
+      "avg_win_plies": 0.0,
+      "reasons": {
+        "no_capture": 12
+      },
+      "elapsed_sec": 15.3
+    },
+    {
+      "track": "simplify_3v2",
+      "games": 12,
+      "wins": 0,
+      "draws": 12,
+      "losses": 0,
+      "win_rate": 0.0,
+      "draw_rate": 1.0,
+      "score_rate": 0.5,
+      "avg_win_plies": 0.0,
+      "reasons": {
+        "no_capture": 12
+      },
+      "elapsed_sec": 18.4
+    },
+    {
+      "track": "sapper_escort",
+      "games": 12,
+      "wins": 0,
+      "draws": 10,
+      "losses": 2,
+      "win_rate": 0.0,
+      "draw_rate": 0.8333,
+      "score_rate": 0.4167,
+      "avg_win_plies": 0.0,
+      "reasons": {
+        "no_capture": 10,
+        "flag": 2
+      },
+      "elapsed_sec": 15.6
+    }
+  ],
+  "vs_self_nn_mcts_48": [],
+  "delta_vs_v3_1_baseline": {
+    "v3_1_wins_vs_expert2": 0,
+    "v3_2_wins_vs_expert2": 0,
+    "v3_1_draws_vs_expert2": 34,
+    "v3_2_draws_vs_expert2": 34
+  }
+}
