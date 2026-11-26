@@ -158,7 +158,8 @@ class HybridDecisionEngine:
                  strategic_sims: int = 0,
                  strategic_weight: float = 14.0,
                  tactical_corridor_margin: float = 8.5,
-                 rep_penalty: float = 150.0):
+                 rep_penalty: float = 150.0,
+                 search_threads: Optional[int] = None):
         if device is None:
             device = "cuda" if torch.cuda.is_available() else "cpu"
         self.device = device
@@ -182,6 +183,9 @@ class HybridDecisionEngine:
         self.strategic_weight = float(strategic_weight)
         self.tactical_corridor_margin = max(4.0, float(tactical_corridor_margin))
         self.rep_penalty = float(rep_penalty)
+        self.search_threads: Optional[int] = (
+            max(1, int(search_threads)) if search_threads is not None else None
+        )
         self.last_completed_depth: int = 0
         self.last_mcts_sims: int = 0
         self.last_reused_sims: int = 0
@@ -567,6 +571,15 @@ class HybridDecisionEngine:
                       if a in safe_corridor and ch.visit_count > 0]
         if len(visited_qs) < 2:
             return {}
+        hidden_cnt = state.remaining_hidden_count()
+        if hidden_cnt == 0:
+            endgame_mcts_scale = 0.25
+        elif hidden_cnt <= 6:
+            endgame_mcts_scale = 0.35
+        else:
+            endgame_mcts_scale = 1.0
+        eff_sw = self.strategic_weight * endgame_mcts_scale
+        eff_vf = 1.2 * endgame_mcts_scale
         mean_q = sum(visited_qs) / len(visited_qs)
         bonuses: Dict[Action, float] = {}
         for a, ch in root_node.children.items():
@@ -575,7 +588,7 @@ class HybridDecisionEngine:
                 v_frac = v_cnt / float(tot_v)
                 conf = v_cnt / (v_cnt + 6.0)
                 q_diff = max(-1.0, min(1.0, float(ch.q_value) - mean_q))
-                bonuses[a] = conf * self.strategic_weight * q_diff + 1.2 * v_frac
+                bonuses[a] = conf * eff_sw * q_diff + eff_vf * v_frac
         return bonuses
 
     def _root_order_key(self, a: Action, state: GameState,
@@ -619,7 +632,9 @@ class HybridDecisionEngine:
                     }]
                     return [(a, float(WIN_SCORE))]
 
-        from .core_bridge import encode_state_blob
+        from .core_bridge import (HAS_CPP_CORE, default_search_threads,
+                                  encode_state_blob, junqi_core,
+                                  py_action_to_cpp)
         from .search import (UNFAVORABLE_BOMB_TRADE_PENALTY,
                              compute_root_urgency_adjustment, compute_zobrist,
                              idle_camp_shuttle_penalty,
@@ -706,10 +721,13 @@ class HybridDecisionEngine:
         cs = self.engine._cpp_search_engine() if self.engine.use_cpp_search else None
         self.engine.stopped = False
         root_path = {root_zkey}
+        root_blob: Optional[bytes] = None
+        child_blob_cache: Dict[Action, bytes] = {}
         if cs is not None:
             cs.reset_stats()
             cs.stopped = False
-            cs.set_root_blob(encode_state_blob(state))
+            root_blob = encode_state_blob(state)
+            cs.set_root_blob(root_blob)
 
         overall_deadline: Optional[float] = None
         use_dual_stage_budget = (self.time_limit_ms >= 350 and self.prior_weight > 0.0 and self.strategic_weight > 0.0)
@@ -726,12 +744,15 @@ class HybridDecisionEngine:
 
         need_corridor = (self.strategic_sims > 0 or use_dual_stage_budget)
         win_margin = (self.tactical_corridor_margin + 0.25) if need_corridor else 0.25
+        corridor_prune_margin = max(self.tactical_corridor_margin + 7.5, 16.0)
+        eff_threads = default_search_threads(self.time_limit_ms, self.search_threads)
 
-        # 纯明残局自适应加深（2v1/3v2 围杀与少子排雷收官）：暗子归零且可动子极少时，C++ 分支因子骤降，
-        # 自动把战术视野放宽至 d=5~7（零时限模式下加 65ms 安全上限，保证基线层必完且绝不卡顿）
+        # 纯明/极少暗子残局自适应加深（2v1/3v2 围杀与少子排雷收官）：暗子归零或极少且可动子少时，
+        # 自动把战术视野放宽至 d=4~6（零时限模式下加 55ms 安全上限，保证基线层必完且绝不卡顿）
         base_d = max(1, self.tactical_depth)
         max_d = base_d
-        if cs is not None and base_d >= 3 and state.remaining_hidden_count() == 0:
+        rem_hidden = state.remaining_hidden_count()
+        if cs is not None and base_d >= 3 and rem_hidden == 0:
             mobile_cnt = sum(
                 1 for pc in state.board.values()
                 if pc.revealed and pc.rank not in (Rank.LEI, Rank.QI)
@@ -742,6 +763,15 @@ class HybridDecisionEngine:
                 max_d = max(base_d, 5)
             elif mobile_cnt <= 8 and len(ordered_cands) <= 16:
                 max_d = max(base_d, 4)
+        elif cs is not None and base_d >= 3 and self.time_limit_ms >= 350 and 1 <= rem_hidden <= 4 and len(ordered_cands) <= 14:
+            max_d = max(base_d, 4)
+
+        use_cpp_batch_root = (
+            cs is not None
+            and HAS_CPP_CORE
+            and root_blob is not None
+            and hasattr(cs, "search_root_parallel")
+        )
 
         start_d = 1 if self.time_limit_ms > 0 else base_d
         bonus_deadline_set = False
@@ -773,68 +803,138 @@ class HybridDecisionEngine:
                             kept_flips += 1
                 else:
                     layer_cands = ordered_cands
-                for idx, a in enumerate(layer_cands):
-                    if math.isfinite(self.engine.deadline) and time.perf_counter() >= self.engine.deadline:
-                        self.engine.stopped = True
-                        if cs is not None:
-                            cs.stopped = True
-                    if self.engine.stopped or (cs is not None and cs.stopped):
-                        aborted = True
-                        break
 
-                    r_pen, _ = rep_cache[a]
-                    urg_a = urgency_map.get(a, 0.0)
-                    adj_offset = prior_map.get(a, 0.0) + after_val_map.get(a, 0.0) + urg_a - r_pen
-                    use_window = (not exact_scores) and idx > 0 and best_total_so_far > -WIN_SCORE * 0.5
-                    if use_window and best_total_so_far >= WIN_SCORE * 0.5:
-                        alpha_needed = max(-float(WIN_SCORE), min(float(WIN_SCORE) - 0.5, best_total_so_far + r_pen - 0.5))
-                    elif use_window:
-                        alpha_needed = max(-float(WIN_SCORE), min(float(WIN_SCORE) - 1.0, best_total_so_far - adj_offset - win_margin))
-                    else:
-                        alpha_needed = -float(WIN_SCORE)
-                    is_exact_eval = not use_window
-
-                    if a.kind == "move":
-                        nxt = nxt_cache[a]
-                        if nxt.is_terminal():
-                            is_exact_eval = True
-                            if nxt.winner == state.turn:
-                                val = float(WIN_SCORE)
-                            elif nxt.winner == -1:
-                                val = 0.0
-                            else:
-                                val = -float(WIN_SCORE)
-                        elif use_window and alpha_needed > -WIN_SCORE + 2.0:
-                            # PVS 走廊边界零窗口快速截断探测：跌破走廊下界直接淘汰，进入走廊则精确重搜
-                            val = -self.engine._negamax(
-                                nxt, d - 1, 1, -alpha_needed - 0.05, -alpha_needed, set(root_path)
-                            )
-                            if val > alpha_needed and not (self.engine.stopped or (cs is not None and cs.stopped)):
-                                val = -self.engine._negamax(
-                                    nxt, d - 1, 1, -WIN_SCORE, -alpha_needed, set(root_path)
-                                )
-                                is_exact_eval = True
-                        else:
-                            is_exact_eval = True
-                            val = -self.engine._negamax(
-                                nxt, d - 1, 1, -WIN_SCORE, WIN_SCORE, set(root_path)
-                            )
-                    else:
-                        val = self.engine._evaluate_chance_flip(
-                            state, a, d, 0, alpha_needed, WIN_SCORE, set(root_path)
+                if use_cpp_batch_root and layer_cands:
+                    specs = []
+                    for a in layer_cands:
+                        sp = junqi_core.RootCandSpec()
+                        sp.act = py_action_to_cpp(a)
+                        r_pen, _ = rep_cache[a]
+                        urg_a = urgency_map.get(a, 0.0)
+                        sp.r_pen = float(r_pen)
+                        sp.adj_offset = float(
+                            prior_map.get(a, 0.0) + after_val_map.get(a, 0.0) + urg_a - r_pen
                         )
-                        is_exact_eval = (not use_window) or (val > alpha_needed)
+                        if a.kind == "move":
+                            nxt = nxt_cache[a]
+                            if nxt.is_terminal():
+                                sp.is_terminal_move = True
+                                if nxt.winner == state.turn:
+                                    sp.terminal_val = float(WIN_SCORE)
+                                elif nxt.winner == -1:
+                                    sp.terminal_val = 0.0
+                                else:
+                                    sp.terminal_val = -float(WIN_SCORE)
+                            else:
+                                c_blob = child_blob_cache.get(a)
+                                if c_blob is None:
+                                    c_blob = encode_state_blob(nxt)
+                                    child_blob_cache[a] = c_blob
+                                sp.child_blob = c_blob
+                        specs.append(sp)
 
-                    if d > start_d and (self.engine.stopped or (cs is not None and cs.stopped)):
+                    cpp_res = cs.search_root_parallel(
+                        root_blob,
+                        specs,
+                        int(d),
+                        float(win_margin),
+                        bool(exact_scores),
+                        float(corridor_prune_margin),
+                        int(eff_threads),
+                    )
+                    self.engine._sync_cpp_search_stats()
+                    if d > start_d and (self.engine.stopped or cs.stopped):
                         aborted = True
-                        break
-                    layer_vals[a] = val
-                    layer_exact[a] = is_exact_eval
-                    soft_scale = 0.01 if abs(val) >= WIN_SCORE * 0.5 else 1.0
-                    tot_a = (val - r_pen) + soft_scale * (prior_map.get(a, 0.0) + after_val_map.get(a, 0.0) + urg_a)
-                    layer_totals[a] = tot_a
-                    if is_exact_eval and tot_a > best_total_so_far:
-                        best_total_so_far = tot_a
+                    else:
+                        for a, res_item in zip(layer_cands, cpp_res):
+                            if not res_item.completed:
+                                aborted = True
+                                break
+                            val = float(res_item.val)
+                            is_exact_eval = bool(res_item.exact)
+                            r_pen, _ = rep_cache[a]
+                            urg_a = urgency_map.get(a, 0.0)
+                            layer_vals[a] = val
+                            layer_exact[a] = is_exact_eval
+                            soft_scale = 0.01 if abs(val) >= WIN_SCORE * 0.5 else 1.0
+                            tot_a = (val - r_pen) + soft_scale * (
+                                prior_map.get(a, 0.0) + after_val_map.get(a, 0.0) + urg_a
+                            )
+                            layer_totals[a] = tot_a
+                            if is_exact_eval and tot_a > best_total_so_far:
+                                best_total_so_far = tot_a
+                        if cs.stopped:
+                            aborted = True
+                else:
+                    for idx, a in enumerate(layer_cands):
+                        if math.isfinite(self.engine.deadline) and time.perf_counter() >= self.engine.deadline:
+                            self.engine.stopped = True
+                            if cs is not None:
+                                cs.stopped = True
+                        if self.engine.stopped or (cs is not None and cs.stopped):
+                            aborted = True
+                            break
+
+                        r_pen, _ = rep_cache[a]
+                        urg_a = urgency_map.get(a, 0.0)
+                        adj_offset = prior_map.get(a, 0.0) + after_val_map.get(a, 0.0) + urg_a - r_pen
+                        if exact_scores:
+                            use_window = (idx >= 3 and best_total_so_far > -WIN_SCORE * 0.5)
+                            eff_m = corridor_prune_margin
+                            mate_m = 20.0
+                        else:
+                            use_window = (idx > 0 and best_total_so_far > -WIN_SCORE * 0.5)
+                            eff_m = win_margin
+                            mate_m = 0.5
+                        if use_window and best_total_so_far >= WIN_SCORE * 0.5:
+                            alpha_needed = max(-float(WIN_SCORE), min(float(WIN_SCORE) - 0.5, best_total_so_far + r_pen - mate_m))
+                        elif use_window:
+                            alpha_needed = max(-float(WIN_SCORE), min(float(WIN_SCORE) - 1.0, best_total_so_far - adj_offset - eff_m))
+                        else:
+                            alpha_needed = -float(WIN_SCORE)
+                        is_exact_eval = not use_window
+
+                        if a.kind == "move":
+                            nxt = nxt_cache[a]
+                            if nxt.is_terminal():
+                                is_exact_eval = True
+                                if nxt.winner == state.turn:
+                                    val = float(WIN_SCORE)
+                                elif nxt.winner == -1:
+                                    val = 0.0
+                                else:
+                                    val = -float(WIN_SCORE)
+                            elif use_window and alpha_needed > -WIN_SCORE + 2.0:
+                                # PVS 走廊边界零窗口快速截断探测：跌破走廊下界直接淘汰，进入走廊则精确重搜
+                                val = -self.engine._negamax(
+                                    nxt, d - 1, 1, -alpha_needed - 0.05, -alpha_needed, set(root_path)
+                                )
+                                if val > alpha_needed and not (self.engine.stopped or (cs is not None and cs.stopped)):
+                                    val = -self.engine._negamax(
+                                        nxt, d - 1, 1, -WIN_SCORE, -alpha_needed, set(root_path)
+                                    )
+                                    is_exact_eval = True
+                            else:
+                                is_exact_eval = True
+                                val = -self.engine._negamax(
+                                    nxt, d - 1, 1, -WIN_SCORE, WIN_SCORE, set(root_path)
+                                )
+                        else:
+                            val = self.engine._evaluate_chance_flip(
+                                state, a, d, 0, alpha_needed, WIN_SCORE, set(root_path)
+                            )
+                            is_exact_eval = (not use_window) or (val > alpha_needed)
+
+                        if d > start_d and (self.engine.stopped or (cs is not None and cs.stopped)):
+                            aborted = True
+                            break
+                        layer_vals[a] = val
+                        layer_exact[a] = is_exact_eval
+                        soft_scale = 0.01 if abs(val) >= WIN_SCORE * 0.5 else 1.0
+                        tot_a = (val - r_pen) + soft_scale * (prior_map.get(a, 0.0) + after_val_map.get(a, 0.0) + urg_a)
+                        layer_totals[a] = tot_a
+                        if is_exact_eval and tot_a > best_total_so_far:
+                            best_total_so_far = tot_a
 
                 if not aborted or not val_map:
                     if not aborted and len(layer_cands) < len(ordered_cands):

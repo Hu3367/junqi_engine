@@ -8,6 +8,8 @@
 from __future__ import annotations
 
 import logging
+import multiprocessing
+import os
 import struct
 from typing import Optional, Tuple, Any
 
@@ -84,6 +86,45 @@ def cpp_action_to_py(act: Any) -> Action:
     if act.kind == junqi_core.ActionKind.FLIP:
         return Action(kind="flip", frm=act.frm_pos)
     return Action(kind="move", frm=act.frm_pos, to=act.to_pos)
+
+
+def py_action_to_cpp(act: Action) -> Any:
+    """将 Python Action 转换为 C++ Action。"""
+    if not HAS_CPP_CORE:
+        raise RuntimeError("junqi_core C++ extension is not compiled.")
+    f_idx = act.frm[0] * 5 + act.frm[1]
+    if act.kind == "flip" or act.to is None:
+        return junqi_core.Action.make_flip(f_idx)
+    t_idx = act.to[0] * 5 + act.to[1]
+    return junqi_core.Action.make_move(f_idx, t_idx)
+
+
+def default_search_threads(time_limit_ms: int,
+                           explicit_threads: Optional[int] = None) -> int:
+    """按运行上下文计算 C++ 根层并行搜索核数。
+
+    - 显式传参或设置环境变量 `JUNQI_SEARCH_THREADS` 时优先采用；
+    - 固定深度不限时 (`time_limit_ms <= 0`) 或位于多进程 Worker 子进程时固定为 1 核，
+      确保单元回归逐位确定性且绝不在多进程打标/门控时造成 CPU 超订；
+    - 主进程限时实盘对弈 (`MainProcess` 且 `time_limit_ms > 0`) 自动启用多核并行。
+    """
+    if explicit_threads is not None:
+        return max(1, int(explicit_threads))
+    env_th = os.environ.get("JUNQI_SEARCH_THREADS", "").strip()
+    if env_th:
+        try:
+            return max(1, int(env_th))
+        except ValueError:
+            pass
+    if time_limit_ms <= 0:
+        return 1
+    try:
+        if multiprocessing.current_process().name != "MainProcess":
+            return 1
+    except Exception:  # noqa: BLE001
+        return 1
+    cpu_cnt = os.cpu_count() or 4
+    return min(6, max(2, cpu_cnt // 2))
 
 
 # ------------------------------------------------------- 专家评估函数快路径（切片 1）
@@ -307,6 +348,24 @@ def make_cpp_search(w, qsearch_depth: int) -> Any:
     eng.weights = make_cpp_weights(w)
     eng.qsearch_depth = qsearch_depth
     return eng
+
+
+_CPP_TB_FAILED = False
+
+
+def probe_endgame_tb_state(state: GameState) -> Optional[float]:
+    """查询 C++ 1v1/2v1 纯明无夺旗逆推残局库（仅在精确必胜/必败 outcome != 0 时返回 ±(WIN_SCORE-(ply+dtm))）。"""
+    global _CPP_TB_FAILED
+    if not HAS_CPP_CORE or _CPP_TB_FAILED or state.is_terminal():
+        return None
+    try:
+        res = junqi_core.probe_endgame_tb_blob(encode_state_blob(state))
+        if res.hit and res.outcome != 0:
+            return float(res.score)
+    except Exception as e:  # noqa: BLE001
+        _CPP_TB_FAILED = True
+        logger.warning("C++ probe_endgame_tb_blob failed, disabling TB probe: %s", e)
+    return None
 
 
 def search_apk_auto(

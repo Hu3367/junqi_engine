@@ -19,7 +19,8 @@ from typing import TYPE_CHECKING, Callable, Optional
 from .analysis import fortress_score
 from .config import EvalWeights, RuleConfig, SearchConfig
 from .core_bridge import (encode_state_blob, eval_expert_auto, make_cpp_qsearch,
-                          make_cpp_search, make_cpp_weights, qsearch_auto)
+                          make_cpp_search, make_cpp_weights,
+                          probe_endgame_tb_state, qsearch_auto)
 from .eval_expert import (_get_alive_counts, evaluate_expert,
                           iter_direct_attack_targets)
 from .rules import (ATTACKER_WINS, BOTH_DIE, CAMPS, COMPOSITION, HQS,
@@ -713,8 +714,13 @@ class ExpertSearchEngine:
             # APK 开局库增强 (2026-09-16): 优先翻中心行营周围的黄金暗子格
             # 仅在纯开局阶段 (全盘无己方明子) 时生效，对齐官方 libjunqi.so 的 0x5a3c0 逻辑
             apk_flip_bonus = 0.0
-            revealed_friendly_pieces = sum(1 for p in state.board.values() 
-                                          if p.revealed and p.color == my)
+            revealed_friendly_pieces = 0
+            total_my_combat = 0
+            for p in state.board.values():
+                if p.revealed and p.color == my:
+                    revealed_friendly_pieces += 1
+                    if p.rank not in (Rank.LEI, Rank.QI):
+                        total_my_combat += 1
             if revealed_friendly_pieces == 0 and pos in APK_CENTER_CAMP_FLIP_POSITIONS:
                 apk_flip_bonus = APK_FLIP_ROOT_BONUS
             
@@ -725,6 +731,7 @@ class ExpertSearchEngine:
             has_friendly_camp = False
             friendly_camp_combat_rank = 0
             has_safe_empty_camp = False
+            friendly_around_empty_camp = False
             empty_adj_camps = 0
             for np in NEIGHBORS[pos]:
                 if is_camp(np):
@@ -735,23 +742,16 @@ class ExpertSearchEngine:
                             friendly_camp_combat_rank = max(friendly_camp_combat_rank, cb.rank)
                     elif np not in state.board:
                         empty_adj_camps += 1
-                        enemy_around_camp = any(
-                            (e := state.board.get(enp)) is not None and e.revealed and e.color == opp
-                            for enp in NEIGHBORS[np]
-                        )
+                        enemy_around_camp = False
+                        for enp in NEIGHBORS[np]:
+                            e = state.board.get(enp)
+                            if e is not None and e.revealed:
+                                if e.color == opp:
+                                    enemy_around_camp = True
+                                elif e.color == my and e.rank not in (Rank.LEI, Rank.QI):
+                                    friendly_around_empty_camp = True
                         if not enemy_around_camp:
                             has_safe_empty_camp = True
-
-            if has_friendly_camp:
-                # 依托己方已控据点邻域拓荒：严格区分“锁口贴营翻棋”（零空营暴露）与“漏口翻棋”（50%翻敌直接送空营）
-                # 注：上限严控在 < 200,000 之下，确保不压过大子向空营安全中继推进（200,000 + val*100）
-                rank_boost = 15_000.0 if friendly_camp_combat_rank >= Rank.SHI else 5_000.0
-                if empty_adj_camps == 0:
-                    camp_expansion_bonus = 115_000.0 + rank_boost
-                else:
-                    camp_expansion_bonus = 80_000.0 + rank_boost - 6_000.0 * min(empty_adj_camps, 2)
-            elif has_safe_empty_camp:
-                camp_expansion_bonus = 40_000.0
 
             # 2. 开局领地与中前场咽喉偏好 (对称结构：避免盲目翻底线深处暗子)
             territory_bias = 0.0
@@ -780,6 +780,21 @@ class ExpertSearchEngine:
                             enemy_threats += 2
                         elif nb.rank not in (Rank.LEI, Rank.QI):
                             enemy_threats += 1
+
+            if has_friendly_camp:
+                # 依托己方已控据点邻域拓荒：严格区分“锁口贴营翻棋”（零空营暴露）与“漏口翻棋”（50%翻敌直接送空营）
+                # 注：上限严控在 < 200,000 之下，确保不压过大子向空营安全中继推进（200,000 + val*100）
+                rank_boost = 15_000.0 if friendly_camp_combat_rank >= Rank.SHI else 5_000.0
+                if empty_adj_camps == 0:
+                    camp_expansion_bonus = 115_000.0 + rank_boost
+                else:
+                    camp_expansion_bonus = 80_000.0 + rank_boost - 6_000.0 * min(empty_adj_camps, 2)
+            elif empty_adj_camps > 0:
+                supported = (total_my_combat == 0 or friendly_guards > 0 or friendly_around_empty_camp)
+                if has_safe_empty_camp:
+                    camp_expansion_bonus = 40_000.0 if supported else -15_000.0
+                elif not supported:
+                    camp_expansion_bonus = -25_000.0
 
             if territory_bias < -50_000.0 and friendly_guards > 0:
                 territory_bias = 10_000.0 * friendly_guards
@@ -867,6 +882,10 @@ class ExpertSearchEngine:
                 return 0.0
             win = WIN_SCORE - state.ply
             return win if state.winner == state.turn else -win
+
+        tb_sc = probe_endgame_tb_state(state)
+        if tb_sc is not None:
+            return tb_sc
 
         # QSearch 置换表查询（与主表分离，理由见 __init__ 注释）。
         # 命中即省下一次 evaluate_expert（104.7us）与整棵吃子子树。
@@ -1280,6 +1299,10 @@ class ExpertSearchEngine:
         if zobrist_key in path_history:
             # 重复走子判和（0 分）
             return 0.0
+
+        tb_sc = probe_endgame_tb_state(state)
+        if tb_sc is not None:
+            return tb_sc
 
         # 4. 置换表查询 (TT Lookup)
         orig_alpha = alpha
