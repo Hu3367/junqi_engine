@@ -740,6 +740,8 @@ def build_jbs_l1_puzzles() -> List[TacticalPuzzle]:
             Action("move", (7, 1), (8, 0)),
             Action("move", (7, 1), (6, 1)),
             Action("move", (7, 1), (6, 0)),
+            Action("move", (7, 1), (6, 2)),
+            Action("move", (7, 1), (7, 2)),
         ],
         bad=[Action("move", (7, 1), (7, 0))],
         quiet=69, ply=210,
@@ -821,6 +823,17 @@ def make_jbs_agent(spec: str, *,
 
     if spec == "search2":
         ag = Agent(SearchConfig(depth=2, samples=4), weights=eng_weights, seed=seed)
+        return JBSAgentAdapter(raw_spec, lambda st, k, av, hc: ag.choose_actions(st, topn=k, avoid=av))
+
+    if spec.startswith("apk"):
+        from .apk_agent import ApkNativeAgent
+        tail = spec[3:].lstrip("_")
+        if tail == "master":
+            ag = ApkNativeAgent(level="advanced", depth=6, time_limit_ms=max(200, time_limit_ms), seed=seed)
+        elif tail in ("beginner", "intermediate", "advanced"):
+            ag = ApkNativeAgent(level=tail, time_limit_ms=max(100, time_limit_ms), seed=seed)
+        else:
+            ag = ApkNativeAgent(level="advanced", time_limit_ms=max(200, time_limit_ms), seed=seed)
         return JBSAgentAdapter(raw_spec, lambda st, k, av, hc: ag.choose_actions(st, topn=k, avoid=av))
 
     if spec.startswith("expert"):

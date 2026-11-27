@@ -1382,17 +1382,33 @@ class ExpertSearchEngine:
             if a.kind == "flip":
                 score = self._evaluate_chance_flip(state, a, depth, ply_depth, alpha, beta, path_history)
             else:
+                mover_pc = state.board.get(a.frm)
+                dst_pc = state.board.get(a.to)
+                tac_ext = (
+                    1
+                    if (
+                        self._active_lmr
+                        and depth == 1
+                        and ply_depth <= 4
+                        and dst_pc is not None
+                        and (
+                            state.remaining_hidden_count() == 0
+                            or (mover_pc is not None and mover_pc.rank == Rank.GONG and dst_pc.rank == Rank.LEI)
+                        )
+                    )
+                    else 0
+                )
+                next_d = depth - 1 + tac_ext
                 child = state.apply(a)
                 if i == 0:
                     # 主变例走法 (PV move): 全窗口搜索
-                    score = -self._negamax(child, depth - 1, ply_depth + 1, -beta, -alpha, path_history)
+                    score = -self._negamax(child, next_d, ply_depth + 1, -beta, -alpha, path_history)
                 else:
-                    mover_pc = state.board.get(a.frm)
                     is_lmr_quiet = (
                         self._active_lmr
                         and depth >= 3
                         and i >= 5
-                        and a.to not in state.board
+                        and dst_pc is None
                         and not is_camp(a.frm)
                         and not is_camp(a.to)
                         and not is_hq(a.to)
@@ -1404,14 +1420,14 @@ class ExpertSearchEngine:
                         score = -self._negamax(child, depth - 2, ply_depth + 1, -alpha - 0.05, -alpha, path_history)
                         if score > alpha and not self.stopped:
                             self.stats.lmr_researches += 1
-                            score = -self._negamax(child, depth - 1, ply_depth + 1, -beta, -alpha, path_history)
+                            score = -self._negamax(child, next_d, ply_depth + 1, -beta, -alpha, path_history)
                     else:
                         # 非主变例走法 (Non-PV moves): 采用零窗口探测 (Null Window Search) 快速验证截断
-                        score = -self._negamax(child, depth - 1, ply_depth + 1, -alpha - 0.05, -alpha, path_history)
+                        score = -self._negamax(child, next_d, ply_depth + 1, -alpha - 0.05, -alpha, path_history)
                         if alpha < score < beta and not self.stopped:
                             # 探测击穿 (Fail-High): 该走法好于预期，触发全窗口重新搜索
                             self.stats.pvs_researches += 1
-                            score = -self._negamax(child, depth - 1, ply_depth + 1, -beta, -alpha, path_history)
+                            score = -self._negamax(child, next_d, ply_depth + 1, -beta, -alpha, path_history)
 
             if self.stopped:
                 break

@@ -122,6 +122,25 @@ class HybridStrategy(Strategy):
         return scored[0][0]
 
 
+class ApkStrategy(Strategy):
+    """包装 ApkNativeAgent：官方商业 APK (libjunqi.so) 1:1 逆向复刻搜索引擎。"""
+
+    def __init__(self, level: str = "advanced", depth: int | None = None,
+                 time_limit_ms: int | None = None, seed: int | None = None):
+        from .apk_agent import ApkNativeAgent
+        self.agent = ApkNativeAgent(
+            level=level, depth=depth, time_limit_ms=time_limit_ms, seed=seed
+        )
+        self.name = f"apk_{level}" if depth is None else f"apk_{level}_d{depth}"
+
+    def choose(self, state: GameState, rng: random.Random,
+               avoid: set | None = None, history_counts: dict | None = None) -> Action:
+        scored = self.agent.choose_actions(state, topn=1, avoid=avoid)
+        if not scored:
+            return rng.choice(state.legal_actions())
+        return scored[0][0]
+
+
 class P4HybridStrategy(Strategy):
     """包装 HybridDecisionEngine：P4.2 公共态双头先验 + C++ PVS/Star1 战术深搜。"""
 
@@ -177,6 +196,15 @@ def make_strategy(spec: str, seed=None,
     spec, weights = _strip_nnue_spec(spec, weights)
     if spec == "random":
         return RandomStrategy()
+    if spec.startswith("apk"):
+        tail = spec[3:].lstrip("_")
+        if tail == "master":
+            return ApkStrategy(level="advanced", depth=6, time_limit_ms=(t_ms or 500), seed=seed)
+        if tail in ("beginner", "intermediate", "advanced"):
+            return ApkStrategy(level=tail, time_limit_ms=(t_ms or None), seed=seed)
+        if tail.isdigit():
+            return ApkStrategy(level="advanced", depth=int(tail), time_limit_ms=(t_ms or 500), seed=seed)
+        return ApkStrategy(level="advanced", time_limit_ms=(t_ms or 350), seed=seed)
     if spec.startswith("p4hybrid"):
         suffix = spec.replace("p4hybrid", "")
         t_depth = int(suffix) if suffix.isdigit() else 3

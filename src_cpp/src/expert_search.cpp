@@ -650,17 +650,26 @@ double ExpertSearch::negamax_(JunqiBoard& b, int depth, int ply_depth,
         if (a.kind == ActionKind::FLIP) {
             score = chance_flip_(b, a.frm, depth, ply_depth, alpha, beta);
         } else {
+            const Piece& mover_pc = b.cells[a.frm];
+            const Piece& dst_pc = b.cells[a.to];
+            // 限时纯明残局关键战术延伸 (+1 ply)：工兵挖雷或纯明残局吃子降维兑子时，赋予子局面额外 1 层视野穿透入残局库/合围网
+            const int tac_ext =
+                (use_lmr && depth == 1 && ply_depth <= 4 && !dst_pc.is_empty() &&
+                 (b.remaining_hidden_count() == 0 ||
+                  (mover_pc.rank == Rank::GONG && dst_pc.rank == Rank::LEI)))
+                    ? 1
+                    : 0;
+            const int next_d = depth - 1 + tac_ext;
             JunqiBoard child = b;
             apply_expert(child, a);
             if (i == 0) {
-                score = -negamax_(child, depth - 1, ply_depth + 1, -beta, -alpha);
+                score = -negamax_(child, next_d, ply_depth + 1, -beta, -alpha);
             } else {
-                const Piece& mover_pc = b.cells[a.frm];
                 const bool is_lmr_quiet =
                     use_lmr &&
                     depth >= 3 &&
                     i >= 5 &&
-                    b.cells[a.to].is_empty() &&
+                    dst_pc.is_empty() &&
                     !is_camp_idx(a.frm) &&
                     !is_camp_idx(a.to) &&
                     !is_hq_idx(a.to) &&
@@ -670,13 +679,13 @@ double ExpertSearch::negamax_(JunqiBoard& b, int depth, int ply_depth,
                     score = -negamax_(child, depth - 2, ply_depth + 1, -alpha - 0.05, -alpha);
                     if (score > alpha && !stopped) {
                         stats.lmr_researches++;
-                        score = -negamax_(child, depth - 1, ply_depth + 1, -beta, -alpha);
+                        score = -negamax_(child, next_d, ply_depth + 1, -beta, -alpha);
                     }
                 } else {
-                    score = -negamax_(child, depth - 1, ply_depth + 1, -alpha - 0.05, -alpha);
+                    score = -negamax_(child, next_d, ply_depth + 1, -alpha - 0.05, -alpha);
                     if (alpha < score && score < beta && !stopped) {
                         stats.pvs_researches++;
-                        score = -negamax_(child, depth - 1, ply_depth + 1, -beta, -alpha);
+                        score = -negamax_(child, next_d, ply_depth + 1, -beta, -alpha);
                     }
                 }
             }

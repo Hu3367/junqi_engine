@@ -159,7 +159,8 @@ class HybridDecisionEngine:
                  strategic_weight: float = 14.0,
                  tactical_corridor_margin: float = 8.5,
                  rep_penalty: float = 150.0,
-                 search_threads: Optional[int] = None):
+                 search_threads: Optional[int] = None,
+                 use_corridor_gumbel: bool = True):
         if device is None:
             device = "cuda" if torch.cuda.is_available() else "cpu"
         self.device = device
@@ -186,6 +187,7 @@ class HybridDecisionEngine:
         self.search_threads: Optional[int] = (
             max(1, int(search_threads)) if search_threads is not None else None
         )
+        self.use_corridor_gumbel: bool = bool(use_corridor_gumbel)
         self.last_completed_depth: int = 0
         self.last_mcts_sims: int = 0
         self.last_reused_sims: int = 0
@@ -573,6 +575,7 @@ class HybridDecisionEngine:
             contempt=self.contempt if contempt_override is None else float(contempt_override),
             root_policy_temp=1.20,
             balance_move_flip_priors=False,
+            use_gumbel=self.use_corridor_gumbel,
         )
         root_holder: list = []
         mcts.search(
@@ -597,15 +600,19 @@ class HybridDecisionEngine:
             self.tree_bank.put_tree(state, root_node, max_ply_index=2)
         if tot_v < 8:
             return {}
+        rem_pool = state.remaining_types()
+        q_by_act: Dict[Action, float] = {}
         for a, ch in root_node.children.items():
             if ch.visit_count > 0:
+                qv = float(ch.exact_flip_q(rem_pool)) if a.kind == "flip" else float(ch.q_value)
+                q_by_act[a] = qv
                 self._last_mcts_stats[a] = (
                     int(ch.visit_count),
                     float(ch.visit_count) / float(max(1, tot_v)),
-                    float(ch.q_value),
+                    qv,
                 )
-        visited_qs = [ch.q_value for a, ch in root_node.children.items()
-                      if a in safe_corridor and ch.visit_count > 0]
+        visited_qs = [q_by_act[a] for a in root_node.children.keys()
+                      if a in safe_corridor and a in q_by_act]
         if len(visited_qs) < 2:
             return {}
         hidden_cnt = state.remaining_hidden_count()
@@ -620,11 +627,11 @@ class HybridDecisionEngine:
         mean_q = sum(visited_qs) / len(visited_qs)
         bonuses: Dict[Action, float] = {}
         for a, ch in root_node.children.items():
-            if a in safe_corridor and ch.visit_count > 0:
+            if a in safe_corridor and a in q_by_act:
                 v_cnt = float(ch.visit_count)
                 v_frac = v_cnt / float(tot_v)
                 conf = v_cnt / (v_cnt + 6.0)
-                q_diff = max(-1.0, min(1.0, float(ch.q_value) - mean_q))
+                q_diff = max(-1.0, min(1.0, q_by_act[a] - mean_q))
                 bonuses[a] = conf * eff_sw * q_diff + eff_vf * v_frac
         return bonuses
 
@@ -980,7 +987,8 @@ class HybridDecisionEngine:
                             break
                         layer_vals[a] = val
                         layer_exact[a] = is_exact_eval
-                        soft_scale = 0.01 if abs(val) >= WIN_SCORE * 0.5 else 1.0
+                        is_imm_draw = (a.kind == "move" and nxt_cache[a].is_terminal() and nxt_cache[a].winner == -1)
+                        soft_scale = 0.0 if is_imm_draw else (0.01 if abs(val) >= WIN_SCORE * 0.5 else 1.0)
                         tot_a = (val - r_pen) + soft_scale * (prior_map.get(a, 0.0) + after_val_map.get(a, 0.0) + urg_a)
                         layer_totals[a] = tot_a
                         if is_exact_eval and tot_a > best_total_so_far:
@@ -1061,8 +1069,9 @@ class HybridDecisionEngine:
                 val = min(val, best_exact_tac + r_pen - self.tactical_corridor_margin - 0.5)
             clamped_tac_map[a] = val - r_pen
             # 强制杀棋/必败区间 (|val| >= WIN_SCORE*0.5) 内每 1.0 分代表快 1 步杀棋 (WIN_SCORE - ply)，
-            # 将软偏置缩放至 0.01 仅作同手数杀棋平局打破，严禁因几分网络偏好舍弃 3 步杀改走 5 步杀往返绕圈！
-            soft_scale = 0.01 if abs(val) >= WIN_SCORE * 0.5 else 1.0
+            # 一步即达规则终局和棋（is_imm_draw）时所有达成终局和棋着法客观终局等价，仅保留极微弱入营/先验平局打破
+            is_imm_draw = (a.kind == "move" and nxt_cache[a].is_terminal() and nxt_cache[a].winner == -1)
+            soft_scale = 0.02 if is_imm_draw else (0.01 if abs(val) >= WIN_SCORE * 0.5 else 1.0)
             total = (
                 val - r_pen
                 + soft_scale * (
