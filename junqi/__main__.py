@@ -34,6 +34,23 @@ def main(argv=None):
     sr.add_argument("--out-dataset", default="datasets/user_review_labeled.json", help="输出算法改进数据集路径")
     sr.add_argument("--out-test", default="tests/test_user_reviewed_tactics.py", help="输出自动化回归测试代码路径")
 
+    mgb = sub.add_parser("mine_game_blunders", help="自动扫描 games/ 对局分差断崖、反事实深搜归因并导出零泄漏错题库")
+    mgb.add_argument("--games-dir", default="games", help="历史对局 JSON 目录")
+    mgb.add_argument("--out-json", default="reports/games_blunder_bank.json", help="结构化错题库 JSON 输出路径")
+    mgb.add_argument("--out-md", default="reports/games_blunder_attribution.md", help="Markdown 归因诊断报告路径")
+    mgb.add_argument("--out-dataset", default="datasets/blunder_bank_62ch", help="导出的 62ch 教师打标错题集目录")
+    mgb.add_argument("--model", default=None, help="待审计神经网络模型路径（默认自动选用最新 V3 模型）")
+    mgb.add_argument("--max-candidates", type=int, default=360, help="进入 C++ 深搜验真的最高可疑局面数（0=全量）")
+    mgb.add_argument("--regret-threshold", type=float, default=18.0, help="判定战术后悔恶手的分差阈值")
+    mgb.add_argument("--depth", type=int, default=3, help="C++ 教师基础搜索深度")
+    mgb.add_argument("--endgame-max-depth", type=int, default=7, help="少暗子/零暗子残局自适应加深上限")
+    mgb.add_argument("--time-limit-ms", type=int, default=450, help="单局面教师搜索预算（毫秒）")
+    mgb.add_argument("--workers", type=int, default=0, help="并行进程数（0=自动）")
+    mgb.add_argument("--seed", type=int, default=2026, help="随机种子")
+    mgb.add_argument("--merge-anchor", default=None, help="可选：与指定蒸馏基座目录融合生成防遗忘 80/20 微调集")
+    mgb.add_argument("--merged-out", default="datasets/p2_anchored_blunder_62ch", help="融合后的防遗忘微调集输出目录")
+    mgb.add_argument("--blunder-ratio", type=float, default=0.20, help="融合微调集中错题样本占比（默认 0.20）")
+
     sp = sub.add_parser("selfplay", help="自对弈批量研究")
     sp.add_argument("--games", type=int, default=100, help="每组对局数")
     sp.add_argument("--a", default="greedy", help="先手策略: random/greedy/search2/search3")
@@ -494,6 +511,31 @@ def main(argv=None):
             out_dataset_path=args.out_dataset,
             out_test_path=args.out_test,
         )
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+    elif args.cmd == "mine_game_blunders":
+        from .blunder_attribution import build_anchored_blunder_dataset, run_games_blunder_pipeline
+        res = run_games_blunder_pipeline(
+            games_dir=args.games_dir,
+            out_json_path=args.out_json,
+            out_md_path=args.out_md,
+            out_dataset_dir=args.out_dataset,
+            model_path=args.model,
+            max_candidates=args.max_candidates,
+            regret_threshold=args.regret_threshold,
+            depth=args.depth,
+            endgame_max_depth=args.endgame_max_depth,
+            time_limit_ms=args.time_limit_ms,
+            workers=args.workers,
+            seed=args.seed,
+        )
+        if args.merge_anchor:
+            res["anchored_merge"] = build_anchored_blunder_dataset(
+                blunder_dir=args.out_dataset,
+                anchor_dir=args.merge_anchor,
+                out_dir=args.merged_out,
+                blunder_ratio=args.blunder_ratio,
+                seed=args.seed,
+            )
         print(json.dumps(res, indent=2, ensure_ascii=False))
     elif args.cmd == "replay":
         from .replay import load_dir, summarize

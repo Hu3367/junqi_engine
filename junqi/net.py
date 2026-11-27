@@ -17,7 +17,8 @@ import torch.nn.functional as F
 
 from .encoder import (ACTION_SPACE_SIZE, NUM_CHANNELS, action_to_index,
                     encode_state, encode_state_np, legal_action_mask)
-from .state import Action, GameState
+from .rules import COLS, NEIGHBORS, ROWS, is_rail
+from .state import Action, GameState, _engineer_flights, _rail_slides
 
 
 def _mask_from_actions(acts) -> "np.ndarray":
@@ -26,6 +27,59 @@ def _mask_from_actions(acts) -> "np.ndarray":
     for a in acts:
         mask[action_to_index(a)] = True
     return mask
+
+
+_RAIL_TOPOLOGY_CACHE: Optional[torch.Tensor] = None
+RAIL_TOPO_DIM = 5
+
+
+def build_rail_topology_tensor() -> torch.Tensor:
+    """构建 100% 纯静态公共棋盘几何拓扑偏置张量 `[60, 60, 5]`（零私有信息，严格镜像对称）。
+
+    5 个几何特征维度（对任意格对 `i=(ri,ci)` 与 `j=(rj,cj)`）：
+      0. `self_cell`: `i == j` 自身格指示；
+      1. `road_adj`: 公路一步 / 行营斜道邻接（遵守前线山界隔断 `CROSS_BLOCKED`）；
+      2. `straight_rail`: 非工兵直线铁道直通域（空盘 `_rail_slides` 可达，`i != j`）；
+      3. `sapper_rail_net`: 工兵全铁道拐弯连通网（空盘 `_engineer_flights` 可达，`i != j`）；
+      4. `norm_manhattan`: 归一化曼哈顿距离 `(|ri - rj| + |ci - cj|) / 15.0`。
+    """
+    global _RAIL_TOPOLOGY_CACHE
+    if _RAIL_TOPOLOGY_CACHE is not None:
+        return _RAIL_TOPOLOGY_CACHE
+
+    n_cells = ROWS * COLS
+    topo = np.zeros((n_cells, n_cells, RAIL_TOPO_DIM), dtype=np.float32)
+    empty_board: dict = {}
+    always_ok = lambda *_: True
+    straight_map = {
+        (r, c): _rail_slides(empty_board, (r, c), always_ok)
+        for r in range(ROWS) for c in range(COLS) if is_rail((r, c))
+    }
+    sapper_map = {
+        (r, c): _engineer_flights(empty_board, (r, c), always_ok, can_fly_over_pieces=False)
+        for r in range(ROWS) for c in range(COLS) if is_rail((r, c))
+    }
+
+    for i in range(n_cells):
+        ri, ci = divmod(i, COLS)
+        pi = (ri, ci)
+        nb_set = set(NEIGHBORS[pi])
+        st_set = straight_map.get(pi, set())
+        sp_set = sapper_map.get(pi, set())
+        topo[i, i, 0] = 1.0
+        for j in range(n_cells):
+            rj, cj = divmod(j, COLS)
+            pj = (rj, cj)
+            if pj in nb_set:
+                topo[i, j, 1] = 1.0
+            if i != j and pj in st_set:
+                topo[i, j, 2] = 1.0
+            if i != j and pj in sp_set:
+                topo[i, j, 3] = 1.0
+            topo[i, j, 4] = float(abs(ri - rj) + abs(ci - cj)) / 15.0
+
+    _RAIL_TOPOLOGY_CACHE = torch.from_numpy(topo)
+    return _RAIL_TOPOLOGY_CACHE
 
 
 class ResBlock(nn.Module):
@@ -41,6 +95,68 @@ class ResBlock(nn.Module):
         out = F.relu(self.bn1(self.conv1(x)))
         out = self.bn2(self.conv2(out))
         return F.relu(out + residual)
+
+
+class RailGlobalAttentionBlock(nn.Module):
+    """V4 棋盘 60 格全局铁路拓扑自注意力块（Pre-LN + 5维静态几何注意力偏置 + 零初始化残差投影）。
+
+    设计要点：
+      1. 军棋盘面仅 `12×5 = 60` 格，60-token 多头自注意力单块计算量（~8.8M MACs）不足单个
+         `3×3` 残差块的一半，却能一跳耦合跨半场长铁道偷旗、炸弹破雷开路与双翼联防；
+      2. 使用 `LayerNorm` 替代 `BatchNorm`，彻底消除单样本 MCTS 推理与小批微调时的统计漂移；
+      3. `out_proj` 与 `ffn_out` 采用零初始化（ControlNet / LoRA B=0 同构策略）：从 V3.2 热启动时
+         第 0 步前向与原 V3.2 网络逐位零误差等价，同时反向传播首步即可向 128 维全通道注入梯度。
+    """
+
+    def __init__(self, channels: int = 128, num_heads: int = 4, ffn_mult: int = 2):
+        super().__init__()
+        if channels % num_heads != 0:
+            raise ValueError(f"channels ({channels}) 必须能被 num_heads ({num_heads}) 整除")
+        self.channels = channels
+        self.num_heads = num_heads
+        self.head_dim = channels // num_heads
+        self.scale = self.head_dim ** -0.5
+
+        self.norm1 = nn.LayerNorm(channels)
+        self.qkv = nn.Linear(channels, 3 * channels, bias=False)
+        self.topo_bias = nn.Linear(RAIL_TOPO_DIM, num_heads, bias=True)
+        self.out_proj = nn.Linear(channels, channels, bias=True)
+
+        hidden_dim = channels * ffn_mult
+        self.norm2 = nn.LayerNorm(channels)
+        self.ffn_in = nn.Linear(channels, hidden_dim, bias=True)
+        self.ffn_out = nn.Linear(hidden_dim, channels, bias=True)
+
+        self.register_buffer("topo_feats", build_rail_topology_tensor().clone(), persistent=False)
+
+        # 零初始化残差输出投影：保证热启动初始步严格恒等映射，且首步全通道梯度即刻畅通
+        nn.init.zeros_(self.out_proj.weight)
+        nn.init.zeros_(self.out_proj.bias)
+        nn.init.zeros_(self.ffn_out.weight)
+        nn.init.zeros_(self.ffn_out.bias)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        b, c, h, w = x.shape
+        n = h * w
+        tokens = x.flatten(2).transpose(1, 2)  # [B, 60, C]
+
+        normed = self.norm1(tokens)
+        qkv = self.qkv(normed).reshape(b, n, 3, self.num_heads, self.head_dim)
+        q, k, v = qkv.unbind(dim=2)
+        q = q.transpose(1, 2)  # [B, H, 60, D]
+        k = k.transpose(1, 2)
+        v = v.transpose(1, 2)
+
+        attn_logits = torch.matmul(q, k.transpose(-2, -1)) * self.scale
+        if n == self.topo_feats.shape[0]:
+            geo_bias = self.topo_bias(self.topo_feats).permute(2, 0, 1).unsqueeze(0)
+            attn_logits = attn_logits + geo_bias
+        attn = F.softmax(attn_logits, dim=-1)
+
+        ctx = torch.matmul(attn, v).transpose(1, 2).reshape(b, n, c)
+        tokens = tokens + self.out_proj(ctx)
+        tokens = tokens + self.ffn_out(F.gelu(self.ffn_in(self.norm2(tokens))))
+        return tokens.transpose(1, 2).reshape(b, c, h, w)
 
 
 SCALAR_DIM = 17
@@ -107,7 +223,8 @@ def state_scalars(x: torch.Tensor, normalize: bool = True) -> torch.Tensor:
 class JunqiNet(nn.Module):
     def __init__(self, in_channels: int = NUM_CHANNELS, num_blocks: int = 6,
                  channels: int = 128, action_size: int = ACTION_SPACE_SIZE,
-                 scalar_skip: bool = False):
+                 scalar_skip: bool = False, attn_blocks: int = 0,
+                 attn_heads: int = 4):
         super().__init__()
         self.in_channels = in_channels
         self.action_size = action_size
@@ -118,6 +235,8 @@ class JunqiNet(nn.Module):
         # 直接加到 Value 头的三分类 logits 上，给价值分支一条短梯。
         # 兼容性：默认 False ⇒ 老检查点的键名与结构**完全不变**，仍可严格加载。
         self.scalar_skip = bool(scalar_skip)
+        self.attn_blocks = max(0, int(attn_blocks))
+        self.attn_heads = int(attn_heads)
 
         # 特征提取主干 (Backbone)
         self.in_conv = nn.Sequential(
@@ -126,6 +245,20 @@ class JunqiNet(nn.Module):
             nn.ReLU(),
         )
         self.blocks = nn.ModuleList([ResBlock(channels) for _ in range(num_blocks)])
+
+        # V4 全局铁路自注意力层（默认 attn_blocks=0 时不实例化任何参数，完全向后兼容 V1~V3）
+        self._block_to_attn: dict[int, list[int]] = {}
+        if self.attn_blocks > 0:
+            self.attn_layers = nn.ModuleList([
+                RailGlobalAttentionBlock(channels=channels, num_heads=self.attn_heads)
+                for _ in range(self.attn_blocks)
+            ])
+            n_b = max(1, num_blocks)
+            for k in range(self.attn_blocks):
+                blk_idx = min(n_b - 1, max(0, ((k + 1) * n_b) // self.attn_blocks - 1))
+                self._block_to_attn.setdefault(blk_idx, []).append(k)
+        else:
+            self.attn_layers = nn.ModuleList()
 
         # 策略头 (Policy Head)
         self.policy_head = nn.Sequential(
@@ -181,6 +314,20 @@ class JunqiNet(nn.Module):
             x = torch.cat([x, pad], dim=1)
         return x
 
+    def _extract_features(self, x: torch.Tensor) -> torch.Tensor:
+        feat = self.in_conv(x)
+        if not self._block_to_attn:
+            for block in self.blocks:
+                feat = block(feat)
+            return feat
+        for i, block in enumerate(self.blocks):
+            feat = block(feat)
+            attn_idxs = self._block_to_attn.get(i)
+            if attn_idxs:
+                for ak in attn_idxs:
+                    feat = self.attn_layers[ak](feat)
+        return feat
+
     def forward(self, x: torch.Tensor,
                 legal_mask: Optional[torch.Tensor] = None) -> Tuple[torch.Tensor, torch.Tensor]:
         """前向计算。
@@ -189,9 +336,7 @@ class JunqiNet(nn.Module):
         返回: (logits [B, Action_Size], value_logits [B, 3] 或 value [B, 1])
         """
         x = self._align_channels(x)
-        feat = self.in_conv(x)
-        for block in self.blocks:
-            feat = block(feat)
+        feat = self._extract_features(x)
 
         logits = self.policy_head(feat)
         if legal_mask is not None:
@@ -210,9 +355,7 @@ class JunqiNet(nn.Module):
         """训练专用前向：额外输出辅助回归值 aux [B]（material_diff 监督目标）。
         推理链路仍用 forward（保持 2 元组接口不变）。"""
         x = self._align_channels(x)
-        feat = self.in_conv(x)
-        for block in self.blocks:
-            feat = block(feat)
+        feat = self._extract_features(x)
 
         logits = self.policy_head(feat)
         if legal_mask is not None:
@@ -236,7 +379,8 @@ class JunqiNet(nn.Module):
         if (self.training == mode
                 and self.policy_head.training == mode
                 and self.value_head.training == mode
-                and self.aux_head.training == mode):
+                and self.aux_head.training == mode
+                and (len(self.attn_layers) == 0 or self.attn_layers[0].training == mode)):
             return self
         return super().train(mode)
 
@@ -404,13 +548,17 @@ class JunqiNet(nn.Module):
 
     def save(self, path: str):
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-        torch.save({
+        payload = {
             "model_state": self.state_dict(),
             "in_channels": self.in_channels,
             "num_blocks": len(self.blocks),
             "channels": self.in_conv[0].out_channels,
             "scalar_skip": self.scalar_skip,     # 2026-09-18：架构开关必须落盘
-        }, path)
+        }
+        if self.attn_blocks > 0:
+            payload["attn_blocks"] = self.attn_blocks
+            payload["attn_heads"] = self.attn_heads
+        torch.save(payload, path)
 
     # ------------------------------------------------- 权重读取与就地载入
 
@@ -469,10 +617,10 @@ class JunqiNet(nn.Module):
     @classmethod
     def load_from_file(cls, path: str, device: torch.device | str = "cpu",
                        in_channels: Optional[int] = None, num_blocks: int = 6,
-                       channels: int = 128) -> "JunqiNet":
+                       channels: int = 128, attn_blocks: Optional[int] = None) -> "JunqiNet":
         """从磁盘加载并**新建**一个网络（供推理/策略构造使用）。
 
-        兼容三种文件形态，并自动从检查点元数据或首层卷积核推断 `in_channels`（支持 38ch / 62ch 双轨共存）：
+        兼容三种文件形态，并自动从检查点元数据或键名推断 `in_channels` 与 `attn_blocks`（支持 38ch / 62ch / V4 共存）：
           · `net.save()` 的包装字典 `{"model_state": ...}`
           · `save_checkpoint()` 的完整检查点 `{"net": ..., "optimizer": ...}`
           · 裸 state_dict 或直接 pickle 的 nn.Module
@@ -480,10 +628,14 @@ class JunqiNet(nn.Module):
         obj = torch.load(path, map_location=device, weights_only=False)
         scalar_skip = False
         inferred_in = None
+        inferred_attn = None
+        inferred_heads = 4
         if isinstance(obj, dict) and "model_state" in obj:
             b = obj.get("num_blocks", num_blocks)
             c = obj.get("channels", channels)
             inferred_in = obj.get("in_channels")
+            inferred_attn = obj.get("attn_blocks")
+            inferred_heads = int(obj.get("attn_heads", 4))
             scalar_skip = bool(obj.get("scalar_skip", False))
             sd = obj["model_state"]
         elif isinstance(obj, dict) and isinstance(obj.get("net"), dict):
@@ -491,6 +643,8 @@ class JunqiNet(nn.Module):
             b = obj.get("num_blocks", num_blocks)
             c = obj.get("channels", channels)
             inferred_in = obj.get("in_channels")
+            inferred_attn = obj.get("attn_blocks")
+            inferred_heads = int(obj.get("attn_heads", 4))
             scalar_skip = bool(obj.get("scalar_skip", False))
             sd = obj["net"]
         elif isinstance(obj, dict):
@@ -514,8 +668,25 @@ class JunqiNet(nn.Module):
         else:
             eff_in = NUM_CHANNELS
 
+        if attn_blocks is not None:
+            eff_attn = int(attn_blocks)
+        elif inferred_attn is not None:
+            eff_attn = int(inferred_attn)
+        else:
+            attn_idxs = []
+            for k in sd:
+                if k.startswith("attn_layers."):
+                    parts = k.split(".")
+                    if len(parts) > 1 and parts[1].isdigit():
+                        attn_idxs.append(int(parts[1]))
+            eff_attn = (max(attn_idxs) + 1) if attn_idxs else 0
+
+        if "attn_layers.0.topo_bias.weight" in sd and hasattr(sd["attn_layers.0.topo_bias.weight"], "shape"):
+            inferred_heads = int(sd["attn_layers.0.topo_bias.weight"].shape[0])
+
         net = cls(in_channels=eff_in, num_blocks=b, channels=c,
-                  scalar_skip=scalar_skip)
+                  scalar_skip=scalar_skip, attn_blocks=eff_attn,
+                  attn_heads=inferred_heads)
         adapted = cls.adapt_state_dict(sd, eff_in)
         res = net.load_state_dict(adapted, strict=False)
         # 兜底告警：若绝大多数权重都没载入，说明给错了文件（例如把检查点/日志
