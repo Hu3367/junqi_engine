@@ -37,9 +37,21 @@ NNUE_QO = 64
 NNUE_OUT_SCALE = 1.0 / 16384.0  # 1 / (256 * 64)
 NNUE_CLIP_ABS = 80.0
 
-DEFAULT_NNUE_PATH = (
-    "models/nnue_v2.jnnue" if os.path.isfile("models/nnue_v2.jnnue") else "models/nnue_v1.jnnue"
+NNUE_CANDIDATE_PATHS: Tuple[str, ...] = (
+    "models/nnue_v4_v5co.jnnue",
+    "models/nnue_v2.jnnue",
+    "models/nnue_v1.jnnue",
 )
+
+
+def _resolve_default_nnue_path() -> str:
+    for cand in NNUE_CANDIDATE_PATHS:
+        if os.path.isfile(cand):
+            return cand
+    return "models/nnue_v1.jnnue"
+
+
+DEFAULT_NNUE_PATH = _resolve_default_nnue_path()
 
 CAMP_POSITIONS: Tuple[Tuple[int, int], ...] = (
     (2, 1), (2, 3), (3, 2), (4, 1), (4, 3),
@@ -309,7 +321,7 @@ def ensure_default_nnue_loaded(path: Optional[str] = None) -> bool:
             return True
     eff_path = path
     if not eff_path:
-        for cand in ("models/nnue_v2.jnnue", "models/nnue_v1.jnnue"):
+        for cand in NNUE_CANDIDATE_PATHS:
             if os.path.isfile(cand):
                 eff_path = cand
                 break
@@ -320,6 +332,10 @@ def ensure_default_nnue_loaded(path: Optional[str] = None) -> bool:
 
 def has_global_nnue_py() -> bool:
     return _PY_GLOBAL_NNUE is not None
+
+
+def get_loaded_nnue_path() -> Optional[str]:
+    return _LOADED_NNUE_PATH
 
 
 def eval_nnue_python(state: GameState, seat: int) -> float:

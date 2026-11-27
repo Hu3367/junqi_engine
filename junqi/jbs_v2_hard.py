@@ -705,31 +705,48 @@ def compute_jbs_v2_oracle_scores(
     puzzles: Sequence[TacticalPuzzle],
     oracle_depth: int = 6,
     oracle_ms: int = 400,
+    oracle_nnue_path: str = "models/nnue_v2.jnnue",
 ) -> Dict[str, Dict[Action, float]]:
-    """用深层 C++ 专家搜索（搭载 NNUE v2 + 广义残局库 + 残局威胁延伸）计算每道题参考 EV。"""
-    ensure_default_nnue_loaded()
-    eng = ExpertSearchEngine(weights=EvalWeights(nnue_weight=0.40), seed=2026)
-    oracle_map: Dict[str, Dict[Action, float]] = {}
-    for pz in puzzles:
-        eng.tt.clear()
-        eng.qtt.clear()
-        eng.killers = [[None, None] for _ in range(64)]
-        eng.history.clear()
-        _, _, stats = eng.search(
-            pz.state,
-            max_depth=oracle_depth,
-            time_limit_ms=oracle_ms,
-            avoid=pz.avoid_keys or None,
-            exact_root_scores=True,
-        )
-        sc_dict: Dict[Action, float] = {}
-        for act, sc in stats.root_scores:
-            if pz.avoid_keys and position_key(pz.state.apply(act)) in pz.avoid_keys:
-                sc_dict[act] = 0.0
-            else:
-                sc_dict[act] = max(-300.0, min(300.0, float(sc)))
-        oracle_map[pz.puzzle_id] = sc_dict
-    return oracle_map
+    """用深层 C++ 专家搜索（固定搭载冻结参考 NNUE v2 + 广义残局库 + 残局威胁延伸）计算每道题参考 EV。
+
+    固定使用 `models/nnue_v2.jnnue`（若存在）作为基准标尺，确保后续升级 `DEFAULT_NNUE_PATH`
+    时历史与新候选的 `JBS-v2 Hard` 计分标尺严格不变；计算完毕后恢复默认全局 NNUE。
+    """
+    import os
+    from .nnue import DEFAULT_NNUE_PATH, get_loaded_nnue_path, load_global_nnue_dual
+
+    prev_nnue_path = get_loaded_nnue_path()
+    if os.path.isfile(oracle_nnue_path):
+        load_global_nnue_dual(oracle_nnue_path)
+    else:
+        ensure_default_nnue_loaded()
+    try:
+        eng = ExpertSearchEngine(weights=EvalWeights(nnue_weight=0.40), seed=2026)
+        oracle_map: Dict[str, Dict[Action, float]] = {}
+        for pz in puzzles:
+            eng.tt.clear()
+            eng.qtt.clear()
+            eng.killers = [[None, None] for _ in range(64)]
+            eng.history.clear()
+            _, _, stats = eng.search(
+                pz.state,
+                max_depth=oracle_depth,
+                time_limit_ms=oracle_ms,
+                avoid=pz.avoid_keys or None,
+                exact_root_scores=True,
+            )
+            sc_dict: Dict[Action, float] = {}
+            for act, sc in stats.root_scores:
+                if pz.avoid_keys and position_key(pz.state.apply(act)) in pz.avoid_keys:
+                    sc_dict[act] = 0.0
+                else:
+                    sc_dict[act] = max(-300.0, min(300.0, float(sc)))
+            oracle_map[pz.puzzle_id] = sc_dict
+        return oracle_map
+    finally:
+        restore_target = prev_nnue_path or DEFAULT_NNUE_PATH
+        if restore_target and os.path.isfile(restore_target):
+            load_global_nnue_dual(restore_target)
 
 
 def evaluate_jbs_v2_hard(

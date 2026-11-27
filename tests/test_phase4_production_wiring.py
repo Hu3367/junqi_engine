@@ -21,13 +21,15 @@ def _sha256(path: str) -> str:
     return h.hexdigest()
 
 
-def test_default_v3_model_points_to_v4_2():
+def test_default_v3_model_points_to_v5_1():
     mp = default_v3_model_path()
-    assert mp == "models/v4_2_62ch_rail_attn.pt"
+    assert mp == "models/v5_1_62ch_rl.pt"
     assert os.path.isfile(mp)
     hyb = HybridDecisionEngine(model_path=mp, tactical_depth=2, time_limit_ms=60, device="cpu", seed=42)
     assert getattr(hyb.net, "in_channels", 0) == 62
     assert getattr(hyb.net, "attn_blocks", 0) == 3
+    assert getattr(hyb.net, "use_pointer_policy", False) is True
+    assert getattr(hyb.net, "use_card_scalars", False) is True
     import random
     st = deal(random.Random(42), RuleConfig())
     acts = hyb.choose_actions(st, topn=2)
@@ -35,7 +37,7 @@ def test_default_v3_model_points_to_v4_2():
 
 
 def test_gui_expert_nnue_wiring_and_missing_file_fallback():
-    assert DEFAULT_NNUE_PATH == "models/nnue_v2.jnnue"
+    assert DEFAULT_NNUE_PATH == "models/nnue_v4_v5co.jnnue"
     w_ok = resolve_gui_expert_weights(EvalWeights())
     assert abs(w_ok.nnue_weight - 0.40) < 1e-9
 
