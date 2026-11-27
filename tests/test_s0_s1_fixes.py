@@ -212,7 +212,8 @@ class TestS1OpponentSamples(unittest.TestCase):
         with mock.patch.object(trl.MCTS, "search", wrapped):
             p, v, pv, _rec = play_selfplay_game(_StubNet(), opp_strategy=opp, sims=4,
                                           device="cpu", seed=77, curriculum_prob=0.0,
-                                          quiet_tail_cutoff=10**9)
+                                          quiet_tail_cutoff=10**9,
+                                          draw_policy_max_quiet=10**9)
         self.assertGreater(opp.calls, 0, "对手策略未被调用（测试前提不成立）")
         self.assertGreater(search_calls["n"], 0)
         self.assertEqual(len(p), search_calls["n"],

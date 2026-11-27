@@ -688,6 +688,25 @@ def infer_scalar_skip(payload) -> bool:
     return False
 
 
+def infer_attn_blocks(payload) -> int:
+    """推断 payload 的 V4 全局注意力层数（int，旧模型为 0，V4 为 3）。"""
+    if isinstance(payload, dict):
+        if payload.get("attn_blocks") is not None:
+            try:
+                return int(payload["attn_blocks"])
+            except (TypeError, ValueError):
+                pass
+        sd = JunqiNet.unwrap_state_dict(payload)
+        if isinstance(sd, dict):
+            idxs = [
+                int(k.split(".")[1])
+                for k in sd
+                if str(k).startswith("attn_layers.") and len(str(k).split(".")) > 1 and str(k).split(".")[1].isdigit()
+            ]
+            return (max(idxs) + 1) if idxs else 0
+    return 0
+
+
 def build_opponent_net(payload, device: torch.device | str = "cpu"):
     """自博弈 Worker：由主进程传来的权重 payload 构造对手网络。
 
@@ -697,8 +716,9 @@ def build_opponent_net(payload, device: torch.device | str = "cpu"):
     if payload is None:
         return None
     in_c, channels, num_blocks, val_out = infer_net_architecture(payload)
+    attn_b = infer_attn_blocks(payload)
     net = JunqiNet(in_channels=in_c, num_blocks=num_blocks, channels=channels,
-                   scalar_skip=infer_scalar_skip(payload))
+                   scalar_skip=infer_scalar_skip(payload), attn_blocks=attn_b)
     if val_out == 1:
         net.value_head[6] = nn.Linear(128, 1)
     if not load_weights_into_net(net, payload, role="对手"):
@@ -752,7 +772,8 @@ def warmstart_candidate(net: JunqiNet, optimizer, path: str, *, device,
     same_arch = (tmp.in_channels == net.in_channels
                  and len(tmp.blocks) == len(net.blocks)
                  and tmp.in_conv[0].out_channels == net.in_conv[0].out_channels
-                 and tmp.scalar_skip == net.scalar_skip)   # 2026-09-18：架构开关也算架构
+                 and tmp.scalar_skip == net.scalar_skip
+                 and int(getattr(tmp, "attn_blocks", 0)) == int(getattr(net, "attn_blocks", 0)))
     if same_arch and not (tmp.scalar_skip and freeze_scalar_skip):
         missing, unexpected = JunqiNet.load_state_dict_into(net, tmp.state_dict())
         real_missing = [k for k in missing
@@ -1088,6 +1109,7 @@ def _selfplay_worker_chunk(job_args):
     draw_policy_max_quiet = int(extra_args[4]) if len(extra_args) > 4 else DRAW_POLICY_MAX_QUIET
     asym_prob = float(extra_args[5]) if len(extra_args) > 5 else 0.0
     early_dead_draw = bool(extra_args[6]) if len(extra_args) > 6 else True
+    use_gumbel = bool(extra_args[7]) if len(extra_args) > 7 else False
     torch.set_num_threads(1)
     random.seed(base_seed)
     np.random.seed(base_seed % (2 ** 32))
@@ -1171,6 +1193,7 @@ def _selfplay_worker_chunk(job_args):
             opp_sims=eff_opp_sims,
             opp_contempt=eff_opp_contempt,
             early_dead_draw=early_dead_draw,
+            use_gumbel=use_gumbel,
         )
         all_p_samples.extend(p_samples)
         all_v_samples.extend(v_samples)
@@ -1549,6 +1572,7 @@ def save_checkpoint(path: str, net: JunqiNet, optimizer, epoch: int, elo: float,
         # 2026-09-18：架构开关必须落盘，否则带标量旁路的网络在重载时会被静默降级
         # （value_scalar.* 变成 missing key，等于丢掉整条价值旁路）。
         "scalar_skip": bool(getattr(net, "scalar_skip", False)),
+        "attn_blocks": int(getattr(net, "attn_blocks", 0)),
     }
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     torch.save(payload, path + ".tmp")
@@ -1625,7 +1649,8 @@ def play_selfplay_game(net0: JunqiNet, net1: Optional[JunqiNet] = None,
                        opp_sims: Optional[int] = None,
                        opp_contempt: Optional[float] = None,
                        early_dead_draw: bool = True,
-                       dead_draw_min_quiet: int = EARLY_DEAD_DRAW_MIN_QUIET) -> Tuple[List, List, List, dict]:
+                       dead_draw_min_quiet: int = EARLY_DEAD_DRAW_MIN_QUIET,
+                       use_gumbel: bool = False) -> Tuple[List, List, List, dict]:
     """执行一局自对弈（支持混合对手、课程采样与认输加速），返回
     (policy_samples, value_samples, public_value_samples, game_record)。
     - curriculum_prob > 0 时按概率从残局生成器开始对弈；S2 决胜课程：
@@ -1687,18 +1712,18 @@ def play_selfplay_game(net0: JunqiNet, net1: Optional[JunqiNet] = None,
     eff_contempt1 = float(opp_contempt) if opp_contempt is not None else float(contempt)
     is_asym_opp = (opp_sims is not None and eff_sims1 < int(sims))
     mcts0 = MCTS(net0, simulations=sims, c_puct=c_puct, device=device,
-                 batch_size=mcts_batch_size, contempt=contempt)
+                 batch_size=mcts_batch_size, contempt=contempt, use_gumbel=use_gumbel)
     mcts0_focal = (
         MCTS(net0, simulations=int(focal_sims), c_puct=c_puct, device=device,
-             batch_size=mcts_batch_size, contempt=contempt)
+             batch_size=mcts_batch_size, contempt=contempt, use_gumbel=use_gumbel)
         if use_focal else None
     )
     mcts1 = MCTS(net1 if net1 is not None else net0, simulations=eff_sims1,
                  c_puct=c_puct, device=device, batch_size=mcts_batch_size,
-                 contempt=eff_contempt1)
+                 contempt=eff_contempt1, use_gumbel=use_gumbel)
     mcts1_focal = (
         MCTS(net0, simulations=int(focal_sims), c_puct=c_puct, device=device,
-             batch_size=mcts_batch_size, contempt=eff_contempt1)
+             batch_size=mcts_batch_size, contempt=eff_contempt1, use_gumbel=use_gumbel)
         if (use_focal and net1 is None and not is_asym_opp) else None
     )
 
@@ -1973,7 +1998,8 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
                  micro_prob: float = 0.0,
                  draw_policy_max_quiet: int = DRAW_POLICY_MAX_QUIET,
                  asym_prob: float = 0.0,
-                 early_dead_draw: bool = True) -> JunqiNet:
+                 early_dead_draw: bool = True,
+                 use_gumbel: bool = False) -> JunqiNet:
     """深度强化学习自对弈训练主闭环（V2.3 + S0/S1/S2 整改）。
 
     candidate/best 分离（§3.1.3）：net 是持续训练的候选模型，门控失败不回滚；
@@ -2067,11 +2093,14 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
         ck_blocks = int(ckpt_peek.get("num_blocks", 6))
         ck_ch = int(ckpt_peek.get("channels", 128))
         ck_skip = infer_scalar_skip(ckpt_peek)
+        ck_attn = infer_attn_blocks(ckpt_peek)
         if (ck_in != net.in_channels or ck_blocks != len(net.blocks)
                 or ck_ch != net.in_conv[0].out_channels
-                or ck_skip != getattr(net, "scalar_skip", False)):
+                or ck_skip != getattr(net, "scalar_skip", False)
+                or int(ck_attn) != int(getattr(net, "attn_blocks", 0))):
             net = JunqiNet(in_channels=ck_in, num_blocks=ck_blocks,
-                           channels=ck_ch, scalar_skip=ck_skip).to(device)
+                           channels=ck_ch, scalar_skip=ck_skip,
+                           attn_blocks=ck_attn).to(device)
             optimizer = _build_rl_optimizer(net, lr=lr, weight_decay=1e-4, freeze_scalar_skip=True)
         del ckpt_peek
         try:
@@ -2242,7 +2271,7 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
                     0, path_to_slot[abs_p], n_g, sims, 0.6, "cpu", w_seed,
                     curriculum_prob, midgame_prob, resign_enabled, opp_mix,
                     mcts_batch_size, opp_tag, contempt, focal_sims, focal_prob, micro_prob,
-                    draw_policy_max_quiet, asym_prob, early_dead_draw,
+                    draw_policy_max_quiet, asym_prob, early_dead_draw, use_gumbel,
                 ))
 
             ctx = mp.get_context("spawn")
@@ -2261,6 +2290,7 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
                 "num_blocks": len(net.blocks),
                 "channels": net.in_conv[0].out_channels,
                 "scalar_skip": bool(getattr(net, "scalar_skip", False)),
+                "attn_blocks": int(getattr(net, "attn_blocks", 0)),
             }
             jobs = []
             for n_g, opp_path, opp_tag, w_seed in worker_specs:
@@ -2269,7 +2299,7 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
                     cand_payload, opp_dict, n_g, sims, 0.6, "cpu", w_seed,
                     curriculum_prob, midgame_prob, resign_enabled, opp_mix,
                     mcts_batch_size, opp_tag, contempt, focal_sims, focal_prob, micro_prob,
-                    draw_policy_max_quiet, asym_prob, early_dead_draw,
+                    draw_policy_max_quiet, asym_prob, early_dead_draw, use_gumbel,
                 ))
             if workers > 1 and len(jobs) > 1:
                 with Pool(len(jobs)) as pool:
@@ -2582,6 +2612,8 @@ def main():
                              f"砍 plies ≤{VALUE_RESIGN_MAX_CUT * 100:.0f}%、且会触发）。"
                              "默认只告警：当前没有任何干净血缘基座达标 ⇒ 认输应保持关闭")
 
+    parser.add_argument("--use-gumbel", action="store_true",
+                        help="启用 Gumbel Sequential Halving + 翻棋暗池分层精确期望 MCTS")
     args = parser.parse_args()
     run_training(
         epochs=args.epochs,
@@ -2609,6 +2641,7 @@ def main():
         base=args.base,
         require_healthy_base=args.require_healthy_base,
         require_resign_safe=args.require_resign_safe,
+        use_gumbel=args.use_gumbel,
     )
 
 

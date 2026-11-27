@@ -1,12 +1,16 @@
-"""对称公共信息随机博弈蒙特卡洛树搜索（Stochastic MCTS with Explicit Chance Nodes）。
+"""对称公共信息随机博弈蒙特卡洛树搜索（Stochastic MCTS: PUCT + Gumbel Sequential Halving）。
 
 架构说明（对齐 AI_TRAINING_AND_HUMAN_PLAY_PLAN.md §2.2 2026-11-22 正本清源修订）：
 1. 军棋翻棋中未翻暗子不可移动、不可被攻击且对双方对称未知，公共状态即完备马尔可夫状态；
 2. 全树（根节点与叶节点）统一采用纯公共状态（world=None）送入双头网络，消除采样世界 OOD 失真；
 3. 走子动作（move）确定性转移至下一决策节点；翻棋动作（flip）通过显式机会节点（outcomes 字典）
-   按公开剩余池 `state.remaining_types()` 精确概率无偏抽样 `(color, rank)`，并路由至各自独立的
+   按公开剩余池 `state.remaining_types()` 精确概率抽样 `(color, rank)`，并路由至各自独立的
    公开后继决策节点，彻底根除跨翻牌结果混用同一子节点的策略混淆（Strategy Fusion）；
-4. 同时支持串行精确搜索（batch_size=1）与虚拟损失波式叶子批处理（batch_size>1）。
+4. 支持 Gumbel Stochastic MCTS（`use_gumbel=True`）：
+   - 根节点采用 Gumbel Top-k + Sequential Halving（顺序折半）高效聚焦有限模拟预算（32~96 sims）；
+   - 翻棋机会节点采用基于 `state.remaining_types()` 的最小散度分层配额抽样与精确暗池后验期望聚合，
+     根除低模拟预算下摸出司令/炸弹的抽样运气噪声；
+   - 以补全 Q 值（Completed Q-values）生成无噪单调改进策略目标 `pi_improved = softmax(logits + sigma(Q_hat))`。
 """
 from __future__ import annotations
 
@@ -15,7 +19,7 @@ import math
 import random
 import time
 from collections import Counter
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 import numpy as np
 import torch
@@ -30,7 +34,16 @@ class MCTSNode:
     """随机博弈树节点：既承载父决策点上的动作边统计 (Q, N, P)，
     对 move 直接充当后继决策节点，对 flip 通过 outcomes 路由至具体翻牌结果对应的后继决策节点。
     """
-    __slots__ = ("prior", "visit_count", "value_sum", "children", "outcomes", "is_expanded")
+    __slots__ = (
+        "prior",
+        "visit_count",
+        "value_sum",
+        "children",
+        "outcomes",
+        "is_expanded",
+        "outcome_visits",
+        "outcome_value_sum",
+    )
 
     def __init__(self, prior: float = 0.0):
         self.prior: float = prior
@@ -39,12 +52,34 @@ class MCTSNode:
         self.children: Dict[Action, MCTSNode] = {}
         self.outcomes: Dict[Tuple[str, Rank], MCTSNode] = {}
         self.is_expanded: bool = False
+        self.outcome_visits: int = 0
+        self.outcome_value_sum: float = 0.0
 
     @property
     def q_value(self) -> float:
         if self.visit_count == 0:
             return 0.0
         return self.value_sum / self.visit_count
+
+    def exact_flip_q(self, rem_pool: Dict[Tuple[str, Rank], int]) -> float:
+        """基于公开暗池 `remaining_types()` 精确计数的后验加权期望值（消除抽牌频率涨落噪声）。"""
+        if not self.outcomes or not rem_pool:
+            return self.q_value
+        w_sum = 0.0
+        wq_sum = 0.0
+        for key, out_n in self.outcomes.items():
+            if out_n.outcome_visits <= 0:
+                continue
+            cnt = rem_pool.get(key, 0)
+            if cnt <= 0:
+                continue
+            q_o = out_n.outcome_value_sum / float(out_n.outcome_visits)
+            w_f = float(cnt)
+            w_sum += w_f
+            wq_sum += w_f * q_o
+        if w_sum <= 0.0:
+            return self.q_value
+        return wq_sum / w_sum
 
     def ucb_score(self, parent_visits: int, c_puct: float = 0.6) -> float:
         u = c_puct * self.prior * math.sqrt(max(1, parent_visits)) / (1 + self.visit_count)
@@ -61,6 +96,14 @@ class MCTSNode:
             else:
                 out.visit_count = self.visit_count
                 out.value_sum = self.value_sum
+        if self.outcome_visits > 0:
+            if decay < 0.999:
+                nov = max(1, int(round(self.outcome_visits * decay)))
+                out.outcome_visits = nov
+                out.outcome_value_sum = self.outcome_value_sum * (nov / float(self.outcome_visits))
+            else:
+                out.outcome_visits = self.outcome_visits
+                out.outcome_value_sum = self.outcome_value_sum
         if max_depth <= 0:
             out.is_expanded = False
             return out
@@ -101,11 +144,7 @@ def compute_effective_contempt(base_contempt: float, root_raw_value: float = 0.0
 
 def _terminal_value(state: GameState, root_turn: Optional[int] = None,
                     eff_contempt: float = 0.0) -> float:
-    """终局价值：走子者（叶子轮次方）视角，+1 胜 / -1 负 / 和棋带视角感知 Contempt。
-
-    GameState.apply() 在判定胜者后会将 turn 切换给对手，
-    因此终局态下走子者为 `1 - state.turn`。
-    """
+    """终局价值：走子者（叶子轮次方）视角，+1 胜 / -1 负 / 和棋带视角感知 Contempt。"""
     mover = 1 - state.turn
     if state.winner is None or state.winner == -1:
         if eff_contempt != 0.0 and root_turn is not None:
@@ -118,14 +157,19 @@ VIRTUAL_VALUE = 1.0
 
 
 def _backpropagate(search_path, value: float, leaf_state: GameState) -> None:
-    """反向传播（串行与波式共用同一套算术）。"""
+    """反向传播（串行、波式与 Gumbel Sequential Halving 共用同一套算术）。"""
     leaf_turn = leaf_state.turn if not leaf_state.is_terminal() else (1 - leaf_state.turn)
-    for p_node, act, turn in reversed(search_path):
+    for item in reversed(search_path):
+        p_node, act, turn = item[0], item[1], item[2]
+        out_node: Optional[MCTSNode] = item[3] if len(item) > 3 else None
         step_val = value if turn == leaf_turn else -value
         p_node.visit_count += 1
         child_node = p_node.children[act]
         child_node.visit_count += 1
         child_node.value_sum += step_val
+        if out_node is not None:
+            out_node.outcome_visits += 1
+            out_node.outcome_value_sum += step_val
 
 
 def _expand_node(node: MCTSNode, acts_curr, policy_map) -> None:
@@ -136,23 +180,59 @@ def _expand_node(node: MCTSNode, acts_curr, policy_map) -> None:
     node.is_expanded = True
 
 
-def _step_stochastic(state: GameState, edge_node: MCTSNode, act: Action,
-                     rng: random.Random) -> Tuple[GameState, MCTSNode]:
+def _step_stochastic(
+    state: GameState,
+    edge_node: MCTSNode,
+    act: Action,
+    rng: random.Random,
+    *,
+    stratified: bool = False,
+    virtual_outcomes: Optional[Dict[Tuple[int, Tuple[str, Rank]], int]] = None,
+) -> Tuple[GameState, MCTSNode, Optional[MCTSNode]]:
     """执行一步随机博弈转移：
-    - move：确定性调用 `state.apply(act)`，返回 `(nxt, edge_node)`；
+    - move：确定性调用 `state.apply(act)`，返回 `(nxt, edge_node, None)`；
     - flip：严守公共信息边界，绝不窥探 `state.board[act.frm]` 的隐藏底牌，
-            而是按 `state.remaining_types()` 精确分布抽样 `(clr, rk)`，构造公开后继态并路由至
-            `edge_node.outcomes[(clr, rk)]` 专属决策节点。
+            按 `state.remaining_types()` 精确分布（可选分层低方差配额抽样）抽取 `(clr, rk)`，
+            构造公开后继态并路由至 `edge_node.outcomes[(clr, rk)]` 专属决策节点。
     """
     if act.kind != "flip":
-        return state.apply(act), edge_node
+        return state.apply(act), edge_node, None
 
     rem = state.remaining_types()
     if rem:
-        items = list(rem.items())
+        # 按规范序固定顺序以确保相同随机种子完全确定性可复现
+        items = sorted(rem.items(), key=lambda kv: (kv[0][0], int(kv[0][1])))
         keys = [k for k, _ in items]
-        weights = [cnt for _, cnt in items]
+        counts = [cnt for _, cnt in items]
+        total_rem = float(sum(counts))
+
+        if stratified and total_rem > 0.0:
+            # 最小散度分层配额抽样：优先补齐欠采样兵种，同时对波式并发虚拟访问去重
+            edge_id = id(edge_node)
+            n_cur_list = []
+            tot_vis = 0
+            for k in keys:
+                oc = edge_node.outcomes.get(k)
+                nv = oc.outcome_visits if oc is not None else 0
+                if virtual_outcomes is not None:
+                    nv += virtual_outcomes.get((edge_id, k), 0)
+                n_cur_list.append(nv)
+                tot_vis += nv
+            target_next = float(tot_vis + 1)
+            deficits = [
+                max(0.0, target_next * (float(c) / total_rem) - float(nv))
+                for c, nv in zip(counts, n_cur_list)
+            ]
+            d_sum = sum(deficits)
+            weights = deficits if d_sum > 1e-9 else [float(c) for c in counts]
+        else:
+            weights = [float(c) for c in counts]
+
         chosen_key = rng.choices(keys, weights=weights, k=1)[0]
+        if virtual_outcomes is not None:
+            ek = (id(edge_node), chosen_key)
+            virtual_outcomes[ek] = virtual_outcomes.get(ek, 0) + 1
+
         tmp = state.copy()
         tmp.board[act.frm] = Piece(chosen_key[0], chosen_key[1], revealed=False)
         nxt = tmp.apply(act)
@@ -166,11 +246,11 @@ def _step_stochastic(state: GameState, edge_node: MCTSNode, act: Action,
     if out_node is None:
         out_node = MCTSNode(prior=1.0)
         edge_node.outcomes[chosen_key] = out_node
-    return nxt, out_node
+    return nxt, out_node, out_node
 
 
 class MCTS:
-    """随机博弈 PUCT 树搜索控制器（纯公共状态推理 + 显式翻棋机会节点）。"""
+    """随机博弈树搜索控制器（支持标准 PUCT 与 Gumbel Sequential Halving 双模式）。"""
 
     def __init__(self, net: JunqiNet, simulations: int = 100,
                  c_puct: float = 0.6, dirichlet_eps: float = 0.20,
@@ -178,7 +258,12 @@ class MCTS:
                  batch_size: int = 1,
                  contempt: float = 0.0,
                  root_policy_temp: float = 1.0,
-                 balance_move_flip_priors: bool = False):
+                 balance_move_flip_priors: bool = False,
+                 use_gumbel: bool = False,
+                 gumbel_max_considered: int = 10,
+                 gumbel_c_visit: float = 50.0,
+                 gumbel_c_scale: float = 0.10,
+                 stratified_flip: Optional[bool] = None):
         self.net = net
         self.simulations = simulations
         self.c_puct = c_puct
@@ -188,6 +273,11 @@ class MCTS:
         self.contempt = float(contempt)
         self.root_policy_temp = max(0.2, float(root_policy_temp))
         self.balance_move_flip_priors = bool(balance_move_flip_priors)
+        self.use_gumbel = bool(use_gumbel)
+        self.gumbel_max_considered = max(2, int(gumbel_max_considered))
+        self.gumbel_c_visit = float(gumbel_c_visit)
+        self.gumbel_c_scale = float(gumbel_c_scale)
+        self.stratified_flip = bool(use_gumbel) if stratified_flip is None else bool(stratified_flip)
         try:
             params = inspect.signature(net.predict_state).parameters
             has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
@@ -209,9 +299,9 @@ class MCTS:
                reuse_root: Optional[MCTSNode] = None,
                _debug_out_root: Optional[list] = None
                ) -> Tuple[Action, np.ndarray, Dict[Action, float], List[Tuple[np.ndarray, int]], Optional[float]]:
-        """执行 Stochastic MCTS 搜索。
-        返回: (选定动作, 访问概率分布 pi_vec [3650], 动作访问分布 dict,
-               空列表 []（已废除离策略假想世界叶子样本）, 根走子方视角期望值 root_value)
+        """执行 Stochastic MCTS 搜索（PUCT 或 Gumbel Sequential Halving）。
+        返回: (选定动作, 策略目标分布 pi_vec [3650], 动作选择概率分布 dict,
+               空列表 [], 根走子方视角期望值 root_value)
         """
         rng = rng or random.Random()
         root = MCTSNode(prior=1.0)
@@ -272,7 +362,6 @@ class MCTS:
                 orig_mv_sum = sum(orig_priors[i] for i in mv_idx)
                 mv_sum = sum(raw_priors[i] for i in mv_idx) or 1.0
                 fl_sum = sum(raw_priors[i] for i in fl_idx) or 1.0
-                # 按合法走子个数与网络原始置信度双重封顶，严禁在仅有 1~2 个劣质走子时强行抬升至 55%
                 max_by_count = min(0.50, 0.16 * len(mv_idx))
                 max_by_conf = max(orig_mv_sum, min(0.50, orig_mv_sum * 2.5 + 0.03))
                 target_mv = min(max_by_count, max_by_conf)
@@ -295,7 +384,342 @@ class MCTS:
         root.visit_count = sum(ch.visit_count for ch in root.children.values())
         root.is_expanded = True
 
-        # 2. 添加 Dirichlet 探索噪声（由实验种子 rng 派生确定性 Generator）
+        leaf_samples: List[Tuple[np.ndarray, int]] = []
+
+        def _eval_and_expand_single(state: GameState, node: MCTSNode, sim_history: Counter) -> float:
+            if state.is_terminal():
+                return _terminal_value(state, root_turn=root_turn, eff_contempt=eff_contempt)
+            acts_curr = state.legal_actions()
+            if not acts_curr:
+                return 0.0
+            d_off = (-eff_contempt if state.turn == root_turn else eff_contempt) if eff_contempt != 0.0 else 0.0
+            kw_extra: dict = {}
+            if self._predict_accepts_acts:
+                kw_extra["acts"] = acts_curr
+            if self._predict_accepts_draw_off and d_off != 0.0:
+                kw_extra["draw_offset"] = d_off
+            pol_leaf, v = self.net.predict_state(
+                state, seat=state.turn, world=None,
+                history_counts=sim_history, device=self.device,
+                **kw_extra,
+            )
+            _expand_node(node, acts_curr, pol_leaf)
+            return float(v)
+
+        def _sim_once(forced_root_act: Optional[Action] = None) -> None:
+            node = root
+            state = root_state
+            sim_history = Counter(history_counts) if history_counts else Counter()
+            sim_history[position_key(state)] += 1
+            search_path: List[Tuple[MCTSNode, Action, int, Optional[MCTSNode]]] = []
+            depth_idx = 0
+
+            while node.is_expanded and not state.is_terminal():
+                if not node.children:
+                    break
+                if depth_idx == 0 and forced_root_act is not None:
+                    best_act = forced_root_act
+                    best_edge = node.children[best_act]
+                else:
+                    parent_visits = node.visit_count
+                    best_act, best_edge = None, None
+                    best_score = -float("inf")
+                    for act, edge in node.children.items():
+                        score = edge.ucb_score(parent_visits, self.c_puct)
+                        if score > best_score:
+                            best_score = score
+                            best_act = act
+                            best_edge = edge
+                    if best_act is None or best_edge is None:
+                        break
+
+                use_strat = self.stratified_flip and (depth_idx <= 1)
+                nxt_state, nxt_node, out_node = _step_stochastic(
+                    state, best_edge, best_act, rng, stratified=use_strat
+                )
+                search_path.append((node, best_act, state.turn, out_node))
+                state, node = nxt_state, nxt_node
+                depth_idx += 1
+                pk = position_key(state)
+                sim_history[pk] += 1
+                if sim_history[pk] >= rep_limit:
+                    state.winner, state.win_reason = -1, "repetition"
+
+            value = _eval_and_expand_single(state, node, sim_history)
+            _backpropagate(search_path, value, state)
+
+        def _select_leaf(
+            virtual: Dict[Tuple[MCTSNode, Action], Tuple[int, float]],
+            virtual_outcomes: Dict[Tuple[int, Tuple[str, Rank]], int],
+            forced_root_act: Optional[Action] = None,
+        ):
+            node = root
+            state = root_state
+            sim_history = Counter(history_counts) if history_counts else Counter()
+            sim_history[position_key(state)] += 1
+            path: List[Tuple[MCTSNode, Action, int, Optional[MCTSNode]]] = []
+            depth_idx = 0
+
+            while node.is_expanded and not state.is_terminal():
+                if not node.children:
+                    break
+                if depth_idx == 0 and forced_root_act is not None:
+                    best_act = forced_root_act
+                    best_edge = node.children[best_act]
+                else:
+                    parent_visits = node.visit_count
+                    best_act, best_edge = None, None
+                    best_score = -float("inf")
+                    for act, edge in node.children.items():
+                        vk = virtual.get((node, act))
+                        if vk is None:
+                            score = edge.ucb_score(parent_visits, self.c_puct)
+                        else:
+                            v_n, v_val = vk
+                            q = (edge.value_sum + v_val) / (edge.visit_count + v_n)
+                            u = (self.c_puct * edge.prior
+                                 * math.sqrt(max(1, parent_visits))
+                                 / (1 + edge.visit_count + v_n))
+                            score = q + u
+                        if score > best_score:
+                            best_score = score
+                            best_act = act
+                            best_edge = edge
+                    if best_act is None or best_edge is None:
+                        break
+
+                prev = virtual.get((node, best_act), (0, 0.0))
+                virtual[(node, best_act)] = (prev[0] + 1, prev[1] - VIRTUAL_VALUE)
+                use_strat = self.stratified_flip and (depth_idx <= 1)
+                nxt_state, nxt_node, out_node = _step_stochastic(
+                    state,
+                    best_edge,
+                    best_act,
+                    rng,
+                    stratified=use_strat,
+                    virtual_outcomes=virtual_outcomes,
+                )
+                path.append((node, best_act, state.turn, out_node))
+                state, node = nxt_state, nxt_node
+                depth_idx += 1
+                pk = position_key(state)
+                sim_history[pk] += 1
+                if sim_history[pk] >= rep_limit:
+                    state.winner, state.win_reason = -1, "repetition"
+            return path, state, sim_history, node
+
+        def _run_wave_batch(forced_acts: Sequence[Optional[Action]]) -> None:
+            virtual: Dict[Tuple[MCTSNode, Action], Tuple[int, float]] = {}
+            virtual_outcomes: Dict[Tuple[int, Tuple[str, Rank]], int] = {}
+            picked = [_select_leaf(virtual, virtual_outcomes, fa) for fa in forced_acts]
+
+            pending = []
+            values = [0.0] * len(picked)
+            for k, (_path, state, _hist, _node) in enumerate(picked):
+                if state.is_terminal():
+                    values[k] = _terminal_value(state, root_turn=root_turn, eff_contempt=eff_contempt)
+                    continue
+                acts_curr = state.legal_actions()
+                if not acts_curr:
+                    continue
+                pending.append((k, state, acts_curr))
+
+            if pending:
+                items = []
+                for k, _st, ac in pending:
+                    st_leaf = picked[k][1]
+                    hist_leaf = picked[k][2]
+                    if eff_contempt != 0.0:
+                        d_off = -eff_contempt if st_leaf.turn == root_turn else eff_contempt
+                        items.append((st_leaf, st_leaf.turn, None, hist_leaf, ac, d_off))
+                    else:
+                        items.append((st_leaf, st_leaf.turn, None, hist_leaf))
+                try:
+                    results = self.net.predict_batch(items, device=self.device)
+                except (AttributeError, TypeError):
+                    results = [
+                        self.net.predict_state(
+                            it[0], seat=it[1], world=None, history_counts=it[3], device=self.device
+                        )
+                        for it in items
+                    ]
+                for (k, _state, acts_curr), (pol_leaf, v) in zip(pending, results):
+                    values[k] = float(v)
+                    _expand_node(picked[k][3], acts_curr, pol_leaf)
+
+            for k, (path, state, _hist, _node) in enumerate(picked):
+                _backpropagate(path, values[k], state)
+
+        # =====================================================================
+        # 分支 A：Gumbel Stochastic MCTS（Gumbel Top-k + Sequential Halving + Completed Q）
+        # =====================================================================
+        if self.use_gumbel and self.simulations >= 2:
+            acts_list = list(root.children.keys())
+            n_acts = len(acts_list)
+            valid_indices = [i for i, a in enumerate(acts_list) if a not in avoid_hit]
+            if not valid_indices:
+                valid_indices = list(range(n_acts))
+
+            priors_arr = np.array(
+                [max(float(raw_priors[i]), 1e-6) for i in range(n_acts)], dtype=np.float64
+            )
+            p_valid_sum = float(priors_arr[valid_indices].sum()) or 1.0
+            priors_norm = np.zeros(n_acts, dtype=np.float64)
+            for i in valid_indices:
+                priors_norm[i] = priors_arr[i] / p_valid_sum
+            logits_arr = np.full(n_acts, -1e9, dtype=np.float64)
+            for i in valid_indices:
+                logits_arr[i] = math.log(max(priors_norm[i], 1e-8))
+
+            # Gumbel 噪声：自博弈训练满额开启；确定性评测(temp<=1e-3, add_noise=False)置零保证零方差
+            gumbels = np.zeros(n_acts, dtype=np.float64)
+            noise_scale = 1.0 if add_noise else (0.0 if temperature <= 1e-3 else min(1.0, float(temperature)))
+            if noise_scale > 0.0:
+                for i in valid_indices:
+                    u = min(1.0 - 1e-6, max(1e-6, rng.random()))
+                    gumbels[i] = -math.log(-math.log(u)) * noise_scale
+
+            rem_pool = root_state.remaining_types()
+
+            def _completed_q_and_sigma() -> Tuple[np.ndarray, np.ndarray, float]:
+                visits_i = np.array(
+                    [root.children[acts_list[i]].visit_count for i in range(n_acts)], dtype=np.int32
+                )
+                emp_q = np.zeros(n_acts, dtype=np.float64)
+                vis_prior_sum = 0.0
+                vis_pq_sum = 0.0
+                for i in valid_indices:
+                    if visits_i[i] > 0:
+                        ch = root.children[acts_list[i]]
+                        qi = (
+                            ch.exact_flip_q(rem_pool)
+                            if (self.stratified_flip and acts_list[i].kind == "flip")
+                            else ch.q_value
+                        )
+                        emp_q[i] = qi
+                        vis_prior_sum += priors_norm[i]
+                        vis_pq_sum += priors_norm[i] * qi
+
+                total_n = int(visits_i[valid_indices].sum())
+                if total_n > 0 and vis_prior_sum > 1e-12:
+                    q_bar = vis_pq_sum / vis_prior_sum
+                    v_mix = (float(root_raw_v) + float(total_n) * q_bar) / (1.0 + float(total_n))
+                else:
+                    v_mix = float(root_raw_v)
+
+                q_hat = np.where(visits_i > 0, emp_q, v_mix)
+                max_n = float(visits_i.max()) if n_acts > 0 else 0.0
+                # 自适应有界 Min-Max 线性单调变换（严格保持 Danihelka 单调改进定理，同时适配高和棋率窄值域 WDL）
+                vis_qs = emp_q[visits_i > 0]
+                if vis_qs.size >= 2:
+                    q_span = max(float(vis_qs.max() - vis_qs.min()), 0.05)
+                    q_base = float(vis_qs.min())
+                else:
+                    q_span = 0.20
+                    q_base = float(v_mix)
+                eff_slope = min(35.0, (self.gumbel_c_visit + max_n) * self.gumbel_c_scale / q_span)
+                sigma_q = eff_slope * (q_hat - q_base)
+                return q_hat, sigma_q, v_mix
+
+            m_init = min(
+                len(valid_indices),
+                self.gumbel_max_considered,
+                max(2, int(self.simulations)),
+            )
+            active_indices = sorted(
+                valid_indices,
+                key=lambda i: (gumbels[i] + logits_arr[i], logits_arr[i]),
+                reverse=True,
+            )[:m_init]
+
+            num_phases = max(1, int(math.ceil(math.log2(max(2, len(active_indices))))))
+            rem_sims = int(self.simulations)
+            timed_out = False
+
+            for phase_idx in range(num_phases):
+                if rem_sims <= 0 or timed_out:
+                    break
+                k_cur = len(active_indices)
+                if k_cur == 0:
+                    break
+                rem_phases = num_phases - phase_idx
+                if phase_idx == num_phases - 1 or k_cur <= 2:
+                    total_phase_sims = rem_sims
+                else:
+                    n_per = max(1, rem_sims // (rem_phases * k_cur))
+                    total_phase_sims = min(rem_sims, n_per * k_cur)
+
+                phase_queue: List[Action] = [
+                    acts_list[active_indices[s % k_cur]] for s in range(total_phase_sims)
+                ]
+                rem_sims -= len(phase_queue)
+
+                if self.batch_size <= 1:
+                    for sim_j, f_act in enumerate(phase_queue):
+                        if deadline is not None and (sim_j > 0 or phase_idx > 0) and time.perf_counter() >= deadline:
+                            timed_out = True
+                            break
+                        _sim_once(forced_root_act=f_act)
+                else:
+                    q_pos = 0
+                    while q_pos < len(phase_queue):
+                        if deadline is not None and (q_pos > 0 or phase_idx > 0) and time.perf_counter() >= deadline:
+                            timed_out = True
+                            break
+                        w = min(self.batch_size, len(phase_queue) - q_pos)
+                        _run_wave_batch(phase_queue[q_pos : q_pos + w])
+                        q_pos += w
+
+                q_hat, sigma_q, _ = _completed_q_and_sigma()
+                active_indices.sort(
+                    key=lambda i: (gumbels[i] + logits_arr[i] + sigma_q[i], q_hat[i], logits_arr[i]),
+                    reverse=True,
+                )
+                if phase_idx < num_phases - 1 and len(active_indices) > 2:
+                    next_k = max(2, len(active_indices) // 2)
+                    active_indices = active_indices[:next_k]
+
+            q_hat, sigma_q, v_mix = _completed_q_and_sigma()
+            best_idx = active_indices[0] if active_indices else valid_indices[0]
+            if not add_noise and temperature <= 1e-3 and active_indices:
+                best_idx = max(
+                    active_indices,
+                    key=lambda i: (logits_arr[i] + sigma_q[i], q_hat[i]),
+                )
+            elif add_noise and temperature <= 1e-3 and active_indices:
+                best_idx = max(
+                    active_indices,
+                    key=lambda i: (logits_arr[i] + sigma_q[i], q_hat[i]),
+                )
+
+            # 构造严格单调策略改进目标 pi_improved = softmax(logits + sigma(Q_hat))
+            imp_logits = logits_arr + sigma_q
+            max_imp = float(np.max(imp_logits[valid_indices]))
+            exp_imp = np.zeros(n_acts, dtype=np.float64)
+            for i in valid_indices:
+                exp_imp[i] = math.exp(max(-60.0, imp_logits[i] - max_imp))
+            sum_exp = float(exp_imp.sum()) or 1.0
+            target_probs = (exp_imp / sum_exp).astype(np.float32)
+
+            chosen_act = acts_list[best_idx]
+            pi_vec = np.zeros(3650, dtype=np.float32)
+            pi_dict: Dict[Action, float] = {}
+            for i, a in enumerate(acts_list):
+                p_t = float(target_probs[i])
+                pi_vec[action_to_index(a)] = p_t
+                if temperature <= 1e-3:
+                    # 保证 chosen_act 严格排第 1（>0.5），同时完整保留 #2/#3 Completed-Q 改进序供 Top-N 评测
+                    pi_dict[a] = 0.5 * p_t + (0.5 if i == best_idx else 0.0)
+                else:
+                    pi_dict[a] = p_t
+
+            # 根节点价值采用已访问改进分布期望 sum_a pi_improved(a) * Q_hat(a)
+            root_value = float(np.dot(target_probs, q_hat.astype(np.float32)))
+            return chosen_act, pi_vec, pi_dict, leaf_samples, root_value
+
+        # =====================================================================
+        # 分支 B：经典 PUCT 模式（100% 向后兼容）
+        # =====================================================================
         if add_noise and len(root.children) > 1:
             num_acts = len(root.children)
             alphas = [0.15] * num_acts
@@ -304,103 +728,6 @@ class MCTS:
             for (_act, child), d in zip(root.children.items(), dir_samples):
                 child.prior = (1.0 - self.dirichlet_eps) * child.prior + self.dirichlet_eps * float(d)
 
-        leaf_samples: List[Tuple[np.ndarray, int]] = []
-
-        def _sim_once() -> None:
-            """单次串行模拟：选择（含翻棋机会节点抽样分叉） → 公共态展开/评估 → 反传。"""
-            node = root
-            state = root_state
-            sim_history = Counter(history_counts) if history_counts else Counter()
-            sim_history[position_key(state)] += 1
-            search_path: List[Tuple[MCTSNode, Action, int]] = []
-
-            while node.is_expanded and not state.is_terminal():
-                if not node.children:
-                    break
-                parent_visits = node.visit_count
-                best_act, best_edge = None, None
-                best_score = -float("inf")
-
-                for act, edge in node.children.items():
-                    score = edge.ucb_score(parent_visits, self.c_puct)
-                    if score > best_score:
-                        best_score = score
-                        best_act = act
-                        best_edge = edge
-
-                if best_act is None:
-                    break
-
-                search_path.append((node, best_act, state.turn))
-                state, node = _step_stochastic(state, best_edge, best_act, rng)
-                pk = position_key(state)
-                sim_history[pk] += 1
-                if sim_history[pk] >= rep_limit:
-                    state.winner, state.win_reason = -1, "repetition"
-
-            value = 0.0
-            if state.is_terminal():
-                value = _terminal_value(state, root_turn=root_turn, eff_contempt=eff_contempt)
-            else:
-                acts_curr = state.legal_actions()
-                if acts_curr:
-                    d_off = (-eff_contempt if state.turn == root_turn else eff_contempt) if eff_contempt != 0.0 else 0.0
-                    kw_extra: dict = {}
-                    if self._predict_accepts_acts:
-                        kw_extra["acts"] = acts_curr
-                    if self._predict_accepts_draw_off and d_off != 0.0:
-                        kw_extra["draw_offset"] = d_off
-                    pol_leaf, v = self.net.predict_state(
-                        state, seat=state.turn, world=None,
-                        history_counts=sim_history, device=self.device,
-                        **kw_extra)
-                    _expand_node(node, acts_curr, pol_leaf)
-                    value = v
-
-            _backpropagate(search_path, value, state)
-
-        def _select_leaf(virtual: Dict[Tuple[MCTSNode, Action], Tuple[int, float]]):
-            """波式选择（含虚拟损失与翻棋机会节点抽样）：返回 (path, state, sim_history, leaf_node)。"""
-            node = root
-            state = root_state
-            sim_history = Counter(history_counts) if history_counts else Counter()
-            sim_history[position_key(state)] += 1
-            path: List[Tuple[MCTSNode, Action, int]] = []
-
-            while node.is_expanded and not state.is_terminal():
-                if not node.children:
-                    break
-                parent_visits = node.visit_count
-                best_act, best_edge = None, None
-                best_score = -float("inf")
-                for act, edge in node.children.items():
-                    vk = virtual.get((node, act))
-                    if vk is None:
-                        score = edge.ucb_score(parent_visits, self.c_puct)
-                    else:
-                        v_n, v_val = vk
-                        q = (edge.value_sum + v_val) / (edge.visit_count + v_n)
-                        u = (self.c_puct * edge.prior
-                             * math.sqrt(max(1, parent_visits))
-                             / (1 + edge.visit_count + v_n))
-                        score = q + u
-                    if score > best_score:
-                        best_score = score
-                        best_act = act
-                        best_edge = edge
-                if best_act is None:
-                    break
-                path.append((node, best_act, state.turn))
-                prev = virtual.get((node, best_act), (0, 0.0))
-                virtual[(node, best_act)] = (prev[0] + 1, prev[1] - VIRTUAL_VALUE)
-                state, node = _step_stochastic(state, best_edge, best_act, rng)
-                pk = position_key(state)
-                sim_history[pk] += 1
-                if sim_history[pk] >= rep_limit:
-                    state.winner, state.win_reason = -1, "repetition"
-            return path, state, sim_history, node
-
-        # 3. 模拟主循环
         if self.batch_size <= 1:
             for sim_i in range(self.simulations):
                 if deadline is not None and sim_i > 0 and time.perf_counter() >= deadline:
@@ -412,49 +739,24 @@ class MCTS:
                 if deadline is not None and done > 0 and time.perf_counter() >= deadline:
                     break
                 width = min(self.batch_size, self.simulations - done)
-                virtual: Dict[Tuple[MCTSNode, Action], Tuple[int, float]] = {}
-                picked = [_select_leaf(virtual) for _ in range(width)]
-
-                pending = []
-                values = [0.0] * width
-                for k, (_path, state, _hist, _node) in enumerate(picked):
-                    if state.is_terminal():
-                        values[k] = _terminal_value(state, root_turn=root_turn, eff_contempt=eff_contempt)
-                        continue
-                    acts_curr = state.legal_actions()
-                    if not acts_curr:
-                        continue
-                    pending.append((k, state, acts_curr))
-
-                if pending:
-                    items = []
-                    for k, _st, ac in pending:
-                        st_leaf = picked[k][1]
-                        hist_leaf = picked[k][2]
-                        if eff_contempt != 0.0:
-                            d_off = -eff_contempt if st_leaf.turn == root_turn else eff_contempt
-                            items.append((st_leaf, st_leaf.turn, None, hist_leaf, ac, d_off))
-                        else:
-                            items.append((st_leaf, st_leaf.turn, None, hist_leaf))
-                    try:
-                        results = self.net.predict_batch(items, device=self.device)
-                    except (AttributeError, TypeError):
-                        results = [self.net.predict_state(
-                            it[0], seat=it[1], world=None, history_counts=it[3],
-                            device=self.device)
-                            for it in items]
-                    for (k, _state, acts_curr), (pol_leaf, v) in zip(pending, results):
-                        values[k] = v
-                        _expand_node(picked[k][3], acts_curr, pol_leaf)
-
-                for k, (path, state, _hist, _node) in enumerate(picked):
-                    _backpropagate(path, values[k], state)
+                _run_wave_batch([None] * width)
                 done += width
 
-        # 4. 计算动作访问分布
         acts_list = list(root.children.keys())
         visits = np.array([root.children[a].visit_count for a in acts_list], dtype=np.float32)
-        q_vals = np.array([root.children[a].q_value for a in acts_list], dtype=np.float32)
+        if self.stratified_flip:
+            rem_pool_puct = root_state.remaining_types()
+            q_vals = np.array(
+                [
+                    root.children[a].exact_flip_q(rem_pool_puct)
+                    if a.kind == "flip"
+                    else root.children[a].q_value
+                    for a in acts_list
+                ],
+                dtype=np.float32,
+            )
+        else:
+            q_vals = np.array([root.children[a].q_value for a in acts_list], dtype=np.float32)
 
         if avoid:
             avoid_indices = [i for i, a in enumerate(acts_list) if a in avoid_hit]
@@ -474,10 +776,6 @@ class MCTS:
             if probs.sum() == 0:
                 probs[np.argmax(q_vals)] = 1.0
 
-        # KataGo 风格自博弈策略目标去噪（仅在 add_noise=True 的训练采样态激活）：
-        # 1. 落子抽样仍按相位温度 probs 保持探索多样性；
-        # 2. 写入回放池的 pi_vec 始终采用 T=1.0 真实访问占比（拒绝 T>1 人为拉平熵增），
-        #    并剪除因根 Dirichlet 噪声强推但实测 Q 值明显劣于最优着（< best_q - 0.15）的败着访问。
         if add_noise and visits.max() > 0:
             target_visits = visits.copy()
             best_idx = int(np.lexsort((target_visits, q_vals))[-1])
