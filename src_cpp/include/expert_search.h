@@ -65,6 +65,7 @@ struct OrderCtx {
 class ExpertSearch : public ExpertQSearch {
 public:
     bool stopped{false};
+    bool use_lmr{false};
 
     bool is_stopped() const {
         return stopped || atomic_stop_.load(std::memory_order_relaxed);
@@ -118,8 +119,44 @@ private:
         Action move{};
     };
 
+    // Hyatt 64-bit XOR 无锁共享置换表槽位（多核根层并行搜索共享，防并发读写数据撕裂）
+    struct SharedTTSlot {
+        std::atomic<uint64_t> xor_key{0ULL};
+        std::atomic<uint64_t> data{0ULL};
+
+        SharedTTSlot() noexcept = default;
+        SharedTTSlot(const SharedTTSlot& o) noexcept
+            : xor_key(o.xor_key.load(std::memory_order_relaxed)),
+              data(o.data.load(std::memory_order_relaxed)) {}
+        SharedTTSlot& operator=(const SharedTTSlot& o) noexcept {
+            xor_key.store(o.xor_key.load(std::memory_order_relaxed), std::memory_order_relaxed);
+            data.store(o.data.load(std::memory_order_relaxed), std::memory_order_relaxed);
+            return *this;
+        }
+    };
+
+    struct SharedTTTable {
+        std::vector<SharedTTSlot> slots{};
+        size_t mask{0};
+
+        void ensure_init(size_t pow2_size = (1u << 20)) {
+            if (slots.empty()) {
+                slots.resize(pow2_size);
+                mask = pow2_size - 1;
+            }
+        }
+        void clear() {
+            for (auto& s : slots) {
+                s.xor_key.store(0ULL, std::memory_order_relaxed);
+                s.data.store(0ULL, std::memory_order_relaxed);
+            }
+        }
+    };
+
     std::vector<TTEntry> tt_{};
     size_t tt_mask_{0};
+    SharedTTTable shared_tt_{};
+    SharedTTTable* active_shared_tt_{nullptr};
     bool has_deadline_{false};
     // 以 steady_clock epoch 起的秒数保存（double），避免浮点→整数 duration 的
     // 隐式转换问题（MSVC 下 time_point + duration<double,milli> 不收敛）
@@ -146,7 +183,7 @@ private:
     std::atomic<bool>* shared_stop_{nullptr};
     std::vector<std::unique_ptr<ExpertSearch>> helpers_{};
 
-    double eval_single_root_cand_(JunqiBoard& root_b, const RootCandSpec& spec, int depth,
+    double eval_single_root_cand_(JunqiBoard& root_b, const RootCandSpec& spec, size_t cand_idx, int depth,
                                   bool use_window, double alpha_needed, bool* out_exact);
 
     double negamax_(JunqiBoard& b, int depth, int ply_depth, double alpha, double beta);

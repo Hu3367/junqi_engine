@@ -189,6 +189,11 @@ def make_cpp_weights(w) -> Any:
     cw.mine_flag_guard_bonus = float(getattr(w, "mine_flag_guard_bonus", 0.0))
     cw.bomb_ratio = float(getattr(w, "bomb_ratio", 1.0 / 3.0))
     cw.use_dynamic_bomb = bool(getattr(w, "use_dynamic_bomb", False))
+    nw = float(getattr(w, "nnue_weight", 0.0))
+    cw.nnue_weight = nw
+    if nw != 0.0:
+        from .nnue import ensure_default_nnue_loaded
+        ensure_default_nnue_loaded()
     return cw
 
 

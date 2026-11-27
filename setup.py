@@ -19,6 +19,7 @@ try:
                 "src_cpp/src/eval_apk.cpp",
                 "src_cpp/src/eval_expert.cpp",
                 "src_cpp/src/eval_expert_tables.cpp",
+                "src_cpp/src/nnue.cpp",
                 "src_cpp/src/endgame_tb.cpp",
                 "src_cpp/src/expert_qsearch.cpp",
                 "src_cpp/src/expert_search.cpp",
@@ -26,7 +27,7 @@ try:
             ],
             include_dirs=["src_cpp/include"],
             cxx_std=17,
-            extra_compile_args=["/utf-8"] if sys.platform == "win32" else [],
+            extra_compile_args=["/utf-8", "/arch:AVX2"] if sys.platform == "win32" else ["-mavx2"],
         ),
     ]
     cmdclass = {"build_ext": build_ext}

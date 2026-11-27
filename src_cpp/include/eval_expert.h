@@ -90,6 +90,9 @@ struct ExpertWeights {
     // 走法排序专用（切片 2 的 _score_action 需要；与 EvalWeights 默认值一致）
     double bomb_suicide_exchange{150'000.0};
     double camp_outstrike_bias{400'000.0};
+
+    // Tier 3 嵌入式超轻量 NNUE 残差融合权重（默认 0.0 完全关闭，保持旧版逐位一致）
+    double nnue_weight{0.0};
 };
 
 // ---------------------------------------------------------------- 局面

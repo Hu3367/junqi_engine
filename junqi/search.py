@@ -95,6 +95,8 @@ class SearchStats:
     chance_nodes: int = 0
     star1_cutoffs: int = 0
     pvs_researches: int = 0
+    lmr_reductions: int = 0
+    lmr_researches: int = 0
     max_depth: int = 0
     time_elapsed_ms: float = 0.0
     root_scores: list[tuple[Action, float]] = field(default_factory=list)
@@ -268,6 +270,7 @@ def compute_root_urgency_adjustment(state: GameState, act: Action) -> float:
             adj += 2.0 if (mover.rank >= Rank.LV or mover.rank == Rank.ZHA) else 1.0
         if mover.rank >= Rank.SHI or mover.rank == Rank.ZHA:
             under_direct_fire = False
+            under_camp_ambush = False
             for ep, epc in state.board.items():
                 if not epc.revealed or epc.color != opp or epc.rank in (Rank.LEI, Rank.QI):
                     continue
@@ -275,8 +278,47 @@ def compute_root_urgency_adjustment(state: GameState, act: Action) -> float:
                     if act.frm in iter_direct_attack_targets(state.board, ep):
                         under_direct_fire = True
                         break
+                # 驻营敌炸弹/敌司令两步出营闪击与铁路封门威胁：优先一步入营避险而非拖延至第 3 手
+                if (not under_camp_ambush and is_camp(ep)
+                        and mover.rank in (Rank.SI, Rank.JUN)
+                        and ((mover.rank == Rank.SI and epc.rank == Rank.ZHA)
+                             or (mover.rank == Rank.JUN and epc.rank in (Rank.ZHA, Rank.SI)))):
+                    for sp in NEIGHBORS[ep]:
+                        if is_camp(sp) or board_get(sp) is not None:
+                            continue
+                        if act.frm in NEIGHBORS[sp]:
+                            under_camp_ambush = True
+                            break
+                        if is_rail(sp):
+                            sr, sc = sp
+                            for dr, dc in ((-1, 0), (1, 0), (0, 1), (0, -1)):
+                                cr, cc = sr, sc
+                                fb = 0
+                                while True:
+                                    nr, nc = cr + dr, cc + dc
+                                    if not (0 <= nr < 12 and 0 <= nc < 5) or not is_rail((nr, nc)):
+                                        break
+                                    if (cr == 5 and nr == 6 and cc in (1, 3)) or (cr == 6 and nr == 5 and cc in (1, 3)):
+                                        break
+                                    if (nr, nc) == act.frm:
+                                        under_camp_ambush = True
+                                        break
+                                    op2 = board_get((nr, nc))
+                                    if op2 is not None:
+                                        if op2.revealed and op2.color == opp and fb == 0 and op2.rank not in (Rank.LEI, Rank.QI):
+                                            fb = 1
+                                            cr, cc = nr, nc
+                                            continue
+                                        break
+                                    cr, cc = nr, nc
+                                if under_camp_ambush:
+                                    break
+                        if under_camp_ambush:
+                            break
             if under_direct_fire:
                 adj += 6.5
+            elif under_camp_ambush:
+                adj += 8.5
 
     # 3. 守营弱子在敌方更高阶明子贴营窥视且无友军接防时无故弃营（非吃子、非腾营救主），白送据点
     if is_camp(act.frm) and act.to not in state.board and act.frm not in blocking_camps:
@@ -325,7 +367,7 @@ def compute_root_urgency_adjustment(state: GameState, act: Action) -> float:
                             creates_threat = True
                             break
                 if not creates_threat:
-                    adj -= 9.5
+                    adj -= 18.5
 
     # 5. 中盘暗子尚多时（hidden >= 12），弱子（排/连/营）禁止在营外道路无目的逛街（非吃子、非逃命、非靠营、非构威胁/拆弹），
     #    倒逼劣势/僵持方果断翻开暗子寻找高阶主力与炸弹，杜绝连长在敌大子前反复横跳浪费先手。
@@ -428,8 +470,13 @@ class ExpertSearchEngine:
                  use_qtt: bool = True, qtt_size_power: int = 16,
                  use_cpp_eval: Optional[bool] = None,
                  use_cpp_qsearch: Optional[bool] = None,
-                 use_cpp_search: Optional[bool] = None):
+                 use_cpp_search: Optional[bool] = None,
+                 use_lmr: Optional[bool] = None):
         self.w = weights or EvalWeights()
+        self.use_lmr: Optional[bool] = use_lmr
+        self._active_lmr: bool = bool(use_lmr) if use_lmr is not None else False
+        self._root_lmr_reductions: int = 0
+        self._root_lmr_researches: int = 0
         self.tt = TranspositionTable(size_power=tt_size_power)
         # 注：专家搜索核心（Expectiminimax + alpha-beta）为完全确定性算法，
         # self.rng 保留仅用于兼容外部调用；搜索过程不依赖伪随机数。
@@ -529,6 +576,10 @@ class ExpertSearchEngine:
         self.stats.star1_cutoffs = cs.star1_cutoffs
         self.stats.pvs_researches = cs.pvs_researches
         self.stats.tt_hits = cs.tt_hits
+        if hasattr(cs, "lmr_reductions"):
+            self.stats.lmr_reductions = self._root_lmr_reductions + cs.lmr_reductions
+        if hasattr(cs, "lmr_researches"):
+            self.stats.lmr_researches = self._root_lmr_researches + cs.lmr_researches
         if cs.stopped:
             self.stopped = True
 
@@ -1336,12 +1387,31 @@ class ExpertSearchEngine:
                     # 主变例走法 (PV move): 全窗口搜索
                     score = -self._negamax(child, depth - 1, ply_depth + 1, -beta, -alpha, path_history)
                 else:
-                    # 非主变例走法 (Non-PV moves): 采用零窗口探测 (Null Window Search) 快速验证截断
-                    score = -self._negamax(child, depth - 1, ply_depth + 1, -alpha - 0.05, -alpha, path_history)
-                    if alpha < score < beta and not self.stopped:
-                        # 探测击穿 (Fail-High): 该走法好于预期，触发全窗口重新搜索
-                        self.stats.pvs_researches += 1
-                        score = -self._negamax(child, depth - 1, ply_depth + 1, -beta, -alpha, path_history)
+                    mover_pc = state.board.get(a.frm)
+                    is_lmr_quiet = (
+                        self._active_lmr
+                        and depth >= 3
+                        and i >= 5
+                        and a.to not in state.board
+                        and not is_camp(a.frm)
+                        and not is_camp(a.to)
+                        and not is_hq(a.to)
+                        and mover_pc is not None
+                        and mover_pc.rank != Rank.GONG
+                    )
+                    if is_lmr_quiet:
+                        self.stats.lmr_reductions += 1
+                        score = -self._negamax(child, depth - 2, ply_depth + 1, -alpha - 0.05, -alpha, path_history)
+                        if score > alpha and not self.stopped:
+                            self.stats.lmr_researches += 1
+                            score = -self._negamax(child, depth - 1, ply_depth + 1, -beta, -alpha, path_history)
+                    else:
+                        # 非主变例走法 (Non-PV moves): 采用零窗口探测 (Null Window Search) 快速验证截断
+                        score = -self._negamax(child, depth - 1, ply_depth + 1, -alpha - 0.05, -alpha, path_history)
+                        if alpha < score < beta and not self.stopped:
+                            # 探测击穿 (Fail-High): 该走法好于预期，触发全窗口重新搜索
+                            self.stats.pvs_researches += 1
+                            score = -self._negamax(child, depth - 1, ply_depth + 1, -beta, -alpha, path_history)
 
             if self.stopped:
                 break
@@ -1413,6 +1483,9 @@ class ExpertSearchEngine:
         """
         self.stats = SearchStats()
         self.stopped = False
+        self._active_lmr = (time_limit_ms > 0) if self.use_lmr is None else bool(self.use_lmr)
+        self._root_lmr_reductions = 0
+        self._root_lmr_researches = 0
         start_time = time.perf_counter()
 
         old_qdepth = self.qsearch_depth
@@ -1428,6 +1501,8 @@ class ExpertSearchEngine:
                     cs.reset_stats()
                     cs.stopped = False
                     cs.qsearch_depth = self.qsearch_depth
+                    if hasattr(cs, "use_lmr"):
+                        cs.use_lmr = bool(self._active_lmr)
             except Exception:  # noqa: BLE001
                 self.use_cpp_search = False
                 cs = None
@@ -1527,7 +1602,9 @@ class ExpertSearchEngine:
                 # C13：本层是否在动作循环内被时限打断（区别于"本层完整跑完"）。
                 interrupted = False
 
+                a_idx = -1
                 for a in ordered_acts:
+                    a_idx += 1
                     if self.stopped or (time_limit_ms > 0 and time.perf_counter() >= self.deadline):
                         interrupted = True
                         break
@@ -1579,8 +1656,34 @@ class ExpertSearchEngine:
                                     s_alpha -= 0.5
                                 if root_move_adj > 0.0 or need_tac_bonus:
                                     s_alpha -= 1e-4
-                            score = -self._negamax(child, d - 1, 1, -beta, -s_alpha,
-                                                   path_history)
+                            mover_pc = state.board.get(a.frm)
+                            is_root_lmr_quiet = (
+                                self._active_lmr
+                                and d >= 3
+                                and a_idx >= 5
+                                and math.isfinite(s_alpha)
+                                and a.to not in state.board
+                                and not is_camp(a.frm)
+                                and not is_camp(a.to)
+                                and not is_hq(a.to)
+                                and mover_pc is not None
+                                and mover_pc.rank != Rank.GONG
+                            )
+                            if is_root_lmr_quiet:
+                                self._root_lmr_reductions += 1
+                                self.stats.lmr_reductions += 1
+                                score = -self._negamax(
+                                    child, d - 2, 1, -s_alpha - 0.05, -s_alpha, path_history
+                                )
+                                if score > s_alpha and not self.stopped:
+                                    self._root_lmr_researches += 1
+                                    self.stats.lmr_researches += 1
+                                    score = -self._negamax(
+                                        child, d - 1, 1, -beta, -s_alpha, path_history
+                                    )
+                            else:
+                                score = -self._negamax(child, d - 1, 1, -beta, -s_alpha,
+                                                       path_history)
                             # fail-low（score <= s_alpha）时这个值只是上界，绝不得靠 -0.5 伪战胜当前最佳翻棋！
                             bounded = score <= s_alpha
 

@@ -32,6 +32,8 @@ struct ExpertQSearchStats {
     uint64_t chance_nodes{0};
     uint64_t star1_cutoffs{0};
     uint64_t pvs_researches{0};
+    uint64_t lmr_reductions{0};
+    uint64_t lmr_researches{0};
     uint64_t tt_hits{0};
 };
 

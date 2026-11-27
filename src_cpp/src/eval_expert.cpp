@@ -1,4 +1,5 @@
 #include "eval_expert.h"
+#include "nnue.h"
 
 #include <algorithm>
 #include <cmath>
@@ -584,7 +585,11 @@ double eval_expert_cpp(const ExpertState& st, int seat,
                 int np = nb2.neighbors[k];
                 if (!st.occupied[np] || !st.revealed[np] || st.color[np] != opp) continue;
                 int res = battle_res(pr, st.rank[np]);
-                if (res == BR_ATTACKER || res == BR_BOTH) my_sieged_opp_mask |= (uint64_t{1} << np);
+                if (is_camp_idx(np)) {
+                    if (res == BR_ATTACKER) my_sieged_opp_mask |= (uint64_t{1} << np);
+                } else if (res == BR_ATTACKER || res == BR_BOTH) {
+                    my_sieged_opp_mask |= (uint64_t{1} << np);
+                }
             }
         }
         if (is_hq_idx(pos) && pr != 22 && st.hq_locks_pieces) score += w.hq_locked;
@@ -651,7 +656,11 @@ double eval_expert_cpp(const ExpertState& st, int seat,
                 int np = nb2.neighbors[k];
                 if (!st.occupied[np] || !st.revealed[np] || st.color[np] != my) continue;
                 int res = battle_res(pr, st.rank[np]);
-                if (res == BR_ATTACKER || res == BR_BOTH) opp_sieged_my_mask |= (uint64_t{1} << np);
+                if (is_camp_idx(np)) {
+                    if (res == BR_ATTACKER) opp_sieged_my_mask |= (uint64_t{1} << np);
+                } else if (res == BR_ATTACKER || res == BR_BOTH) {
+                    opp_sieged_my_mask |= (uint64_t{1} << np);
+                }
             }
         }
         if (is_hq_idx(pos) && pr != 22 && st.hq_locks_pieces) score -= w.hq_locked;
@@ -975,6 +984,94 @@ double eval_expert_cpp(const ExpertState& st, int seat,
         if (my_attack_on_opp[i] > 0.0) score += my_attack_on_opp[i];
     }
 
+    // 5.25 驻营炸弹/司令对营外暴露主帅（司令/军长）的两步出营闪击与铁路抽将封门威胁（纯公共态，与 Python 逐位一致）
+    auto scan_camp_ambush = [&](int camp_pos, int atk_rank, int atk_color,
+                                int def_color, double* victim_ambush) {
+        const CellNeighbors& cnb = nb_of(camp_pos);
+        uint64_t camp_nb_mask = 0;
+        for (int k = 0; k < cnb.count; ++k) {
+            camp_nb_mask |= (uint64_t{1} << cnb.neighbors[k]);
+        }
+        for (int k = 0; k < cnb.count; ++k) {
+            int step_pos = cnb.neighbors[k];
+            if (is_camp_idx(step_pos) || st.occupied[step_pos]) continue;
+
+            const CellNeighbors& snb = nb_of(step_pos);
+            for (int j = 0; j < snb.count; ++j) {
+                int np = snb.neighbors[j];
+                if (np == camp_pos || is_camp_idx(np) || ((camp_nb_mask >> np) & 1ULL)) continue;
+                if (!st.occupied[np] || !st.revealed[np] || st.color[np] != def_color) continue;
+                int vr = st.rank[np];
+                if ((vr == 13 && atk_rank == 20) || (vr == 12 && (atk_rank == 20 || atk_rank == 13))) {
+                    double pen = (vr == 13) ? 12.0 : 6.5;
+                    if (pen > victim_ambush[np]) victim_ambush[np] = pen;
+                }
+            }
+
+            if (is_rail_idx(static_cast<uint8_t>(step_pos))) {
+                static const int drs[4] = {-1, 1, 0, 0};
+                static const int dcs[4] = {0, 0, 1, -1};
+                int sr = step_pos / COLS, sc = step_pos % COLS;
+                for (int d = 0; d < 4; ++d) {
+                    int cr = sr, cc = sc;
+                    int friendly_blockers = 0;
+                    while (true) {
+                        int nr = cr + drs[d], nc = cc + dcs[d];
+                        if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS) break;
+                        int nxt = nr * COLS + nc;
+                        if (!is_rail_idx(static_cast<uint8_t>(nxt))) break;
+                        if (is_cross_blocked(static_cast<uint8_t>(cr * COLS + cc),
+                                             static_cast<uint8_t>(nxt))) break;
+                        if (st.occupied[nxt]) {
+                            if (!st.revealed[nxt]) break;
+                            if (st.color[nxt] == atk_color) {
+                                int ork = st.rank[nxt];
+                                if (friendly_blockers == 0 && ork != 21 && ork != 22) {
+                                    friendly_blockers = 1;
+                                    cr = nr;
+                                    cc = nc;
+                                    continue;
+                                }
+                                break;
+                            }
+                            if (!is_camp_idx(nxt) && !((camp_nb_mask >> nxt) & 1ULL)) {
+                                int vr = st.rank[nxt];
+                                if ((vr == 13 && atk_rank == 20) ||
+                                    (vr == 12 && (atk_rank == 20 || atk_rank == 13))) {
+                                    double base_pen = (vr == 13) ? 12.0 : 6.5;
+                                    double pen = (friendly_blockers == 0) ? base_pen : (base_pen * 0.85);
+                                    if (pen > victim_ambush[nxt]) victim_ambush[nxt] = pen;
+                                }
+                            }
+                            break;
+                        }
+                        cr = nr;
+                        cc = nc;
+                    }
+                }
+            }
+        }
+    };
+
+    double opp_ambush_on_my[NUM_CELLS] = {};
+    double my_ambush_on_opp[NUM_CELLS] = {};
+    for (int pos : rev_opp) {
+        int er = st.rank[pos];
+        if (is_camp_idx(pos) && (er == 20 || er == 13)) {
+            scan_camp_ambush(pos, er, opp, my, opp_ambush_on_my);
+        }
+    }
+    for (int pos : rev_mine) {
+        int mr = st.rank[pos];
+        if (is_camp_idx(pos) && (mr == 20 || mr == 13)) {
+            scan_camp_ambush(pos, mr, my, opp, my_ambush_on_opp);
+        }
+    }
+    for (int i = 0; i < NUM_CELLS; ++i) {
+        if (opp_ambush_on_my[i] > 0.0) score -= opp_ambush_on_my[i];
+        if (my_ambush_on_opp[i] > 0.0) score += my_ambush_on_opp[i];
+    }
+
     // 6. 死区势能
     if (w.fortress > 0 && (my_flag >= 0 || opp_flag >= 0)) {
         double fs_my = my_flag >= 0 ? fortress_score_cpp(st, seat) : 0.0;
@@ -1238,6 +1335,20 @@ double eval_expert_cpp(const ExpertState& st, int seat,
     for (int p : rev_mine) if (st.rank[p] != 21 && st.rank[p] != 22) my_active++;
     for (int p : rev_opp) if (st.rank[p] != 21 && st.rank[p] != 22) opp_active++;
     score += w.hidden_tempo * (my_active - opp_active);
+
+    // 8. 嵌入式超轻量 NNUE 残差融合（默认 nnue_weight==0.0 零开销跳过）
+    if (w.nnue_weight != 0.0 && has_global_nnue()) {
+        double nnue_delta = eval_nnue_expert_state(st, seat);
+        if (st.no_capture_draw_plies > 0) {
+            int start_q = std::max(10, (st.no_capture_draw_plies * 7) / 10);
+            if (st.quiet > start_q) {
+                int span = std::max(1, st.no_capture_draw_plies - start_q);
+                double u = std::min(1.0, static_cast<double>(st.quiet - start_q) / span);
+                nnue_delta *= std::max(0.25, 1.0 - 0.75 * u * u);
+            }
+        }
+        score += w.nnue_weight * nnue_delta;
+    }
 
     return score;
 }

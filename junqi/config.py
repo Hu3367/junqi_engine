@@ -77,6 +77,7 @@ class EvalWeights:
     camp_gatekeeper_ratio: float = 0.35      # 行营阻断守护加成：己方弱子在营内阻挡敌方大子时赋予其价值的 35% 守护分
     camp_staging_bonus: float = 18.0         # 空行营中继推进加成：大子占据直通空营安全中继点时加分
     camp_abandon_penalty: float = 250000.0   # 严禁弃营惩罚：被敌方大子窥视时盲目离开行营的搜索排序重罚
+    nnue_weight: float = 0.0                 # Tier 3 嵌入式超轻量 NNUE 残差融合权重（默认 0.0 关闭）
 
     def __post_init__(self):
         if self.piece is None:
@@ -134,7 +135,8 @@ class EvalWeights:
                 "mine_flag_guard_bonus": self.mine_flag_guard_bonus,
                 "camp_gatekeeper_ratio": self.camp_gatekeeper_ratio,
                 "camp_staging_bonus": self.camp_staging_bonus,
-                "camp_abandon_penalty": self.camp_abandon_penalty}
+                "camp_abandon_penalty": self.camp_abandon_penalty,
+                "nnue_weight": self.nnue_weight}
 
     @classmethod
     def from_dict(cls, d: dict) -> "EvalWeights":
@@ -160,4 +162,5 @@ class EvalWeights:
         w.camp_gatekeeper_ratio = d.get("camp_gatekeeper_ratio", cls.camp_gatekeeper_ratio)
         w.camp_staging_bonus = d.get("camp_staging_bonus", cls.camp_staging_bonus)
         w.camp_abandon_penalty = d.get("camp_abandon_penalty", cls.camp_abandon_penalty)
+        w.nnue_weight = d.get("nnue_weight", cls.nnue_weight)
         return w

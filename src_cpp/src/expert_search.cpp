@@ -12,6 +12,43 @@ namespace junqi {
 
 namespace {
 constexpr double NEG_INF = -std::numeric_limits<double>::infinity();
+constexpr double SHARED_TT_SCALE = 524288.0;          // 2^19 定点精度 (~1.9e-6)
+constexpr double SHARED_TT_INV_SCALE = 1.0 / 524288.0;
+constexpr double SHARED_TT_MAX_ABS = 1005000.0;
+
+inline uint64_t pack_shared_tt_data(int depth, double score, int flag,
+                                    bool has_move, const Action& mv) {
+    double clamped = std::max(-SHARED_TT_MAX_ABS, std::min(SHARED_TT_MAX_ABS, score));
+    int64_t q = static_cast<int64_t>(std::llround(clamped * SHARED_TT_SCALE));
+    uint64_t uq = static_cast<uint64_t>(q) & ((1ULL << 41) - 1ULL);
+    uint64_t d_clamped = static_cast<uint64_t>(std::max(0, std::min(63, depth)));
+    uint64_t f_bits = static_cast<uint64_t>(flag & 0x3);
+    uint64_t hm_bit = has_move ? 1ULL : 0ULL;
+    uint64_t mk_bit = (mv.kind == ActionKind::MOVE) ? 1ULL : 0ULL;
+    uint64_t frm_bits = static_cast<uint64_t>(mv.frm & 0x3F);
+    uint64_t to_bits = static_cast<uint64_t>(mv.to & 0x3F);
+
+    return 1ULL | (f_bits << 1) | (d_clamped << 3) | (hm_bit << 9) |
+           (mk_bit << 10) | (frm_bits << 11) | (to_bits << 17) | (uq << 23);
+}
+
+inline void unpack_shared_tt_data(uint64_t d, int* out_depth, double* out_score,
+                                  int* out_flag, bool* out_has_move, Action* out_mv) {
+    *out_flag = static_cast<int>((d >> 1) & 0x3ULL);
+    *out_depth = static_cast<int>((d >> 3) & 0x3FULL);
+    *out_has_move = ((d >> 9) & 1ULL) != 0ULL;
+    ActionKind k = (((d >> 10) & 1ULL) != 0ULL) ? ActionKind::MOVE : ActionKind::FLIP;
+    uint8_t frm = static_cast<uint8_t>((d >> 11) & 0x3FULL);
+    uint8_t to = static_cast<uint8_t>((d >> 17) & 0x3FULL);
+    *out_mv = (k == ActionKind::MOVE) ? Action::make_move(frm, to) : Action::make_flip(frm);
+
+    uint64_t uq = d >> 23;
+    if ((uq & (1ULL << 40)) != 0ULL) {
+        uq |= (~0ULL << 41);
+    }
+    int64_t q = static_cast<int64_t>(uq);
+    *out_score = static_cast<double>(q) * SHARED_TT_INV_SCALE;
+}
 
 // 剩余暗子池：COMPOSITION − 明子 − 阵亡（按 Python Counter 的插入序：
 // 先 "r" 后 "b"，每个颜色内按 COMPOSITION 序 SI..QI）
@@ -55,6 +92,9 @@ void ExpertSearch::clear_tt() {
         tt_mask_ = tt_.size() - 1;
     }
     for (auto& e : tt_) e.used = false;
+    if (!shared_tt_.slots.empty()) {
+        shared_tt_.clear();
+    }
     null_cache_valid_ = false;
 }
 
@@ -77,6 +117,33 @@ bool ExpertSearch::in_path(uint64_t key) const {
 
 void ExpertSearch::tt_store(uint64_t key, int depth, double score, int flag,
                             const Action& mv) {
+    if (active_shared_tt_ != nullptr) {
+        SharedTTSlot& slot = active_shared_tt_->slots[key & active_shared_tt_->mask];
+        uint64_t old_xk = slot.xor_key.load(std::memory_order_relaxed);
+        uint64_t old_d = slot.data.load(std::memory_order_relaxed);
+        if (old_d != 0ULL && (old_xk ^ old_d) == key) {
+            int old_depth = static_cast<int>((old_d >> 3) & 0x3FULL);
+            bool old_hm = ((old_d >> 9) & 1ULL) != 0ULL;
+            if (depth < old_depth && old_hm) {
+                return;
+            }
+            if (depth < old_depth && !old_hm) {
+                int old_f = 0;
+                double old_sc = 0.0;
+                Action dummy_mv{};
+                unpack_shared_tt_data(old_d, &old_depth, &old_sc, &old_f, &old_hm, &dummy_mv);
+                uint64_t merged = pack_shared_tt_data(old_depth, old_sc, old_f, true, mv);
+                slot.xor_key.store(key ^ merged, std::memory_order_relaxed);
+                slot.data.store(merged, std::memory_order_relaxed);
+                return;
+            }
+        }
+        uint64_t nd = pack_shared_tt_data(depth, score, flag, true, mv);
+        slot.xor_key.store(key ^ nd, std::memory_order_relaxed);
+        slot.data.store(nd, std::memory_order_relaxed);
+        return;
+    }
+
     if (tt_.empty()) clear_tt();
     TTEntry& e = tt_[key & tt_mask_];
     if (!e.used || e.key != key || depth >= e.depth) {
@@ -95,6 +162,33 @@ void ExpertSearch::tt_store(uint64_t key, int depth, double score, int flag,
 
 bool ExpertSearch::tt_lookup(uint64_t key, int depth, double alpha, double beta,
                              bool* has_move, Action* mv, double* out_cut) {
+    if (active_shared_tt_ != nullptr) {
+        const SharedTTSlot& slot = active_shared_tt_->slots[key & active_shared_tt_->mask];
+        uint64_t xk = slot.xor_key.load(std::memory_order_relaxed);
+        uint64_t d = slot.data.load(std::memory_order_relaxed);
+        if (d == 0ULL || (xk ^ d) != key) return false;
+
+        int e_depth = 0, e_flag = 0;
+        double e_score = 0.0;
+        bool e_hm = false;
+        Action e_mv{};
+        unpack_shared_tt_data(d, &e_depth, &e_score, &e_flag, &e_hm, &e_mv);
+        if (e_hm) {
+            *has_move = true;
+            *mv = e_mv;
+        }
+        if (e_depth >= depth) {
+            stats.tt_hits++;
+            if (e_flag == TT_FLAG_EXACT ||
+                (e_flag == TT_FLAG_LOWER_BOUND && e_score >= beta) ||
+                (e_flag == TT_FLAG_UPPER_BOUND && e_score <= alpha)) {
+                *out_cut = e_score;
+                return true;
+            }
+        }
+        return false;
+    }
+
     if (tt_.empty()) clear_tt();
     const TTEntry& e = tt_[key & tt_mask_];
     if (!e.used || e.key != key) return false;
@@ -561,10 +655,29 @@ double ExpertSearch::negamax_(JunqiBoard& b, int depth, int ply_depth,
             if (i == 0) {
                 score = -negamax_(child, depth - 1, ply_depth + 1, -beta, -alpha);
             } else {
-                score = -negamax_(child, depth - 1, ply_depth + 1, -alpha - 0.05, -alpha);
-                if (alpha < score && score < beta && !stopped) {
-                    stats.pvs_researches++;
-                    score = -negamax_(child, depth - 1, ply_depth + 1, -beta, -alpha);
+                const Piece& mover_pc = b.cells[a.frm];
+                const bool is_lmr_quiet =
+                    use_lmr &&
+                    depth >= 3 &&
+                    i >= 5 &&
+                    b.cells[a.to].is_empty() &&
+                    !is_camp_idx(a.frm) &&
+                    !is_camp_idx(a.to) &&
+                    !is_hq_idx(a.to) &&
+                    mover_pc.rank != Rank::GONG;
+                if (is_lmr_quiet) {
+                    stats.lmr_reductions++;
+                    score = -negamax_(child, depth - 2, ply_depth + 1, -alpha - 0.05, -alpha);
+                    if (score > alpha && !stopped) {
+                        stats.lmr_researches++;
+                        score = -negamax_(child, depth - 1, ply_depth + 1, -beta, -alpha);
+                    }
+                } else {
+                    score = -negamax_(child, depth - 1, ply_depth + 1, -alpha - 0.05, -alpha);
+                    if (alpha < score && score < beta && !stopped) {
+                        stats.pvs_researches++;
+                        score = -negamax_(child, depth - 1, ply_depth + 1, -beta, -alpha);
+                    }
                 }
             }
         }
@@ -617,8 +730,8 @@ double ExpertSearch::chance_flip_blob(const std::string& blob, int pos, int dept
 }
 
 double ExpertSearch::eval_single_root_cand_(JunqiBoard& root_b, const RootCandSpec& spec,
-                                            int depth, bool use_window, double alpha_needed,
-                                            bool* out_exact) {
+                                            size_t cand_idx, int depth, bool use_window,
+                                            double alpha_needed, bool* out_exact) {
     if (spec.is_terminal_move) {
         *out_exact = true;
         return spec.terminal_val;
@@ -628,7 +741,28 @@ double ExpertSearch::eval_single_root_cand_(JunqiBoard& root_b, const RootCandSp
         JunqiBoard nxt = board_from_blob(spec.child_blob);
         path_ = base_path_;
         if (use_window && alpha_needed > -win_sc + 2.0) {
-            double val = -negamax_(nxt, depth - 1, 1, -alpha_needed - 0.05, -alpha_needed);
+            const bool is_root_lmr =
+                use_lmr &&
+                depth >= 3 &&
+                cand_idx >= 5 &&
+                root_b.cells[spec.act.to].is_empty() &&
+                !is_camp_idx(spec.act.frm) &&
+                !is_camp_idx(spec.act.to) &&
+                !is_hq_idx(spec.act.to) &&
+                root_b.cells[spec.act.frm].rank != Rank::GONG;
+            double val;
+            if (is_root_lmr) {
+                stats.lmr_reductions++;
+                val = -negamax_(nxt, depth - 2, 1, -alpha_needed - 0.05, -alpha_needed);
+                bool stp0 = stopped || (shared_stop_ != nullptr && shared_stop_->load(std::memory_order_relaxed));
+                if (val > alpha_needed && !stp0) {
+                    stats.lmr_researches++;
+                    path_ = base_path_;
+                    val = -negamax_(nxt, depth - 1, 1, -alpha_needed - 0.05, -alpha_needed);
+                }
+            } else {
+                val = -negamax_(nxt, depth - 1, 1, -alpha_needed - 0.05, -alpha_needed);
+            }
             *out_exact = false;
             bool is_stopped = stopped || (shared_stop_ != nullptr && shared_stop_->load(std::memory_order_relaxed));
             if (val > alpha_needed && !is_stopped) {
@@ -701,12 +835,26 @@ std::vector<RootCandResult> ExpertSearch::search_root_parallel(
 
     JunqiBoard root_b = board_from_blob(root_blob);
 
-    // 1. YBWC 主变先行（PV Move #0）：在主搜索核全窗口跑完第 0 候选，预热主 TT 并建立紧致下界 cur_best_total
+    // 当启用多核模式 (num_threads > 1) 时，从 d=1 起全程挂载 2^20 容量 Hyatt 64-bit XOR 无锁共享置换表，
+    // 使迭代加深各层及 #0 PV 预热子树对全部工作核零锁实时可见；num_threads <= 1 保持原 double TT 逐位等价。
+    const bool use_shared_tt = (num_threads > 1);
+    if (use_shared_tt) {
+        shared_tt_.ensure_init(1u << 20);
+        this->active_shared_tt_ = &shared_tt_;
+    } else {
+        this->active_shared_tt_ = nullptr;
+    }
+    struct SharedTTResetGuard {
+        ExpertSearch* self;
+        ~SharedTTResetGuard() { self->active_shared_tt_ = nullptr; }
+    } tt_guard{this};
+
+    // 1. YBWC 主变先行（PV Move #0）：在主搜索核全窗口跑完第 0 候选，预热共享/主 TT 并建立紧致下界 cur_best_total
     atomic_stop_.store(stopped, std::memory_order_relaxed);
     shared_stop_ = &atomic_stop_;
     {
         bool ex0 = true;
-        double v0 = eval_single_root_cand_(root_b, cands[0], depth, false, -win_sc, &ex0);
+        double v0 = eval_single_root_cand_(root_b, cands[0], 0, depth, false, -win_sc, &ex0);
         if (is_stopped()) {
             set_stopped(true);
             shared_stop_ = nullptr;
@@ -729,10 +877,10 @@ std::vector<RootCandResult> ExpertSearch::search_root_parallel(
     Action best_act = cands[0].act;
 
     int eff_threads = std::max(1, std::min<int>(num_threads, static_cast<int>(n - 1)));
-    if (depth <= 1) eff_threads = 1;  // d=1 仅微秒级，免除线程唤醒开销
+    if (depth <= 1) eff_threads = 1;  // d=1 仅微秒级，免除线程唤醒开销（已写入 shared_tt_ 供 d>=2 继承）
 
     if (eff_threads == 1) {
-        // 单线程零开销快路径（与历史串行循环逐位等价 + 走廊窗口剪枝）
+        // 单线程零开销快路径（num_threads==1 时与历史串行循环逐位等价 + 走廊窗口剪枝）
         for (size_t i = 1; i < n; ++i) {
             if (has_deadline_ && std::chrono::steady_clock::now().time_since_epoch() >= deadline_) {
                 set_stopped(true);
@@ -744,7 +892,7 @@ std::vector<RootCandResult> ExpertSearch::search_root_parallel(
             bool use_w = false;
             double a_need = compute_alpha(i, best_total, cands[i], &use_w);
             bool ex = false;
-            double v = eval_single_root_cand_(root_b, cands[i], depth, use_w, a_need, &ex);
+            double v = eval_single_root_cand_(root_b, cands[i], i, depth, use_w, a_need, &ex);
             if (depth > 1 && is_stopped()) {
                 set_stopped(true);
                 break;
@@ -764,28 +912,29 @@ std::vector<RootCandResult> ExpertSearch::search_root_parallel(
         return results;
     }
 
-    // 2. 多核并行分发 #1 .. n-1（主实例作 Worker 0，持久化 helpers_ 作 Worker 1..eff_threads-1）
+    // 2. 多核并行分发 #1 .. n-1（主实例作 Worker 0，持久化 helpers_ 作 Worker 1..eff_threads-1，全核零锁共享 shared_tt_）
     const size_t need_helpers = static_cast<size_t>(eff_threads - 1);
     while (helpers_.size() < need_helpers) {
-        auto h = std::make_unique<ExpertSearch>();
-        h->clear_tt();
-        helpers_.push_back(std::move(h));
+        helpers_.push_back(std::make_unique<ExpertSearch>());
     }
 
     uint64_t root_zk = root_b.compute_zobrist();
+    tt_store(root_zk, depth, results[0].val, TT_FLAG_LOWER_BOUND, cands[0].act);
     for (size_t hi = 0; hi < need_helpers; ++hi) {
         ExpertSearch& h = *helpers_[hi];
         h.w = this->w;
         h.qsearch_depth = this->qsearch_depth;
+        h.use_lmr = this->use_lmr;
         h.has_deadline_ = this->has_deadline_;
         h.deadline_ = this->deadline_;
         h.set_stopped(false);
         h.shared_stop_ = &atomic_stop_;
+        h.active_shared_tt_ = &shared_tt_;
         h.base_path_ = this->base_path_;
         h.reset_stats();
         h.killers_ = this->killers_;
         h.killer_n_ = this->killer_n_;
-        h.tt_store(root_zk, depth, results[0].val, TT_FLAG_LOWER_BOUND, cands[0].act);
+        h.history_ = this->history_;
     }
 
     std::atomic<size_t> next_idx{1};
@@ -815,7 +964,7 @@ std::vector<RootCandResult> ExpertSearch::search_root_parallel(
             bool use_w = false;
             double a_need = compute_alpha(idx, snap_best, cands[idx], &use_w);
             bool ex = false;
-            double v = eng->eval_single_root_cand_(local_root, cands[idx], depth, use_w, a_need, &ex);
+            double v = eng->eval_single_root_cand_(local_root, cands[idx], idx, depth, use_w, a_need, &ex);
             if (eng->stopped || atomic_stop_.load(std::memory_order_relaxed)) {
                 eng->stopped = true;
                 atomic_stop_.store(true, std::memory_order_relaxed);
@@ -848,12 +997,15 @@ std::vector<RootCandResult> ExpertSearch::search_root_parallel(
     for (size_t hi = 0; hi < need_helpers; ++hi) {
         ExpertSearch& h = *helpers_[hi];
         h.shared_stop_ = nullptr;
+        h.active_shared_tt_ = nullptr;
         if (h.stopped) this->set_stopped(true);
         this->stats.nodes += h.stats.nodes;
         this->stats.qnodes += h.stats.qnodes;
         this->stats.chance_nodes += h.stats.chance_nodes;
         this->stats.star1_cutoffs += h.stats.star1_cutoffs;
         this->stats.pvs_researches += h.stats.pvs_researches;
+        this->stats.lmr_reductions += h.stats.lmr_reductions;
+        this->stats.lmr_researches += h.stats.lmr_researches;
         this->stats.tt_hits += h.stats.tt_hits;
     }
     if (atomic_stop_.load(std::memory_order_relaxed)) {

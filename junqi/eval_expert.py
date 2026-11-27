@@ -353,11 +353,16 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
                         elif h.color == my and h.rank not in (Rank.LEI, Rank.QI):
                             adjacent_friendly += 1
                 score += (w.camp_occ * 0.04) * adjacent_hidden + (w.camp_occ * 0.10) * adjacent_friendly
-            # 行营围杀压力（按被围敌子去重：同一枚敌明子被多营包围仅计 1 次，防止三营围一连长叠刷假分反而不吃）
+            # 行营围杀压力（按被围敌子去重：营对营仅计上位强子压制；同一枚敌明子被多营包围仅计 1 次）
             for np in NEIGHBORS[pos]:
                 e = board_get(np)
-                if (e is not None and e.revealed and e.color == opp
-                        and battle(pc.rank, e.rank) in (ATTACKER_WINS, BOTH_DIE)):
+                if e is None or not e.revealed or e.color != opp:
+                    continue
+                res = battle(pc.rank, e.rank)
+                if is_camp(np):
+                    if res == ATTACKER_WINS:
+                        my_sieged_opp_mask |= 1 << (np[0] * 5 + np[1])
+                elif res in (ATTACKER_WINS, BOTH_DIE):
                     my_sieged_opp_mask |= 1 << (np[0] * 5 + np[1])
         if is_hq(pos) and pc.rank != Rank.QI and state.cfg.hq_locks_pieces:
             score += w.hq_locked
@@ -410,8 +415,13 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
                 score -= (w.camp_occ * 0.04) * adjacent_hidden + (w.camp_occ * 0.10) * adjacent_friendly
             for np in NEIGHBORS[pos]:
                 e = board_get(np)
-                if (e is not None and e.revealed and e.color == my
-                        and battle(pc.rank, e.rank) in (ATTACKER_WINS, BOTH_DIE)):
+                if e is None or not e.revealed or e.color != my:
+                    continue
+                res = battle(pc.rank, e.rank)
+                if is_camp(np):
+                    if res == ATTACKER_WINS:
+                        opp_sieged_my_mask |= 1 << (np[0] * 5 + np[1])
+                elif res in (ATTACKER_WINS, BOTH_DIE):
                     opp_sieged_my_mask |= 1 << (np[0] * 5 + np[1])
         if is_hq(pos) and pc.rank != Rank.QI and state.cfg.hq_locks_pieces:
             score -= w.hq_locked
@@ -685,6 +695,76 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
         if my_attack_on_opp[idx] > 0.0:
             score += my_attack_on_opp[idx]
 
+    # 5.25 驻营炸弹/司令对营外暴露主帅（司令/军长）的两步出营闪击与铁路抽将封门威胁（纯公共态，与 C++ 逐位一致）
+    def _scan_camp_ambush(camp_pos: tuple[int, int], atk_rank: Rank, atk_color: str,
+                          def_color: str, victim_ambush: list[float]) -> None:
+        camp_nb = NEIGHBORS[camp_pos]
+        for step_pos in camp_nb:
+            if is_camp(step_pos) or board_get(step_pos) is not None:
+                continue
+            for np in NEIGHBORS[step_pos]:
+                if np == camp_pos or is_camp(np) or np in camp_nb:
+                    continue
+                v = board_get(np)
+                if v is None or not v.revealed or v.color != def_color:
+                    continue
+                if (v.rank == Rank.SI and atk_rank == Rank.ZHA) or (
+                    v.rank == Rank.JUN and atk_rank in (Rank.ZHA, Rank.SI)
+                ):
+                    pen = 12.0 if v.rank == Rank.SI else 6.5
+                    tidx = np[0] * 5 + np[1]
+                    if pen > victim_ambush[tidx]:
+                        victim_ambush[tidx] = pen
+            if is_rail(step_pos):
+                sr, sc = step_pos
+                for dr, dc in ((-1, 0), (1, 0), (0, 1), (0, -1)):
+                    cr, cc = sr, sc
+                    friendly_blockers = 0
+                    while True:
+                        nr, nc = cr + dr, cc + dc
+                        if not (0 <= nr < 12 and 0 <= nc < 5):
+                            break
+                        nxt = (nr, nc)
+                        if not is_rail(nxt):
+                            break
+                        if (cr == 5 and nr == 6 and cc in (1, 3)) or (cr == 6 and nr == 5 and cc in (1, 3)):
+                            break
+                        occ_p = board_get(nxt)
+                        if occ_p is not None:
+                            if not occ_p.revealed:
+                                break
+                            if occ_p.color == atk_color:
+                                if friendly_blockers == 0 and occ_p.rank not in (Rank.LEI, Rank.QI):
+                                    friendly_blockers = 1
+                                    cr, cc = nr, nc
+                                    continue
+                                break
+                            if not is_camp(nxt) and nxt not in camp_nb:
+                                if (occ_p.rank == Rank.SI and atk_rank == Rank.ZHA) or (
+                                    occ_p.rank == Rank.JUN and atk_rank in (Rank.ZHA, Rank.SI)
+                                ):
+                                    base_pen = 12.0 if occ_p.rank == Rank.SI else 6.5
+                                    pen = base_pen if friendly_blockers == 0 else (base_pen * 0.85)
+                                    tidx = nr * 5 + nc
+                                    if pen > victim_ambush[tidx]:
+                                        victim_ambush[tidx] = pen
+                            break
+                        cr, cc = nr, nc
+
+    opp_ambush_on_my = [0.0] * 60
+    my_ambush_on_opp = [0.0] * 60
+    for pos, e in revealed_opp:
+        if is_camp(pos) and e.rank in (Rank.ZHA, Rank.SI):
+            _scan_camp_ambush(pos, e.rank, opp, my, opp_ambush_on_my)
+    for pos, m in revealed_mine:
+        if is_camp(pos) and m.rank in (Rank.ZHA, Rank.SI):
+            _scan_camp_ambush(pos, m.rank, my, opp, my_ambush_on_opp)
+    for idx in range(60):
+        if opp_ambush_on_my[idx] > 0.0:
+            score -= opp_ambush_on_my[idx]
+        if my_ambush_on_opp[idx] > 0.0:
+            score += my_ambush_on_opp[idx]
+
     # 6. 死区势能 (Fortress Score，仅当有明军旗暴露时计算死区)
     if w.fortress > 0 and (my_flag or opp_flag):
         fs_my = fortress_score(state, seat) if my_flag else 0.0
@@ -913,6 +993,19 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
     my_active = sum(1 for p, pc in revealed_mine if pc.rank not in (Rank.LEI, Rank.QI))
     opp_active = sum(1 for p, pc in revealed_opp if pc.rank not in (Rank.LEI, Rank.QI))
     score += w.hidden_tempo * (my_active - opp_active)
+
+    # 8. Tier 3 嵌入式超轻量 NNUE 残差融合（默认 nnue_weight==0.0 零开销跳过）
+    nnue_w = float(getattr(w, "nnue_weight", 0.0))
+    if nnue_w != 0.0:
+        from .nnue import eval_nnue_python
+        nnue_delta = eval_nnue_python(state, seat)
+        if limit_quiet > 0:
+            start_q = max(10, (limit_quiet * 7) // 10)
+            if state.quiet > start_q:
+                span = max(1, limit_quiet - start_q)
+                u = min(1.0, (state.quiet - start_q) / span)
+                nnue_delta *= max(0.25, 1.0 - 0.75 * u * u)
+        score += nnue_w * nnue_delta
 
     return score
 

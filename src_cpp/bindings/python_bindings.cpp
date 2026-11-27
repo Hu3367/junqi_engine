@@ -7,6 +7,7 @@
 #include "rules.h"
 #include "eval_apk.h"
 #include "eval_expert.h"
+#include "nnue.h"
 #include "endgame_tb.h"
 #include "expert_qsearch.h"
 #include "expert_search.h"
@@ -159,6 +160,7 @@ PYBIND11_MODULE(junqi_core, m) {
         .def_readwrite("use_dynamic_bomb", &ExpertWeights::use_dynamic_bomb)
         .def_readwrite("bomb_suicide_exchange", &ExpertWeights::bomb_suicide_exchange)
         .def_readwrite("camp_outstrike_bias", &ExpertWeights::camp_outstrike_bias)
+        .def_readwrite("nnue_weight", &ExpertWeights::nnue_weight)
         .def("set_piece", [](ExpertWeights& w, int rank_value, double v) {
             if (rank_value < 0 || rank_value >= 32) throw std::out_of_range("rank_value");
             w.piece[rank_value] = v;
@@ -235,6 +237,19 @@ PYBIND11_MODULE(junqi_core, m) {
     m.def("probe_endgame_tb_blob", &probe_endgame_tb_blob, py::arg("blob"),
           py::call_guard<py::gil_scoped_release>());
 
+    // Tier 3 嵌入式超轻量 NNUE 控制与基准接口
+    m.def("load_nnue", &load_global_nnue, py::arg("path"));
+    m.def("clear_nnue", &clear_global_nnue);
+    m.def("has_nnue", &has_global_nnue);
+    m.def("eval_nnue_blob", &eval_nnue_blob, py::arg("blob"), py::arg("seat"));
+    m.def("eval_nnue_blob_full_refresh", &eval_nnue_blob_full_refresh, py::arg("blob"), py::arg("seat"));
+    m.def("extract_nnue_features_blob", &extract_nnue_features_blob,
+          py::arg("blob"), py::arg("seat"));
+    m.def("bench_nnue_ns", &bench_nnue_ns, py::arg("blob"), py::arg("iterations"),
+          py::call_guard<py::gil_scoped_release>());
+    m.def("bench_nnue_incremental_ns", &bench_nnue_incremental_ns, py::arg("blob"), py::arg("iterations"),
+          py::call_guard<py::gil_scoped_release>());
+
     py::class_<RootCandSpec>(m, "RootCandSpec")
         .def(py::init<>())
         .def_readwrite("act", &RootCandSpec::act)
@@ -252,6 +267,7 @@ PYBIND11_MODULE(junqi_core, m) {
     py::class_<ExpertSearch, ExpertQSearch>(m, "ExpertSearch")
         .def(py::init<>())
         .def_property("stopped", &ExpertSearch::is_stopped, &ExpertSearch::set_stopped)
+        .def_readwrite("use_lmr", &ExpertSearch::use_lmr)
         .def("reset_stats", &ExpertSearch::reset_stats)
         .def("clear_heuristics", &ExpertSearch::clear_heuristics)
         .def("clear_tt", &ExpertSearch::clear_tt)
@@ -275,6 +291,8 @@ PYBIND11_MODULE(junqi_core, m) {
         .def_property_readonly("chance_nodes", [](const ExpertSearch& e) { return e.stats.chance_nodes; })
         .def_property_readonly("star1_cutoffs", [](const ExpertSearch& e) { return e.stats.star1_cutoffs; })
         .def_property_readonly("pvs_researches", [](const ExpertSearch& e) { return e.stats.pvs_researches; })
+        .def_property_readonly("lmr_reductions", [](const ExpertSearch& e) { return e.stats.lmr_reductions; })
+        .def_property_readonly("lmr_researches", [](const ExpertSearch& e) { return e.stats.lmr_researches; })
         .def_property_readonly("tt_hits", [](const ExpertSearch& e) { return e.stats.tt_hits; });
 
     // 顺序敏感表的一致性自检入口（供 Python 测试比对，防 C++/Python 漂移）

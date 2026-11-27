@@ -97,19 +97,16 @@ bool has_any_move(const JunqiBoard& b) {
         }
 
         if (is_rail_idx(pos)) {
-            // _rail_slides / _engineer_flights 在 attackable=lambda True 下：
-            // 只要第一步是合法铁路格就必然产生至少一个落点。
-            static const int dr[4] = {-1, 1, 0, 0};
-            static const int dc[4] = {0, 0, 1, -1};
-            int r = pos / COLS, c = pos % COLS;
-            for (int d = 0; d < 4; ++d) {
-                int nr = r + dr[d], nc = c + dc[d];
-                if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS) continue;
-                uint8_t nidx = pos_to_idx(nr, nc);
-                if (!is_rail_idx(nidx)) continue;
-                if (is_cross_blocked(pos, nidx)) continue;
-                return true;
+            std::vector<Action> rail_acts;
+            if (pc.rank == Rank::GONG && b.cfg.engineer_rail_turns) {
+                generate_engineer_flights(
+                    b, static_cast<uint8_t>(pos), pc.rank, flag_ok,
+                    b.cfg.engineer_can_fly_over_pieces, rail_acts);
+            } else {
+                generate_rail_slides(
+                    b, static_cast<uint8_t>(pos), pc.rank, flag_ok, rail_acts);
             }
+            if (!rail_acts.empty()) return true;
         }
     }
     return false;
