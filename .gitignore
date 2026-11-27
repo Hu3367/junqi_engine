@@ -46,9 +46,11 @@ env/
 *.npz
 *.npy
 *.onnx
+*.jnnue
 
 # 模型检查点与评估子目录
 models_p3_*/
+models/rl_*/
 models/checkpoints/
 models/releases/
 models/test/
@@ -107,6 +109,7 @@ reports/replay_caches/
 reports/**/*.csv
 reports/*.csv
 games/*.json
+games/**/*.json
 
 # 保留项目正式分析报告 (Markdown)
 !reports/**/*.md

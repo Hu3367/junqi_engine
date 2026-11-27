@@ -372,6 +372,90 @@ class TestGameEnd(unittest.TestCase):
         self.assertEqual(nxt.winner, 0)
         self.assertEqual(nxt.win_reason, "immobilized")
 
+    def test_immobilized_rail_piece_surrounded_clinical(self):
+        # 实战复现（Ply 180 -> 181）：红方尚有角格师长(0,4)与铁路角排长(1,4)，
+        # 但四周被己方地雷(1,3)、敌方地雷(0,3)/(2,4)与行营敌排长(2,3)彻底封死。
+        # 蓝营长(5,4)撞红炸弹(5,3)同归于尽后，红方合法动作为空，必须立即判困毙。
+        st = mk({
+            (0, 2): ("r", "QI", True),
+            (0, 3): ("b", "LEI", True),
+            (0, 4): ("r", "SHI", True),
+            (1, 2): ("b", "GONG", True),
+            (1, 3): ("r", "LEI", True),
+            (1, 4): ("r", "PAI", True),
+            (2, 1): ("b", "LV", True),
+            (2, 3): ("b", "PAI", True),
+            (2, 4): ("b", "LEI", True),
+            (3, 2): ("b", "LV", True),
+            (3, 3): ("r", "LEI", True),
+            (4, 1): ("b", "SHI", True),
+            (5, 3): ("r", "ZHA", True),
+            (5, 4): ("b", "YING", True),
+            (7, 4): ("b", "QI", True),
+            (9, 1): ("b", "PAI", True),
+            (9, 3): ("b", "GONG", True),
+            (10, 0): ("b", "JUN", True),
+        }, turn=0, seat_color={0: "b", 1: "r"}, ply=180)
+        kill_act = Action("move", (5, 4), (5, 3))
+        self.assertIn(kill_act, st.legal_actions())
+        nxt = st.apply(kill_act)
+        self.assertEqual(nxt.legal_actions(), [])
+        self.assertFalse(nxt._has_any_move())
+        self.assertEqual(nxt.winner, 0)
+        self.assertEqual(nxt.win_reason, "immobilized")
+
+        # 验证 Python 与 C++ 搜索在 depth=1 即精确识别一步困毙绝杀（不漏入 qsearch 静态分）
+        from junqi.search import ExpertSearchEngine, WIN_SCORE
+        eng_py = ExpertSearchEngine(
+            qsearch_depth=4, use_cpp_eval=False, use_cpp_qsearch=False, use_cpp_search=False
+        )
+        best_py, val_py, _ = eng_py.search(st, max_depth=1, time_limit_ms=0)
+        self.assertEqual(best_py, kill_act)
+        self.assertGreater(val_py, WIN_SCORE * 0.9)
+
+        eng_cpp = ExpertSearchEngine(
+            qsearch_depth=4, use_cpp_eval=True, use_cpp_qsearch=True, use_cpp_search=True
+        )
+        if getattr(eng_cpp, "_cpp_search", None) is not None:
+            best_cpp, val_cpp, _ = eng_cpp.search(st, max_depth=1, time_limit_ms=0)
+            self.assertEqual(best_cpp, kill_act)
+            self.assertAlmostEqual(val_py, val_cpp, places=6)
+
+    def test_has_any_move_invariant_across_rail_and_configs(self):
+        # 1. 工兵铁路被堵：默认不可越子时无路可走；开启 engineer_can_fly_over_pieces=True 时可越子逃生
+        board_spec = {
+            (1, 4): ("r", "GONG", True),
+            (0, 4): ("r", "LEI", True),
+            (1, 3): ("r", "LEI", True),
+            (2, 4): ("b", "SI", True),   # 禁止自杀撞司令
+            (2, 3): ("b", "PAI", True),  # 行营内不可吃
+            (11, 1): ("b", "QI", True),
+        }
+        st_std = mk(board_spec, turn=0, cfg=RuleConfig(engineer_can_fly_over_pieces=False))
+        self.assertEqual(st_std.legal_actions(), [])
+        self.assertFalse(st_std._has_any_move())
+
+        st_fly = mk(board_spec, turn=0, cfg=RuleConfig(engineer_can_fly_over_pieces=True))
+        self.assertTrue(st_fly.legal_actions())
+        self.assertTrue(st_fly._has_any_move())
+
+        # 2. 随机紧凑全明盘面不变量：_has_any_move() === bool(legal_actions())
+        rng = random.Random(20261126)
+        ranks = ["SI", "JUN", "SHI", "LV", "TUAN", "YING", "LIAN", "PAI", "GONG", "ZHA", "LEI", "QI"]
+        all_cells = [(r, c) for r in range(12) for c in range(5)]
+        for _ in range(120):
+            spec = {}
+            chosen = rng.sample(all_cells, rng.randint(6, 28))
+            for p in chosen:
+                spec[p] = (rng.choice(("r", "b")), rng.choice(ranks), True)
+            cfg = RuleConfig(
+                allow_suicide_attack=rng.choice((False, True)),
+                hq_locks_pieces=rng.choice((False, True)),
+                engineer_can_fly_over_pieces=rng.choice((False, True)),
+            )
+            st_rand = mk(spec, turn=rng.choice((0, 1)), cfg=cfg)
+            self.assertEqual(st_rand._has_any_move(), bool(st_rand.legal_actions()))
+
     def test_draw_at_max_plies(self):
         cfg = RuleConfig(max_plies=4, no_capture_draw_plies=0)  # 关闭70步线，单测手数线
         st = mk({(5, 2): ("r", "PAI", True), (10, 1): ("b", "PAI", True),

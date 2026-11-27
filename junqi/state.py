@@ -336,10 +336,16 @@ class GameState:
                 if self._attackable(pc.rank, t, np, [], flag_ok):
                     return True
             if is_rail(pos):
+                def attackable(t, tp, att=pc.rank):
+                    return self._attackable(att, t, tp, [], flag_ok)
+
                 if pc.rank == Rank.GONG and self.cfg.engineer_rail_turns:
-                    if _engineer_flights(self.board, pos, lambda t, tp: True):
+                    if _engineer_flights(
+                        self.board, pos, attackable,
+                        can_fly_over_pieces=self.cfg.engineer_can_fly_over_pieces,
+                    ):
                         return True
-                elif _rail_slides(self.board, pos, lambda t, tp: True):
+                elif _rail_slides(self.board, pos, attackable):
                     return True
         return False
 
