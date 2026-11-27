@@ -612,7 +612,7 @@ def resign_safety(health: dict) -> Tuple[bool, str]:
 #      静默通过 → OPP_MIX 中约 25% 的 "best 对手" 退化为随机初始化网络。
 
 # 旧检查点没有 S2 辅助回归头，这些键缺失属正常向后兼容
-TOLERATED_MISSING_PREFIXES = ("aux_head.",)
+TOLERATED_MISSING_PREFIXES = ("aux_head.", "value_logit_adj")
 
 
 def load_weights_into_net(net: JunqiNet, payload, role: str = "net") -> bool:
@@ -707,6 +707,26 @@ def infer_attn_blocks(payload) -> int:
     return 0
 
 
+def infer_v5_flags(payload) -> Tuple[bool, bool, int]:
+    """推断 V5 扩展头开关 `(use_pointer_policy, use_card_scalars, ptr_dim)`（旧模型恒为 `(False, False, 64)`）。"""
+    use_ptr = False
+    use_card = False
+    ptr_dim = 64
+    if isinstance(payload, dict):
+        use_ptr = bool(payload.get("use_pointer_policy", False))
+        use_card = bool(payload.get("use_card_scalars", False))
+        ptr_dim = int(payload.get("ptr_dim", 64))
+        sd = JunqiNet.unwrap_state_dict(payload)
+        if isinstance(sd, dict):
+            if not use_ptr:
+                use_ptr = any(str(k).startswith("pointer_policy_head.") for k in sd)
+            if not use_card:
+                use_card = any(str(k).startswith("card_value_head.") for k in sd)
+            if use_ptr and "pointer_policy_head.q_proj.weight" in sd:
+                ptr_dim = int(sd["pointer_policy_head.q_proj.weight"].shape[0])
+    return use_ptr, use_card, ptr_dim
+
+
 def build_opponent_net(payload, device: torch.device | str = "cpu"):
     """自博弈 Worker：由主进程传来的权重 payload 构造对手网络。
 
@@ -717,8 +737,10 @@ def build_opponent_net(payload, device: torch.device | str = "cpu"):
         return None
     in_c, channels, num_blocks, val_out = infer_net_architecture(payload)
     attn_b = infer_attn_blocks(payload)
+    use_ptr, use_card, ptr_dim = infer_v5_flags(payload)
     net = JunqiNet(in_channels=in_c, num_blocks=num_blocks, channels=channels,
-                   scalar_skip=infer_scalar_skip(payload), attn_blocks=attn_b)
+                   scalar_skip=infer_scalar_skip(payload), attn_blocks=attn_b,
+                   use_pointer_policy=use_ptr, use_card_scalars=use_card, ptr_dim=ptr_dim)
     if val_out == 1:
         net.value_head[6] = nn.Linear(128, 1)
     if not load_weights_into_net(net, payload, role="对手"):
@@ -732,7 +754,7 @@ def _build_rl_optimizer(net: JunqiNet, lr: float, weight_decay: float = 1e-4,
                         freeze_scalar_skip: bool = True) -> torch.optim.Optimizer:
     """构造 P3 差异化参数组优化器：
     当模型携带已校准的 17 维全局标量旁路 (`scalar_skip=True`) 时，冻结 `value_scalar` 防漂移，
-    并对空间 `value_head` 施加 0.5× 学习率与 2e-3 强正则，使其稳定充当空间阵型残差。
+    并对空间 `value_head` 与 `card_value_head` 施加 0.5× 学习率与 2e-3 强正则，使其稳定维持校准。
     """
     has_skip = bool(getattr(net, "scalar_skip", False)) and freeze_scalar_skip
     if not has_skip:
@@ -746,7 +768,7 @@ def _build_rl_optimizer(net: JunqiNet, lr: float, weight_decay: float = 1e-4,
     for name, p in net.named_parameters():
         if name.startswith("value_scalar"):
             p.requires_grad = False
-        elif name.startswith("value_head"):
+        elif name.startswith(("value_head", "card_value_head")):
             p.requires_grad = True
             val_head_params.append(p)
         else:
@@ -773,7 +795,9 @@ def warmstart_candidate(net: JunqiNet, optimizer, path: str, *, device,
                  and len(tmp.blocks) == len(net.blocks)
                  and tmp.in_conv[0].out_channels == net.in_conv[0].out_channels
                  and tmp.scalar_skip == net.scalar_skip
-                 and int(getattr(tmp, "attn_blocks", 0)) == int(getattr(net, "attn_blocks", 0)))
+                 and int(getattr(tmp, "attn_blocks", 0)) == int(getattr(net, "attn_blocks", 0))
+                 and bool(getattr(tmp, "use_pointer_policy", False)) == bool(getattr(net, "use_pointer_policy", False))
+                 and bool(getattr(tmp, "use_card_scalars", False)) == bool(getattr(net, "use_card_scalars", False)))
     if same_arch and not (tmp.scalar_skip and freeze_scalar_skip):
         missing, unexpected = JunqiNet.load_state_dict_into(net, tmp.state_dict())
         real_missing = [k for k in missing
@@ -1573,6 +1597,9 @@ def save_checkpoint(path: str, net: JunqiNet, optimizer, epoch: int, elo: float,
         # （value_scalar.* 变成 missing key，等于丢掉整条价值旁路）。
         "scalar_skip": bool(getattr(net, "scalar_skip", False)),
         "attn_blocks": int(getattr(net, "attn_blocks", 0)),
+        "use_pointer_policy": bool(getattr(net, "use_pointer_policy", False)),
+        "use_card_scalars": bool(getattr(net, "use_card_scalars", False)),
+        "ptr_dim": int(getattr(net, "ptr_dim", 64)),
     }
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     torch.save(payload, path + ".tmp")
@@ -1854,6 +1881,45 @@ def play_selfplay_game(net0: JunqiNet, net1: Optional[JunqiNet] = None,
 
 # ------------------------------------------------------------- 训练步骤
 
+def load_blunder_policy_anchors(npz_path: str, in_channels: int = 62) -> dict:
+    """加载纯公共态反事实深搜错题库作为 RL 步内 Policy 战术重锚样本（严防自博弈冲淡精确战术与限步纪律）。"""
+    with np.load(npz_path) as d:
+        st = d["states"].astype(np.float32)[:, :in_channels]
+        assert st.shape[1] <= 35 or float(np.abs(st[:, 35]).max()) == 0.0, f"致命违规：{npz_path} ch35 != 0"
+        mk = d["masks"].astype(bool)
+        idx_a = d["teacher_act_indices"]
+        sc_a = d["teacher_act_scores"].astype(np.float64)
+
+    n = len(st)
+    pi_arr = np.zeros((n, 3650), dtype=np.float32)
+    keep: List[int] = []
+    for i in range(n):
+        valid = idx_a[i] >= 0
+        ia = idx_a[i][valid]
+        sa = sc_a[i][valid]
+        if len(ia) == 0:
+            continue
+        max_s = float(sa.max())
+        tau = 0.8 if abs(max_s) >= 100_000.0 else 4.5
+        shifted = np.clip((sa - max_s) / tau, -60.0, 0.0)
+        exps = np.exp(shifted)
+        s_exp = float(exps.sum())
+        if s_exp <= 0.0:
+            continue
+        probs = (exps / s_exp).astype(np.float32)
+        pi_arr[i, ia] = probs
+        # 确保合法动作掩码严格覆盖教师动作
+        mk[i, ia] = True
+        keep.append(i)
+
+    k_arr = np.array(keep, dtype=np.int64)
+    return {
+        "x": st[k_arr],
+        "mask": mk[k_arr],
+        "pi": pi_arr[k_arr],
+    }
+
+
 def train_epoch(net: JunqiNet, buffer: StratifiedReplayBuffer,
                 optimizer: torch.optim.Optimizer,
                 batch_size: int = 128, steps_per_epoch: int = 50,
@@ -1863,7 +1929,9 @@ def train_epoch(net: JunqiNet, buffer: StratifiedReplayBuffer,
                 p1_train_data: Optional[dict] = None,
                 p1_val_mix: float = 0.5,
                 spatial_l2_weight: float = 0.45,
-                value_kl_weight: float = 0.30) -> Tuple[float, float, float, float]:
+                value_kl_weight: float = 0.30,
+                blunder_policy_data: Optional[dict] = None,
+                blunder_policy_mix: float = 0.0) -> Tuple[float, float, float, float]:
     """从分层回放池中执行一个 Epoch 的联合优化。
     P3 手术 1 & 2 增强：
     1. 支持 `anchor_net` 策略信任域护栏 `policy_kl_weight * KL(anchor || student)`，防止初期冲淡蒸馏战术；
@@ -1877,6 +1945,7 @@ def train_epoch(net: JunqiNet, buffer: StratifiedReplayBuffer,
     total_loss, total_p_loss, total_v_loss, total_aux_loss = 0.0, 0.0, 0.0, 0.0
     actual_steps = 0
     p1_len = len(p1_train_data["y"]) if (p1_train_data and len(p1_train_data.get("y", ())) > 0) else 0
+    bp_len = len(blunder_policy_data["x"]) if (blunder_policy_data and len(blunder_policy_data.get("x", ())) > 0) else 0
 
     for _ in range(steps_per_epoch):
         p_batch = buffer.sample_policy_batch(batch_size)
@@ -1884,10 +1953,22 @@ def train_epoch(net: JunqiNet, buffer: StratifiedReplayBuffer,
         if not p_batch or (not v_batch and p1_len == 0):
             break
 
-        # 1. Policy Forward + 可选蒸馏基座 KL 信任域护栏
-        p_states = torch.from_numpy(np.stack([item[0] for item in p_batch])).float().to(device)
-        p_masks = torch.from_numpy(np.stack([item[1] for item in p_batch])).bool().to(device)
-        p_targets = torch.from_numpy(np.stack([item[2] for item in p_batch])).float().to(device)
+        # 1. Policy Forward（融合自博弈改进策略 + 可选反事实深搜错题库重锚 + KL 信任域护栏）
+        if bp_len > 0 and blunder_policy_mix > 0.0:
+            n_bp = max(1, int(round(batch_size * min(0.50, float(blunder_policy_mix)))))
+            n_sp_p = max(1, batch_size - n_bp)
+            sp_p_sub = p_batch[:n_sp_p]
+            bp_idx = np.random.randint(0, bp_len, size=n_bp)
+            ps_np = np.concatenate([np.stack([item[0] for item in sp_p_sub]), blunder_policy_data["x"][bp_idx]], axis=0)
+            pm_np = np.concatenate([np.stack([item[1] for item in sp_p_sub]), blunder_policy_data["mask"][bp_idx]], axis=0)
+            pt_np = np.concatenate([np.stack([item[2] for item in sp_p_sub]), blunder_policy_data["pi"][bp_idx]], axis=0)
+            p_states = torch.from_numpy(ps_np).float().to(device)
+            p_masks = torch.from_numpy(pm_np).bool().to(device)
+            p_targets = torch.from_numpy(pt_np).float().to(device)
+        else:
+            p_states = torch.from_numpy(np.stack([item[0] for item in p_batch])).float().to(device)
+            p_masks = torch.from_numpy(np.stack([item[1] for item in p_batch])).bool().to(device)
+            p_targets = torch.from_numpy(np.stack([item[2] for item in p_batch])).float().to(device)
 
         optimizer.zero_grad()
         p_logits, _ = net(p_states, legal_mask=p_masks)
@@ -1999,7 +2080,9 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
                  draw_policy_max_quiet: int = DRAW_POLICY_MAX_QUIET,
                  asym_prob: float = 0.0,
                  early_dead_draw: bool = True,
-                 use_gumbel: bool = False) -> JunqiNet:
+                 use_gumbel: bool = False,
+                 blunder_anchor_npz: Optional[str] = None,
+                 blunder_policy_mix: float = 0.22) -> JunqiNet:
     """深度强化学习自对弈训练主闭环（V2.3 + S0/S1/S2 整改）。
 
     candidate/best 分离（§3.1.3）：net 是持续训练的候选模型，门控失败不回滚；
@@ -2191,6 +2274,18 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
     except Exception:
         p1_tr_cache = None
 
+    blunder_p_cache: Optional[dict] = None
+    if blunder_anchor_npz and os.path.isfile(blunder_anchor_npz) and blunder_policy_mix > 0.0:
+        try:
+            blunder_p_cache = load_blunder_policy_anchors(
+                blunder_anchor_npz, in_channels=int(getattr(net, "in_channels", NUM_CHANNELS))
+            )
+            print(f"已挂载 Policy 反事实错题重锚池: {blunder_anchor_npz} "
+                  f"(N={len(blunder_p_cache['x']):,}, mix={blunder_policy_mix:.2f})", flush=True)
+        except Exception as exc:
+            print(f"⚠️ 加载错题重锚池失败 ({exc})，降级为纯自博弈 Policy", flush=True)
+            blunder_p_cache = None
+
     pool_models: List[str] = [best_path]
     if os.path.isdir(pool_dir):
         snaps = sorted(
@@ -2363,6 +2458,8 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
             policy_kl_weight=policy_kl_weight,
             p1_train_data=p1_tr_cache,
             p1_val_mix=0.50,
+            blunder_policy_data=blunder_p_cache,
+            blunder_policy_mix=blunder_policy_mix,
         )
         print(f"优化完成 | 总 Loss: {loss:.4f} (Policy: {p_loss:.4f}, Value: {v_loss:.4f}, Aux: {aux_loss:.4f})", flush=True)
 

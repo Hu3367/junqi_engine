@@ -17,7 +17,7 @@ import torch.nn.functional as F
 
 from .encoder import (ACTION_SPACE_SIZE, NUM_CHANNELS, action_to_index,
                     encode_state, encode_state_np, legal_action_mask)
-from .rules import COLS, NEIGHBORS, ROWS, is_rail
+from .rules import COLS, NEIGHBORS, PLAY_POSITIONS, ROWS, is_rail
 from .state import Action, GameState, _engineer_flights, _rail_slides
 
 
@@ -220,11 +220,129 @@ def state_scalars(x: torch.Tensor, normalize: bool = True) -> torch.Tensor:
     return (out - mu) / sd
 
 
+CARD_SCALAR_DIM = 28
+_COMP_COUNTS = (1.0, 1.0, 2.0, 2.0, 2.0, 2.0, 3.0, 3.0, 3.0, 2.0, 3.0, 1.0)
+_CARD_DIFF_IDXS = (0, 1, 2, 3, 4, 5, 6, 8, 9, 10)
+
+
+def card_counting_scalars(x: torch.Tensor) -> torch.Tensor:
+    """V5 精确公共记牌与限步耦合标量特征提取器 (`[B, 28]`，纯公共信息，零暗子泄漏)。
+
+    直接从 62ch 输入张量的明子平面 (`ch0..23`) 与未翻暗子剩余比平面 (`ch38..61`)
+    精确还原双方全兵种存活比例 (`alive = revealed + unflipped`)、司令制空权/无敌态、
+    挖雷拔旗解锁条件、暗池敌我归属偏度与 70 步限步二次危险度。
+    所有分量严格有界于 `[-1.0, 1.0]`，批次大小无关（单样本 MCTS 零统计漂移）。
+    """
+    b, c, _h, _w = x.shape
+    if c < 62:
+        return torch.zeros((b, CARD_SCALAR_DIM), dtype=x.dtype, device=x.device)
+
+    comp = x.new_tensor(_COMP_COUNTS).unsqueeze(0)  # [1, 12]
+    my_rev_ratio = x[:, 0:12].sum(dim=(-2, -1)) / comp
+    opp_rev_ratio = x[:, 12:24].sum(dim=(-2, -1)) / comp
+
+    # 世界模式下 ch35 == 1.0 时暗子已并入明子通道，ch38..61 为 0.0，公式同样精确成立
+    my_hid_ratio = x[:, 38:50, 0, 0]
+    opp_hid_ratio = x[:, 50:62, 0, 0]
+
+    my_alive = (my_rev_ratio + my_hid_ratio).clamp(0.0, 1.0)
+    opp_alive = (opp_rev_ratio + opp_hid_ratio).clamp(0.0, 1.0)
+
+    # 1. 10 维主力/特种兵存活净优差 [-1, 1]: SI, JUN, SHI, LV, TUAN, YING, LIAN, GONG, ZHA, LEI
+    diff_10 = my_alive[:, _CARD_DIFF_IDXS] - opp_alive[:, _CARD_DIFF_IDXS]
+
+    # 2. 6 维核心决胜兵种绝对存活率 [0, 1]: 双方 SI, GONG, ZHA
+    my_si, opp_si = my_alive[:, 0], opp_alive[:, 0]
+    my_gong, opp_gong = my_alive[:, 8], opp_alive[:, 8]
+    my_zha, opp_zha = my_alive[:, 9], opp_alive[:, 9]
+
+    # 3. 4 维制空权与无敌司令非线性交互 [0, 1]（对齐 NNUE v2 核心高阶信号）
+    my_uncontested_si = my_si * (1.0 - opp_si)
+    opp_uncontested_si = opp_si * (1.0 - my_si)
+    my_invincible_si = my_uncontested_si * (1.0 - opp_zha)
+    opp_invincible_si = opp_uncontested_si * (1.0 - my_zha)
+
+    # 4. 4 维拔旗解锁门控与暗子池归属/核雷浓度 [-1, 1]
+    opp_mines_cleared = (opp_alive[:, 10] < 0.05).to(x.dtype) * (my_gong > 0.05).to(x.dtype)
+    my_mines_cleared = (my_alive[:, 10] < 0.05).to(x.dtype) * (opp_gong > 0.05).to(x.dtype)
+    my_hid_cnt = (my_hid_ratio * comp).sum(dim=1)
+    opp_hid_cnt = (opp_hid_ratio * comp).sum(dim=1)
+    tot_hid = my_hid_cnt + opp_hid_cnt + 1.0
+    hid_owner_skew = (my_hid_cnt - opp_hid_cnt) / tot_hid
+    opp_hid_nuke_density = ((opp_hid_ratio[:, 9] * 2.0 + opp_hid_ratio[:, 0]) / tot_hid).clamp(0.0, 1.0)
+
+    # 5. 4 维行营净占领与 70 步限步二次紧迫交互 [-1, 1]
+    camp_mask = (x[:, 29] > 0.75).to(x.dtype)
+    camp_diff = (((x[:, 0:12].sum(dim=1) - x[:, 12:24].sum(dim=1)) * camp_mask).sum(dim=(-2, -1)) / 5.0).clamp(-1.0, 1.0)
+    q_lin = x[:, 31, 0, 0].clamp(0.0, 1.0)
+    q_quad = ((q_lin - 0.55).clamp(min=0.0) / 0.45) ** 2
+    q_x_adv = q_quad * x[:, 25, 0, 0].clamp(-1.0, 1.0)
+
+    extra_18 = torch.stack([
+        my_si, opp_si, my_gong, opp_gong, my_zha, opp_zha,
+        my_uncontested_si, opp_uncontested_si, my_invincible_si, opp_invincible_si,
+        opp_mines_cleared, my_mines_cleared, hid_owner_skew, opp_hid_nuke_density,
+        camp_diff, q_lin, q_quad, q_x_adv,
+    ], dim=1)
+    return torch.cat([diff_10, extra_18], dim=1)
+
+
+class BilinearPointerPolicyHead(nn.Module):
+    """V5 关系型双线性起终点指针策略头 (`~21K` 参数解耦替代坐标死记硬背)。
+
+    将 `60` 个格点 Token 分别映射为起点 Query `Q_frm`、终点 Key `K_to` 与翻牌分，
+    融合 5 维静态铁道/公路几何连通偏置，直接跨全盘共享战术关系规律。
+    通过零初始化门控标量 `ptr_gate = 0` 实现从 V4.x 热启动时第 0 步严格零扰动等价，
+    且第 1 步反向传播即刻产生非零门控梯度并打通全链路。
+    """
+
+    def __init__(self, channels: int = 128, d_ptr: int = 64):
+        super().__init__()
+        self.channels = int(channels)
+        self.d_ptr = int(d_ptr)
+        self.scale = self.d_ptr ** -0.5
+
+        self.norm = nn.LayerNorm(self.channels)
+        self.q_proj = nn.Linear(self.channels, self.d_ptr, bias=True)
+        self.k_proj = nn.Linear(self.channels, self.d_ptr, bias=True)
+        self.flip_mlp = nn.Sequential(
+            nn.Linear(self.channels, 32),
+            nn.GELU(),
+            nn.Linear(32, 1),
+        )
+        self.topo_proj = nn.Linear(RAIL_TOPO_DIM, 1, bias=False)
+        self.ptr_gate = nn.Parameter(torch.zeros(1))
+
+        play_flat = torch.tensor([r * COLS + c for r, c in PLAY_POSITIONS], dtype=torch.long)
+        self.register_buffer("play_flat_idx", play_flat, persistent=False)
+        self.register_buffer("topo_feats", build_rail_topology_tensor().clone(), persistent=False)
+
+    def forward(self, feat: torch.Tensor) -> torch.Tensor:
+        b, _c, h, w = feat.shape
+        n = h * w
+        tokens = self.norm(feat.flatten(2).transpose(1, 2))  # [B, 60, C]
+
+        flip_all = self.flip_mlp(tokens).squeeze(-1)         # [B, 60]
+        flip_logits = flip_all.index_select(1, self.play_flat_idx)  # [B, 50]
+
+        q = self.q_proj(tokens)                              # [B, 60, d_ptr]
+        k = self.k_proj(tokens)                              # [B, 60, d_ptr]
+        pair_logits = torch.matmul(q, k.transpose(-2, -1)) * self.scale
+        if n == self.topo_feats.shape[0]:
+            geo_bias = self.topo_proj(self.topo_feats).squeeze(-1).unsqueeze(0)
+            pair_logits = pair_logits + geo_bias
+        move_logits = pair_logits.reshape(b, n * n)          # [B, 3600]
+
+        raw = torch.cat([flip_logits, move_logits], dim=1)   # [B, 3650]
+        return self.ptr_gate * raw
+
+
 class JunqiNet(nn.Module):
     def __init__(self, in_channels: int = NUM_CHANNELS, num_blocks: int = 6,
                  channels: int = 128, action_size: int = ACTION_SPACE_SIZE,
                  scalar_skip: bool = False, attn_blocks: int = 0,
-                 attn_heads: int = 4):
+                 attn_heads: int = 4, use_pointer_policy: bool = False,
+                 use_card_scalars: bool = False, ptr_dim: int = 64):
         super().__init__()
         self.in_channels = in_channels
         self.action_size = action_size
@@ -237,6 +355,9 @@ class JunqiNet(nn.Module):
         self.scalar_skip = bool(scalar_skip)
         self.attn_blocks = max(0, int(attn_blocks))
         self.attn_heads = int(attn_heads)
+        self.use_pointer_policy = bool(use_pointer_policy)
+        self.use_card_scalars = bool(use_card_scalars)
+        self.ptr_dim = int(ptr_dim)
 
         # 特征提取主干 (Backbone)
         self.in_conv = nn.Sequential(
@@ -304,6 +425,21 @@ class JunqiNet(nn.Module):
                 nn.Linear(32, 3),
             )
 
+        # V5 双线性起终点指针策略残差头（默认关闭保持老检查点键集合 100% 不变；开启时 Step-0 零扰动）
+        if self.use_pointer_policy:
+            self.pointer_policy_head = BilinearPointerPolicyHead(channels=channels, d_ptr=self.ptr_dim)
+
+        # V5 精确公共记牌与限步耦合价值旁路（28 -> 64 -> 3，末层零初始化保证 Step-0 严格零扰动）
+        if self.use_card_scalars:
+            self.card_value_head = nn.Sequential(
+                nn.Linear(CARD_SCALAR_DIM, 64),
+                nn.GELU(),
+                nn.Linear(64, 3),
+            )
+            nn.init.zeros_(self.card_value_head[-1].weight)
+            nn.init.zeros_(self.card_value_head[-1].bias)
+            self.register_buffer("value_logit_adj", torch.zeros(3))
+
     def _align_channels(self, x: torch.Tensor) -> torch.Tensor:
         """输入通道数对齐（裁剪/补零），兼容旧版 36/31 通道模型。"""
         if x.shape[1] > self.in_channels:
@@ -339,6 +475,8 @@ class JunqiNet(nn.Module):
         feat = self._extract_features(x)
 
         logits = self.policy_head(feat)
+        if self.use_pointer_policy:
+            logits = logits + self.pointer_policy_head(feat)
         if legal_mask is not None:
             # 过滤非法走法
             inv_mask = ~legal_mask.bool()
@@ -347,6 +485,8 @@ class JunqiNet(nn.Module):
         value_logits = self.value_head(feat)
         if self.scalar_skip:
             value_logits = value_logits + self.value_scalar(state_scalars(x))
+        if self.use_card_scalars:
+            value_logits = value_logits + self.card_value_head(card_counting_scalars(x)) + self.value_logit_adj
         return logits, value_logits
 
     def forward_with_aux(self, x: torch.Tensor,
@@ -358,6 +498,8 @@ class JunqiNet(nn.Module):
         feat = self._extract_features(x)
 
         logits = self.policy_head(feat)
+        if self.use_pointer_policy:
+            logits = logits + self.pointer_policy_head(feat)
         if legal_mask is not None:
             inv_mask = ~legal_mask.bool()
             logits = logits.masked_fill(inv_mask, -1e9)
@@ -365,6 +507,8 @@ class JunqiNet(nn.Module):
         value_logits = self.value_head(feat)
         if self.scalar_skip:
             value_logits = value_logits + self.value_scalar(state_scalars(x))
+        if self.use_card_scalars:
+            value_logits = value_logits + self.card_value_head(card_counting_scalars(x)) + self.value_logit_adj
         aux = self.aux_head(feat).squeeze(-1)
         return logits, value_logits, aux
 
@@ -380,7 +524,9 @@ class JunqiNet(nn.Module):
                 and self.policy_head.training == mode
                 and self.value_head.training == mode
                 and self.aux_head.training == mode
-                and (len(self.attn_layers) == 0 or self.attn_layers[0].training == mode)):
+                and (len(self.attn_layers) == 0 or self.attn_layers[0].training == mode)
+                and (not self.use_pointer_policy or self.pointer_policy_head.training == mode)
+                and (not self.use_card_scalars or self.card_value_head.training == mode)):
             return self
         return super().train(mode)
 
@@ -558,6 +704,11 @@ class JunqiNet(nn.Module):
         if self.attn_blocks > 0:
             payload["attn_blocks"] = self.attn_blocks
             payload["attn_heads"] = self.attn_heads
+        if self.use_pointer_policy:
+            payload["use_pointer_policy"] = True
+            payload["ptr_dim"] = self.ptr_dim
+        if self.use_card_scalars:
+            payload["use_card_scalars"] = True
         torch.save(payload, path)
 
     # ------------------------------------------------- 权重读取与就地载入
@@ -630,6 +781,9 @@ class JunqiNet(nn.Module):
         inferred_in = None
         inferred_attn = None
         inferred_heads = 4
+        use_ptr = False
+        use_card = False
+        ptr_dim = 64
         if isinstance(obj, dict) and "model_state" in obj:
             b = obj.get("num_blocks", num_blocks)
             c = obj.get("channels", channels)
@@ -637,6 +791,9 @@ class JunqiNet(nn.Module):
             inferred_attn = obj.get("attn_blocks")
             inferred_heads = int(obj.get("attn_heads", 4))
             scalar_skip = bool(obj.get("scalar_skip", False))
+            use_ptr = bool(obj.get("use_pointer_policy", False))
+            use_card = bool(obj.get("use_card_scalars", False))
+            ptr_dim = int(obj.get("ptr_dim", 64))
             sd = obj["model_state"]
         elif isinstance(obj, dict) and isinstance(obj.get("net"), dict):
             # 完整训练检查点（save_checkpoint 产物）
@@ -646,6 +803,9 @@ class JunqiNet(nn.Module):
             inferred_attn = obj.get("attn_blocks")
             inferred_heads = int(obj.get("attn_heads", 4))
             scalar_skip = bool(obj.get("scalar_skip", False))
+            use_ptr = bool(obj.get("use_pointer_policy", False))
+            use_card = bool(obj.get("use_card_scalars", False))
+            ptr_dim = int(obj.get("ptr_dim", 64))
             sd = obj["net"]
         elif isinstance(obj, dict):
             # 裸 state_dict：从首层卷积与键名推断输入通道与标量旁路
@@ -658,6 +818,13 @@ class JunqiNet(nn.Module):
             net.to(device)
             net.eval()
             return net
+
+        if not use_ptr and isinstance(sd, dict):
+            use_ptr = any(str(k).startswith("pointer_policy_head.") for k in sd)
+        if not use_card and isinstance(sd, dict):
+            use_card = any(str(k).startswith("card_value_head.") for k in sd)
+        if use_ptr and "pointer_policy_head.q_proj.weight" in sd:
+            ptr_dim = int(sd["pointer_policy_head.q_proj.weight"].shape[0])
 
         if in_channels is not None:
             eff_in = int(in_channels)
@@ -686,7 +853,8 @@ class JunqiNet(nn.Module):
 
         net = cls(in_channels=eff_in, num_blocks=b, channels=c,
                   scalar_skip=scalar_skip, attn_blocks=eff_attn,
-                  attn_heads=inferred_heads)
+                  attn_heads=inferred_heads, use_pointer_policy=use_ptr,
+                  use_card_scalars=use_card, ptr_dim=ptr_dim)
         adapted = cls.adapt_state_dict(sd, eff_in)
         res = net.load_state_dict(adapted, strict=False)
         # 兜底告警：若绝大多数权重都没载入，说明给错了文件（例如把检查点/日志
