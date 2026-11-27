@@ -402,7 +402,7 @@ class NNAgent:
     def __init__(self, model_path: str | None = None, net=None,
                  simulations: int = 100, c_puct: float = 0.6,
                  device: str | None = None, seed: int | None = None,
-                 batch_size: int = 1):
+                 batch_size: int = 1, use_gumbel: bool = False):
         import torch
         from .net import JunqiNet
         from .mcts import MCTS
@@ -424,12 +424,16 @@ class NNAgent:
                 batch_size = min(8, simulations)
         elif model_path and os.path.exists(model_path):
             self.net = load_net_cached(model_path, device)
+            if batch_size <= 1 and simulations >= 16 and str(device).startswith("cuda"):
+                batch_size = min(8, simulations)
         else:
             self.net = JunqiNet().to(device)
             self.net.eval()
 
+        self.use_gumbel = bool(use_gumbel)
         self.mcts = MCTS(self.net, simulations=simulations, c_puct=c_puct,
-                         device=device, batch_size=batch_size)
+                         device=device, batch_size=batch_size,
+                         use_gumbel=self.use_gumbel)
 
     def choose_actions(self, state: GameState, topn: int = 1,
                        avoid: set | None = None,
@@ -487,8 +491,11 @@ def default_play_model_path() -> str:
 
 
 def default_v3_model_path() -> str:
-    """选择推荐的 V3 (62ch 12×128) 树搜索与 P4 强混合推理模型权重（原历史权重保留不动）。"""
+    """选择推荐的 V4/V3 (62ch 12×128 + RailGlobalAttn) 树搜索与 P4 强混合推理模型权重（原历史权重保留不动）。"""
     for cand in (
+        "models/v4_2_62ch_rail_attn.pt",
+        "models/v4_1_62ch_rail_attn.pt",
+        "models/v4_0_62ch_rail_attn.pt",
         "models/v3_2_62ch_breakout_best.pt",
         "models/v3_1_62ch_micro_best.pt",
         "models/v3_62ch_selfplay_best.pt",

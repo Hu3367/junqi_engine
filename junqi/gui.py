@@ -165,6 +165,23 @@ def evaluate_ai_proactive_endgame(ply: int, quiet: int,
     return "none", new_streak
 
 
+def resolve_gui_expert_weights(
+    base_weights: EvalWeights | None = None,
+    nnue_path: str | None = None,
+    default_nnue_weight: float = 0.40,
+) -> EvalWeights:
+    """为 GUI 专家搜索/P4混合引擎注入最优嵌入式 .jnnue 权重；若权重文件缺失则优雅降级为 0.0。"""
+    from .nnue import ensure_default_nnue_loaded, load_global_nnue_dual
+
+    eff_w = EvalWeights.from_dict(base_weights.to_dict()) if base_weights is not None else EvalWeights()
+    if nnue_path is not None:
+        ok = bool(os.path.isfile(nnue_path) and load_global_nnue_dual(nnue_path))
+    else:
+        ok = bool(ensure_default_nnue_loaded())
+    eff_w.nnue_weight = float(default_nnue_weight) if ok else 0.0
+    return eff_w
+
+
 class GuiApp:
     def __init__(self, root: tk.Tk, interactive_prompts: bool = True):
         self.root = root
@@ -692,14 +709,17 @@ class GuiApp:
 
         agent = cache.get(engine_type)
         if engine_type == "expert":
+            exp_w = resolve_gui_expert_weights(self.weights)
             if agent is None:
                 agent = ExpertAgent(
                     SearchConfig(depth=max_d, time_limit_ms=budget_ms, qsearch_depth=qdepth),
-                    weights=self.weights, seed=seed
+                    weights=exp_w, seed=seed
                 )
                 cache[engine_type] = agent
             else:
                 agent.cfg = SearchConfig(depth=max_d, time_limit_ms=budget_ms, qsearch_depth=qdepth)
+                agent.weights = exp_w
+                agent.engine.w = exp_w
                 agent.engine.qsearch_depth = qdepth
         elif engine_type == "hybrid":
             # 混合引擎每个候选分别深搜，顶层深度映射为 3 / 5 / 7 / 10 + 共享时间预算
@@ -717,11 +737,12 @@ class GuiApp:
         elif engine_type == "p4_hybrid":
             p4_depth = {1: 3, 2: 5, 3: 7, 4: 10}.get(diff_level, 5)
             p4_mp = default_v3_model_path()
+            p4_w = resolve_gui_expert_weights(self.weights)
             if agent is None:
                 agent = HybridDecisionEngine(
                     model_path=p4_mp, k_worlds=k_worlds, candidate_k=12,
                     tactical_depth=p4_depth, time_limit_ms=budget_ms,
-                    weights=self.weights, seed=seed
+                    weights=p4_w, seed=seed
                 )
                 agent.set_shared_tree_bank(self._get_shared_mcts_bank())
                 cache[engine_type] = agent
@@ -729,6 +750,8 @@ class GuiApp:
                 agent.k_worlds = k_worlds
                 agent.tactical_depth = p4_depth
                 agent.time_limit_ms = budget_ms
+                agent.weights = p4_w
+                agent.engine.w = p4_w
                 agent.engine.qsearch_depth = qdepth
                 agent.set_shared_tree_bank(self._get_shared_mcts_bank())
         elif engine_type == "apk":
@@ -1027,6 +1050,12 @@ class GuiApp:
     def ai_move(self):
         if self.busy or self.state.is_terminal():
             return
+        if not self.state.legal_actions():
+            self.state.winner = 1 - self.state.turn
+            self.state.win_reason = "immobilized"
+            self.refresh()
+            self.save_record()
+            return
         self._stop_background_ponder()
         self.busy = True
         self.gen = getattr(self, "gen", 0)
@@ -1141,6 +1170,10 @@ class GuiApp:
                 if act is not None:
                     self.do_action(act, ai_meta=ai_meta)
                 else:
+                    if not self.state.is_terminal() and not self.state.legal_actions():
+                        self.state.winner = 1 - self.state.turn
+                        self.state.win_reason = "immobilized"
+                        self.save_record()
                     self.refresh()
             elif kind == "hint":
                 if payload:

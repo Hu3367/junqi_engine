@@ -135,6 +135,7 @@ class TestCampTopologyFuzz(unittest.TestCase):
         不受弃营式硬惩罚压制（旧契约的 ±15 固定加减分已废除）。"""
         board = {
             (7, 3): Piece("r", Rank.GONG, revealed=True),
+            (8, 3): Piece("r", Rank.LIAN, revealed=True),  # 营外友军待补位接管（有战术目的的腾笼调动）
             (5, 2): Piece("b", Rank.PAI, revealed=False),
         }
         st = GameState(board=board, dead=[], seat_color={0: "r", 1: "b"}, turn=0,

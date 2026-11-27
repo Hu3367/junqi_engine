@@ -198,7 +198,11 @@ class HybridDecisionEngine:
 
         from .ai import default_play_model_path, load_net_cached
         resolved_path = model_path if model_path is not None else default_play_model_path()
-        if resolved_path and os.path.exists(resolved_path):
+        if resolved_path and str(resolved_path).startswith("__gpu_slot_") and str(resolved_path).endswith("__"):
+            from .gpu_infer_server import RemoteJunqiNet
+            slot_id = int(str(resolved_path)[len("__gpu_slot_"):-2])
+            self.net = RemoteJunqiNet(slot_id=slot_id)
+        elif resolved_path and os.path.exists(resolved_path):
             # P4：走缓存加载（评测/门控每局重建策略时避免重复反序列化权重）
             self.net = load_net_cached(resolved_path, device)
         else:
@@ -218,9 +222,21 @@ class HybridDecisionEngine:
     def _infer_public(self, state: GameState, acts: List[Action],
                       history_counts: Optional[dict] = None) -> Tuple[Dict[Action, float], Tuple[float, float, float, float]]:
         """纯公共状态（world=None）单次双头前向推理：返回 (policy_probs, (win, draw, loss, scalar_val))。"""
+        if hasattr(self.net, "slot_id"):
+            pol_map, scalar_val = self.net.predict_state(
+                state, seat=state.turn, world=None, history_counts=history_counts, acts=acts
+            )
+            sv = float(scalar_val)
+            mean_win = max(0.0, sv)
+            mean_loss = max(0.0, -sv)
+            mean_draw = max(0.0, 1.0 - mean_win - mean_loss)
+            self.last_root_wdl = (mean_win, mean_draw, mean_loss)
+            return dict(pol_map), (mean_win, mean_draw, mean_loss, sv)
+
+        in_ch = int(getattr(self.net, "in_channels", 38))
         mask_np = legal_action_mask(state)
         public_tensor = encode_state_np(state, seat=state.turn, world=None,
-                                        history_counts=history_counts)
+                                        history_counts=history_counts, in_channels=in_ch)
         public_t = torch.from_numpy(public_tensor).unsqueeze(0).float().to(self.device)
         public_mask_t = torch.from_numpy(mask_np).unsqueeze(0).bool().to(self.device)
 
@@ -421,15 +437,20 @@ class HybridDecisionEngine:
         from .rules import other
 
         in_ch = int(getattr(self.net, "in_channels", 38))
+        is_remote = hasattr(self.net, "slot_id")
         arrs: List[np.ndarray] = []
+        remote_states: List[GameState] = []
         move_slots: List[Tuple[Action, int]] = []
         flip_slots: List[Tuple[Action, List[Tuple[int, float]]]] = []
 
         for a, nxt in nxt_cache.items():
             if nxt.is_terminal():
                 continue
-            move_slots.append((a, len(arrs)))
-            arrs.append(encode_state_np(nxt, seat=nxt.turn, world=None, in_channels=in_ch))
+            move_slots.append((a, len(remote_states) if is_remote else len(arrs)))
+            if is_remote:
+                remote_states.append(nxt)
+            else:
+                arrs.append(encode_state_np(nxt, seat=nxt.turn, world=None, in_channels=in_ch))
 
         if flip_cands:
             rem = state.remaining_types()
@@ -453,30 +474,46 @@ class HybridDecisionEngine:
                             first_flip_done=ffd, ply=state.ply + 1, winner=state.winner,
                             win_reason=state.win_reason, cfg=state.cfg, quiet=state.quiet + 1,
                         )
-                        sub_indices.append((len(arrs), float(cnt) / float(top_cnt_sum)))
-                        arrs.append(encode_state_np(ch, seat=ch.turn, world=None, in_channels=in_ch))
+                        cur_idx = len(remote_states) if is_remote else len(arrs)
+                        sub_indices.append((cur_idx, float(cnt) / float(top_cnt_sum)))
+                        if is_remote:
+                            remote_states.append(ch)
+                        else:
+                            arrs.append(encode_state_np(ch, seat=ch.turn, world=None, in_channels=in_ch))
                     if sub_indices:
                         flip_slots.append((fa, sub_indices))
 
-        if len(move_slots) + len(flip_slots) < 2 or not arrs:
+        if len(move_slots) + len(flip_slots) < 2 or (not remote_states if is_remote else not arrs):
             return {}
 
-        self.net.eval()
-        batch_t = torch.from_numpy(np.stack(arrs)).float().to(self.device)
-        _, val_out = self.net.forward(batch_t)
-        if val_out.shape[-1] == 3:
-            vp = F.softmax(val_out, dim=-1).cpu().numpy()
-            # 后继态以对手 ch.turn 为行棋方：vp[:,2]=P(对手负)=我胜，vp[:,0]=P(对手胜)=我负，vp[:,1]=P(和)
-            my_u = (vp[:, 2] - vp[:, 0]) - float(eff_contempt) * vp[:, 1]
-            my_w_arr = vp[:, 2]
-            my_d_arr = vp[:, 1]
-            my_l_arr = vp[:, 0]
-        else:
-            opp_v = val_out.squeeze(-1).cpu().numpy()
-            my_u = -opp_v
+        if is_remote:
+            # 远端单卡集中微批：d_off = +eff_contempt 使得 -(opp_v + eff_contempt * p_draw) == my_u
+            r_items = [
+                (st_c, st_c.turn, None, None, None, float(eff_contempt))
+                for st_c in remote_states
+            ]
+            r_outs = self.net.predict_batch(r_items, device=self.device)
+            my_u = np.array([-float(v_out) for _pol, v_out in r_outs], dtype=np.float32)
             my_w_arr = np.maximum(0.0, my_u)
             my_l_arr = np.maximum(0.0, -my_u)
             my_d_arr = np.maximum(0.0, 1.0 - my_w_arr - my_l_arr)
+        else:
+            self.net.eval()
+            batch_t = torch.from_numpy(np.stack(arrs)).float().to(self.device)
+            _, val_out = self.net.forward(batch_t)
+            if val_out.shape[-1] == 3:
+                vp = F.softmax(val_out, dim=-1).cpu().numpy()
+                # 后继态以对手 ch.turn 为行棋方：vp[:,2]=P(对手负)=我胜，vp[:,0]=P(对手胜)=我负，vp[:,1]=P(和)
+                my_u = (vp[:, 2] - vp[:, 0]) - float(eff_contempt) * vp[:, 1]
+                my_w_arr = vp[:, 2]
+                my_d_arr = vp[:, 1]
+                my_l_arr = vp[:, 0]
+            else:
+                opp_v = val_out.squeeze(-1).cpu().numpy()
+                my_u = -opp_v
+                my_w_arr = np.maximum(0.0, my_u)
+                my_l_arr = np.maximum(0.0, -my_u)
+                my_d_arr = np.maximum(0.0, 1.0 - my_w_arr - my_l_arr)
 
         raw_map: Dict[Action, float] = {}
         wdl_map: Dict[Action, Tuple[float, float, float]] = {}
@@ -726,6 +763,9 @@ class HybridDecisionEngine:
         if cs is not None:
             cs.reset_stats()
             cs.stopped = False
+            if hasattr(cs, "use_lmr"):
+                eff_lmr = (self.time_limit_ms > 0) if self.engine.use_lmr is None else bool(self.engine.use_lmr)
+                cs.use_lmr = eff_lmr
             root_blob = encode_state_blob(state)
             cs.set_root_blob(root_blob)
 
@@ -765,6 +805,8 @@ class HybridDecisionEngine:
                 max_d = max(base_d, 4)
         elif cs is not None and base_d >= 3 and self.time_limit_ms >= 350 and 1 <= rem_hidden <= 4 and len(ordered_cands) <= 14:
             max_d = max(base_d, 4)
+        if cs is not None and base_d >= 3 and self.time_limit_ms >= 350:
+            max_d = max(max_d, 7 if self.time_limit_ms >= 1000 else 5)
 
         use_cpp_batch_root = (
             cs is not None
@@ -778,8 +820,16 @@ class HybridDecisionEngine:
         val_map: Dict[Action, float] = {}
         exact_mask: Dict[Action, bool] = {}
         self.last_completed_depth = 0
+        prev_layer_sec = 0.0
         try:
             for d in range(start_d, max_d + 1):
+                if self.time_limit_ms > 0 and d > base_d and math.isfinite(self.engine.deadline):
+                    rem_tac_sec = self.engine.deadline - time.perf_counter()
+                    if rem_tac_sec <= 0.015:
+                        break
+                    if prev_layer_sec > 0.0 and rem_tac_sec < prev_layer_sec * 1.15 and rem_hidden > 0:
+                        break
+                layer_t0 = time.perf_counter()
                 if self.time_limit_ms == 0 and d > base_d and not bonus_deadline_set:
                     bonus_deadline_set = True
                     bonus_ms = 55.0
@@ -945,6 +995,7 @@ class HybridDecisionEngine:
                         val_map.update(layer_vals)
                         exact_mask.update(layer_exact)
                     self.last_completed_depth = d
+                    prev_layer_sec = time.perf_counter() - layer_t0
                     if layer_totals and d < max_d:
                         ordered_cands.sort(key=lambda act: (1 if layer_exact.get(act) else 0, layer_totals.get(act, -math.inf)), reverse=True)
                     # 已搜到明确必胜杀棋（迭代加深首次见杀即最短杀），立即早停省时

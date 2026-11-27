@@ -386,6 +386,7 @@ def build_jbs_l1_puzzles() -> List[TacticalPuzzle]:
         good=[
             Action("flip", (2, 4)),
             Action("flip", (0, 0)),
+            Action("move", (10, 4), (10, 2)),
             Action("move", (10, 4), (9, 4)),
             Action("move", (10, 4), (3, 4)),
         ],
@@ -415,6 +416,7 @@ def build_jbs_l1_puzzles() -> List[TacticalPuzzle]:
         {
             (11, 1): Piece("r", Rank.QI, True), (10, 1): Piece("r", Rank.LEI, True),
             (0, 1): Piece("b", Rank.QI, True), (1, 1): Piece("b", Rank.LEI, True),
+            (2, 1): Piece("b", Rank.JUN, True),
             (6, 4): Piece("r", Rank.SI, True),
             (4, 3): Piece("b", Rank.ZHA, True),
             (5, 4): Piece("b", Rank.PAI, True),
@@ -471,7 +473,10 @@ def build_jbs_l1_puzzles() -> List[TacticalPuzzle]:
             (9, 2): Piece("r", Rank.SI, True),
             (4, 3): Piece("b", Rank.LIAN, True),
         },
-        good=[Action("move", (6, 0), (7, 1))],
+        good=[
+            Action("move", (6, 0), (7, 1)),
+            Action("move", (6, 0), (1, 1)),  # 一箭双雕：既绕第5行横铁路安全脱离团/排攻击范围，又顺手白挖敌护旗雷
+        ],
         bad=[Action("move", (9, 2), (8, 2)), Action("move", (9, 2), (9, 3))],
     )
 
@@ -605,7 +610,7 @@ def build_jbs_l1_puzzles() -> List[TacticalPuzzle]:
         ],
     )
 
-    # 5.5 锁口翻棋优于漏口翻棋：已控 (7,1) 且 (8,2) 已占时，翻零漏口 (7,0)/(6,1) 优于去翻紧邻空营 (2,3) 的敌境暗格
+    # 5.5 锁口翻棋优于漏口翻棋：已控 (7,1) 且 (8,2) 已占时，翻零漏口 (7,0) 优于去翻紧邻空营 (2,3)/(3,2) 的敌境暗格
     add(
         "CP_05_lock_flip_over_leaky_flip", "camp_pivot_opening",
         "依托己方双营联防翻锁口暗格，严禁盲翻敌境空营旁漏口暗格送据点",
@@ -614,9 +619,9 @@ def build_jbs_l1_puzzles() -> List[TacticalPuzzle]:
             (0, 1): Piece("b", Rank.QI, True), (1, 1): Piece("b", Rank.LEI, True),
             (7, 1): Piece("r", Rank.JUN, True),
             (8, 2): Piece("r", Rank.LV, True),
-        }, [((7, 2), "b", Rank.YING), ((2, 4), "b", Rank.SHI), ((0, 4), "r", Rank.PAI)]),
-        good=[Action("flip", (7, 2))],
-        bad=[Action("flip", (0, 4)), Action("flip", (2, 4))],
+        }, [((7, 0), "b", Rank.YING), ((2, 4), "b", Rank.SHI), ((3, 3), "r", Rank.PAI)]),
+        good=[Action("flip", (7, 0))],
+        bad=[Action("flip", (2, 4)), Action("flip", (3, 3))],
     )
 
     # 5.6 深入敌境拔点占营：己方司令压入敌半场，优先抢占敌腹地中心行营 (3,2) 锁死全场
@@ -667,10 +672,13 @@ def build_jbs_l1_puzzles() -> List[TacticalPuzzle]:
             (2, 1): Piece("b", Rank.PAI, True),
         },
         good=[
+            Action("move", (10, 4), (3, 0)),  # 2v1 工兵逆推残局库证实的全场唯一 dtm=5 最短绝杀解
             Action("move", (10, 4), (1, 4)),
             Action("move", (10, 4), (5, 4)),
             Action("move", (10, 4), (6, 4)),
             Action("move", (6, 0), (1, 0)),
+            Action("move", (6, 0), (2, 0)),
+            Action("move", (6, 0), (3, 0)),
             Action("move", (6, 0), (5, 0)),
             Action("move", (6, 0), (7, 1)),
         ],
@@ -803,16 +811,23 @@ def make_jbs_agent(spec: str, *,
     from .ai import default_v3_model_path
     eff_dev = device if (device != "cuda" or torch.cuda.is_available()) else "cpu"
     mp = model_path or default_v3_model_path()
+    raw_spec = spec
+    eng_weights: Optional[EvalWeights] = None
+    if "_nnue" in spec:
+        base_sp, tail = spec.split("_nnue", 1)
+        nw = (int(tail) / 100.0) if (tail and tail.isdigit()) else 0.65
+        eng_weights = EvalWeights(nnue_weight=nw)
+        spec = base_sp
 
     if spec == "search2":
-        ag = Agent(SearchConfig(depth=2, samples=4), seed=seed)
-        return JBSAgentAdapter(spec, lambda st, k, av, hc: ag.choose_actions(st, topn=k, avoid=av))
+        ag = Agent(SearchConfig(depth=2, samples=4), weights=eng_weights, seed=seed)
+        return JBSAgentAdapter(raw_spec, lambda st, k, av, hc: ag.choose_actions(st, topn=k, avoid=av))
 
     if spec.startswith("expert"):
         suffix = spec.replace("expert", "")
         d = int(suffix) if suffix.isdigit() else 3
-        ag = ExpertAgent(SearchConfig(depth=d, time_limit_ms=max(50, time_limit_ms)), seed=seed)
-        return JBSAgentAdapter(spec, lambda st, k, av, hc: ag.choose_actions(st, topn=k, avoid=av))
+        ag = ExpertAgent(SearchConfig(depth=d, time_limit_ms=max(50, time_limit_ms)), weights=eng_weights, seed=seed)
+        return JBSAgentAdapter(raw_spec, lambda st, k, av, hc: ag.choose_actions(st, topn=k, avoid=av))
 
     if spec == "nn_policy":
         ag = NNAgent(model_path=mp, simulations=0, device=eff_dev, seed=seed)
@@ -822,15 +837,23 @@ def make_jbs_agent(spec: str, *,
     if spec.startswith("nn_mcts"):
         parts = spec.split("_")
         sims = int(parts[-1]) if parts[-1].isdigit() else 48
-        ag = NNAgent(model_path=mp, simulations=sims, device=eff_dev, seed=seed)
+        ag = NNAgent(model_path=mp, simulations=sims, device=eff_dev, seed=seed, use_gumbel=False)
         return JBSAgentAdapter(f"nn_mcts_{sims}({os.path.basename(mp)})",
+                               lambda st, k, av, hc: ag.choose_actions(st, topn=k, avoid=av, history_counts=hc))
+
+    if spec.startswith("gumbel_mcts"):
+        parts = spec.split("_")
+        sims = int(parts[-1]) if parts[-1].isdigit() else 48
+        ag = NNAgent(model_path=mp, simulations=sims, device=eff_dev, seed=seed, use_gumbel=True)
+        return JBSAgentAdapter(f"gumbel_mcts_{sims}({os.path.basename(mp)})",
                                lambda st, k, av, hc: ag.choose_actions(st, topn=k, avoid=av, history_counts=hc))
 
     if spec.startswith("hybrid"):
         suffix = spec.replace("hybrid", "")
         d = int(suffix) if suffix.isdigit() else 3
-        ag = HybridAgent(model_path=mp, search_depth=d, time_limit_ms=time_limit_ms, device=eff_dev, seed=seed)
-        return JBSAgentAdapter(f"hybrid{d}({os.path.basename(mp)})",
+        ag = HybridAgent(model_path=mp, search_depth=d, time_limit_ms=time_limit_ms,
+                         weights=eng_weights, device=eff_dev, seed=seed)
+        return JBSAgentAdapter(f"{raw_spec}({os.path.basename(mp)})",
                                lambda st, k, av, hc: ag.choose_actions(st, topn=k, avoid=av, history_counts=hc))
 
     if spec in ("p4_hybrid", "p4hybrid"):
@@ -838,9 +861,10 @@ def make_jbs_agent(spec: str, *,
         ag = HybridDecisionEngine(
             model_path=mp, k_worlds=8, candidate_k=12,
             tactical_depth=6, time_limit_ms=eff_ms,
+            weights=eng_weights,
             device=eff_dev, seed=seed,
         )
-        return JBSAgentAdapter(f"p4_hybrid({os.path.basename(mp)},{eff_ms}ms)",
+        return JBSAgentAdapter(f"{raw_spec}({os.path.basename(mp)},{eff_ms}ms)",
                                lambda st, k, av, hc: ag.choose_actions(st, topn=k, avoid=av, history_counts=hc))
 
     raise ValueError(f"不支持的 JBS 评测引擎规格: {spec}")

@@ -249,7 +249,14 @@ def run_gate(spec_a: str, spec_b: str, seeds: List[int],
                          f"{len(seeds)} 不一致（配对同牌要求一一对应）")
 
     def _is_pure_nn_spec(sp: str) -> bool:
-        return sp == "nn" or sp.startswith("nn_mcts") or sp == "nn_rl"
+        return (
+            sp == "nn"
+            or sp.startswith("nn_mcts")
+            or sp == "nn_rl"
+            or sp.startswith("gumbel_mcts")
+            or sp.startswith("p4hybrid")
+            or sp.startswith("p4_hybrid")
+        )
 
     use_gpu_srv = (
         workers > 1

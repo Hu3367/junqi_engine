@@ -69,11 +69,13 @@ class NNStrategy(Strategy):
     """包装 NNAgent：支持纯网络策略（nn）与 MCTS 搜索策略（nn_mcts）。"""
 
     def __init__(self, model_path: str | None = None, sims: int = 60,
-                 device: str | None = None, seed: int | None = None):
+                 device: str | None = None, seed: int | None = None,
+                 use_gumbel: bool = False):
         from .ai import NNAgent
         self.agent = NNAgent(model_path=model_path, simulations=sims,
-                             device=device, seed=seed)
-        self.name = f"nn_sims{sims}" if sims > 0 else "nn_policy"
+                             device=device, seed=seed, use_gumbel=use_gumbel)
+        prefix = "gumbel_sims" if use_gumbel else "nn_sims"
+        self.name = f"{prefix}{sims}" if sims > 0 else "nn_policy"
 
     def choose(self, state, rng, avoid=None, history_counts=None):
         scored = self.agent.choose_actions(state, topn=1, avoid=avoid, history_counts=history_counts)
@@ -124,15 +126,18 @@ class P4HybridStrategy(Strategy):
     """包装 HybridDecisionEngine：P4.2 公共态双头先验 + C++ PVS/Star1 战术深搜。"""
 
     def __init__(self, model_path: str | None = None, k_worlds: int = 4,
-                 tactical_depth: int = 2,
+                 tactical_depth: int = 2, time_limit_ms: int = 0,
+                 weights: EvalWeights | None = None,
                  device: str = "cpu", seed: int | None = None):
         from .ai import default_play_model_path
         from .hybrid_engine import HybridDecisionEngine
         mp = model_path or default_play_model_path()
         self.agent = HybridDecisionEngine(model_path=mp, k_worlds=k_worlds,
                                           tactical_depth=tactical_depth,
+                                          time_limit_ms=time_limit_ms,
+                                          weights=weights,
                                           device=device, seed=seed)
-        self.name = "p4hybrid"
+        self.name = "p4hybrid" if time_limit_ms <= 0 else f"p4hybrid_{time_limit_ms}ms"
 
     def choose(self, state: GameState, rng: random.Random,
                avoid: set | None = None, history_counts: dict | None = None) -> Action:
@@ -143,17 +148,43 @@ class P4HybridStrategy(Strategy):
         return scored[0][0]
 
 
+def _strip_nnue_spec(spec: str, weights: EvalWeights | None) -> tuple[str, EvalWeights | None]:
+    """支持 `*_nnue` 或 `*_nnue05` 等后缀为任意搜索/混合策略开启嵌入式 C++ NNUE 叶评估。"""
+    if "_nnue" not in spec:
+        return spec, weights
+    base, tail = spec.split("_nnue", 1)
+    nw = (int(tail) / 100.0) if (tail and tail.isdigit()) else 0.65
+    eff_w = EvalWeights.from_dict(weights.to_dict()) if weights is not None else EvalWeights()
+    eff_w.nnue_weight = nw
+    return base, eff_w
+
+
 def make_strategy(spec: str, seed=None,
                   weights: EvalWeights | None = None,
                   model_path: str | None = None,
                   device: str = "cpu") -> Strategy:
-    """'random' | 'greedy' | 'search2' | 'expert2' | 'hybrid2' | 'p4hybrid' | 'nn' | 'nn_mcts' -> 策略实例。"""
+    """'random' | 'greedy' | 'search2' | 'expert2[_nnue][_ms380]' | 'hybrid2' | 'p4hybrid[_nnue][_ms380]' | 'nn' | 'nn_mcts' | 'gumbel_mcts' -> 策略实例。"""
+    t_ms = 0
+    force_lmr: bool | None = None
+    if "_lmr" in spec:
+        spec = spec.replace("_lmr", "")
+        force_lmr = True
+    if "_ms" in spec:
+        base_ms, ms_tail = spec.rsplit("_ms", 1)
+        if ms_tail.isdigit():
+            t_ms = int(ms_tail)
+            spec = base_ms
+    spec, weights = _strip_nnue_spec(spec, weights)
     if spec == "random":
         return RandomStrategy()
     if spec.startswith("p4hybrid"):
         suffix = spec.replace("p4hybrid", "")
         t_depth = int(suffix) if suffix.isdigit() else 3
-        return P4HybridStrategy(model_path=model_path, tactical_depth=t_depth, device=device, seed=seed)
+        strat = P4HybridStrategy(model_path=model_path, tactical_depth=t_depth,
+                                 time_limit_ms=t_ms, weights=weights, device=device, seed=seed)
+        if force_lmr is not None:
+            strat.agent.engine.use_lmr = force_lmr
+        return strat
     if spec == "greedy":
         return AgentStrategy(depth=0, samples=6, temperature=25.0, seed=seed,
                              weights=weights)
@@ -162,13 +193,18 @@ def make_strategy(spec: str, seed=None,
         return HybridStrategy(depth=depth, model_path=model_path, weights=weights, device=device, seed=seed)
     if spec.startswith("expert"):
         depth = int(spec.replace("expert", "") or 2)
-        return ExpertStrategy(depth=depth, weights=weights, seed=seed)
+        return ExpertStrategy(depth=depth, time_limit_ms=t_ms, weights=weights, seed=seed)
     if spec.startswith("search"):
         depth = int(spec.replace("search", "") or 2)
         return AgentStrategy(depth=depth, samples=4, temperature=15.0, seed=seed,
                              weights=weights)
     if spec == "nn":
         return NNStrategy(model_path=model_path, sims=0, device=device, seed=seed)
+    if spec.startswith("gumbel_mcts"):
+        sims = 48
+        if "_" in spec and spec.split("_")[-1].isdigit():
+            sims = int(spec.split("_")[-1])
+        return NNStrategy(model_path=model_path, sims=sims, device=device, seed=seed, use_gumbel=True)
     if spec.startswith("nn_mcts") or spec == "nn_rl":
         sims = 60
         if "_" in spec and spec.split("_")[-1].isdigit():
@@ -202,13 +238,17 @@ def play_game(spec0: str, spec1: str, seed: int, cfg: RuleConfig | None = None,
               init_state: GameState | None = None,
               device: str = "cpu",
               early_dead_draw: bool = True,
-              dead_draw_min_quiet: int = 16) -> dict:
+              dead_draw_min_quiet: int = 16,
+              record_dir: str | None = None) -> dict:
     """完整对局一局。策略0 执座位0（先手）。返回统计记录 dict。
 
     和棋判定与引擎 state.apply 一致（70 步无吃子 / 1000 手），另加对局层的
     相同局面循环判和（APK 规则：可观察局面重复 repetition_draw_count 次判和，
     搜索看不到历史，由本循环维护并经 avoid 传给策略规避）。"""
     cfg = cfg or RuleConfig()
+    eff_record_dir = record_dir or os.environ.get("JUNQI_RECORD_GAMES_DIR")
+    init_state_json = init_state.to_json() if (eff_record_dir and init_state is not None) else None
+    moves_log: list[dict] | None = [] if eff_record_dir else None
     rng = random.Random(seed * 7919 + 13)
     s0 = make_strategy(spec0, seed=seed * 31 + 1, weights=weights0, model_path=model_path0, device=device)
     s1 = make_strategy(spec1, seed=seed * 31 + 2, weights=weights1, model_path=model_path1, device=device)
@@ -269,6 +309,15 @@ def play_game(spec0: str, spec1: str, seed: int, cfg: RuleConfig | None = None,
                 break
         mover_seat = st.turn
         act = (s0 if mover_seat == 0 else s1).choose(st, rng, avoid=avoid, history_counts=seen)
+        if moves_log is not None:
+            moves_log.append({
+                "ply": st.ply,
+                "seat": mover_seat,
+                "kind": act.kind,
+                "frm": list(act.frm),
+                "to": list(act.to) if act.to is not None else None,
+                "engine": spec0 if mover_seat == 0 else spec1,
+            })
 
         if act.kind == "flip":
             pc = st.board[act.frm]
@@ -362,6 +411,28 @@ def play_game(spec0: str, spec1: str, seed: int, cfg: RuleConfig | None = None,
         rec["final_eval_sym1"] = None
         rec["last_live_eval_used"] = None
     rec["eval_failures"] = eval_failures
+    if eff_record_dir and moves_log:
+        try:
+            import json as _json
+            os.makedirs(eff_record_dir, exist_ok=True)
+            tag0 = spec0.replace("/", "_")
+            tag1 = spec1.replace("/", "_")
+            out_f = os.path.join(eff_record_dir, f"audit_{seed}_{tag0}_vs_{tag1}.json")
+            payload = {
+                "seed": seed,
+                "human_seat": -1,
+                "matchup": f"{spec0} vs {spec1}",
+                "engine_type": f"{spec0}_vs_{spec1}",
+                "init_state_json": init_state_json,
+                "winner": rec["winner"],
+                "reason": rec["reason"],
+                "plies": rec["plies"],
+                "moves": moves_log,
+            }
+            with open(out_f, "w", encoding="utf-8") as f:
+                _json.dump(payload, f, ensure_ascii=False)
+        except OSError:
+            pass
     return rec
 
 

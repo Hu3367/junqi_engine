@@ -200,6 +200,9 @@ class TestReplayReviewFixes(unittest.TestCase):
             (7, 3): Piece('r', Rank.GONG, revealed=True),  # 红工兵在行营
             (6, 3): Piece('b', Rank.PAI, revealed=False),  # 邻营暗子
             (0, 0): Piece('b', Rank.PAI, revealed=False),  # 远端暗子（冻结位）
+            (1, 1): Piece('b', Rank.PAI, revealed=True),   # 蓝方远处机动子与双旗（避免 2 步抽雷困毙终局污染）
+            (0, 1): Piece('b', Rank.QI, revealed=True),
+            (11, 1): Piece('r', Rank.QI, revealed=True),
         }
         st = GameState(board=board, dead=[], seat_color={0: 'r', 1: 'b'}, turn=0,
                        first_flip_done=True, ply=20, winner=None, win_reason=None, cfg=self.cfg)
