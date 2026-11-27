@@ -1,0 +1,256 @@
+{
+  "completed_at": "2026-11-27T11:13:02",
+  "elapsed_min": 75.19,
+  "apk_benchmark": {
+    "n_games": 120,
+    "totals": {
+      "wins": 105,
+      "draws": 15,
+      "losses": 0
+    },
+    "score_rate": 0.9375,
+    "decisive_win_rate": 1.0,
+    "wilson_95_ci": [
+      0.8792,
+      0.9687
+    ],
+    "paired_z": {
+      "n": 60,
+      "mean": 1.875,
+      "sd": 0.254201974948655,
+      "se": 0.03281733385163919,
+      "z": 26.662738781758005,
+      "p_two_sided": 1.273787430561819e-156
+    },
+    "sprt": {
+      "llr": 20.13234119819331,
+      "lower": -2.9444389791664403,
+      "upper": 2.9444389791664403,
+      "decision": "accept_h1",
+      "elo0": 0.0,
+      "elo1": 65.0
+    },
+    "total_plies": 18242,
+    "by_mode": {
+      "full": {
+        "games": 60,
+        "wins": 50,
+        "draws": 10,
+        "losses": 0,
+        "score_rate": 0.9167
+      },
+      "midgame": {
+        "games": 60,
+        "wins": 55,
+        "draws": 5,
+        "losses": 0,
+        "score_rate": 0.9583
+      }
+    }
+  },
+  "w3_blunder_bank": {
+    "train": 3801,
+    "val": 907,
+    "total": 4708
+  },
+  "v4_3_evolution": {
+    "selected_v4_3": "models/v4_3_62ch_rail_attn.pt",
+    "selected_metrics": {
+      "model_path": "models/rl_w3_v4_3\\v4_3_rl_final.pt",
+      "healthy": false,
+      "p1_test": {
+        "auc": 0.8002,
+        "balanced_acc": 0.4465,
+        "mae": 0.5022,
+        "collapse": false
+      },
+      "jbs_l1_policy": 70.28,
+      "jbs_l1_gumbel48": 75.83,
+      "jbs_l1_p4_hybrid": 100.0,
+      "al05_policy_hit": false,
+      "composite": 159.949
+    },
+    "candidates": [
+      {
+        "model_path": "models/v4_3_distill_cand.pt",
+        "healthy": false,
+        "p1_test": {
+          "auc": 0.7816,
+          "balanced_acc": 0.4439,
+          "mae": 0.5109,
+          "collapse": false
+        },
+        "jbs_l1_policy": 66.53,
+        "jbs_l1_gumbel48": 74.31,
+        "jbs_l1_p4_hybrid": 100.0,
+        "al05_policy_hit": false,
+        "composite": 156.172
+      },
+      {
+        "model_path": "models/rl_w3_v4_3\\best.pt",
+        "healthy": false,
+        "p1_test": {
+          "auc": 0.7816,
+          "balanced_acc": 0.4439,
+          "mae": 0.5109,
+          "collapse": false
+        },
+        "jbs_l1_policy": 66.53,
+        "jbs_l1_gumbel48": 74.31,
+        "jbs_l1_p4_hybrid": 100.0,
+        "al05_policy_hit": false,
+        "composite": 156.172
+      },
+      {
+        "model_path": "models/rl_w3_v4_3\\v4_3_rl_final.pt",
+        "healthy": false,
+        "p1_test": {
+          "auc": 0.8002,
+          "balanced_acc": 0.4465,
+          "mae": 0.5022,
+          "collapse": false
+        },
+        "jbs_l1_policy": 70.28,
+        "jbs_l1_gumbel48": 75.83,
+        "jbs_l1_p4_hybrid": 100.0,
+        "al05_policy_hit": false,
+        "composite": 159.949
+      }
+    ],
+    "distill_blunder_val_after": {
+      "samples": 907,
+      "kl": 0.6387,
+      "teacher_top1": 0.1521,
+      "mean_regret": 42.73,
+      "blunder_rate": 0.4432
+    }
+  },
+  "v4_3_gates": {
+    "timestamp": "2026-11-27T11:13:02",
+    "v4_3_path": "models/v4_3_62ch_rail_attn.pt",
+    "vs_v4_2_180g": {
+      "spec_a": "gumbel_mcts_32",
+      "spec_b": "gumbel_mcts_32",
+      "model_a": "models/v4_3_62ch_rail_attn.pt",
+      "model_b": "models/v4_2_62ch_rail_attn.pt",
+      "n_games": 180,
+      "totals": {
+        "wins": 15,
+        "draws": 147,
+        "losses": 18
+      },
+      "score_rate": 0.4917,
+      "score_rate_wilson": [
+        0.4196,
+        0.5641
+      ],
+      "decisive_only_win_rate": 0.4545,
+      "sprt": {
+        "llr": -195.34814143156527,
+        "lower": -2.9444389791664403,
+        "upper": 2.9444389791664403,
+        "decision": "accept_h0",
+        "elo0": 0.0,
+        "elo1": 65.0
+      },
+      "promote": false,
+      "phases": {
+        "opening": {
+          "n_games": 60,
+          "totals": {
+            "wins": 3,
+            "draws": 55,
+            "losses": 2
+          },
+          "score_rate": 0.5083,
+          "adjudicated_score_rate": 0.5333,
+          "paired_delta_mean": -11.55
+        },
+        "midgame": {
+          "n_games": 60,
+          "totals": {
+            "wins": 1,
+            "draws": 54,
+            "losses": 5
+          },
+          "score_rate": 0.4667,
+          "adjudicated_score_rate": 0.5333,
+          "paired_delta_mean": -90.16
+        },
+        "endgame": {
+          "n_games": 60,
+          "totals": {
+            "wins": 11,
+            "draws": 38,
+            "losses": 11
+          },
+          "score_rate": 0.5,
+          "adjudicated_score_rate": 0.5417,
+          "paired_delta_mean": -17.91
+        }
+      }
+    },
+    "vs_best_pt_360g": {
+      "spec_a": "gumbel_mcts_32",
+      "spec_b": "nn_mcts_32",
+      "model_a": "models/v4_3_62ch_rail_attn.pt",
+      "model_b": "models/best.pt",
+      "n_games": 360,
+      "totals": {
+        "wins": 90,
+        "draws": 256,
+        "losses": 14
+      },
+      "score_rate": 0.6056,
+      "score_rate_wilson": [
+        0.5542,
+        0.6547
+      ],
+      "decisive_only_win_rate": 0.8654,
+      "sprt": {
+        "llr": 30.22195428912608,
+        "lower": -2.9444389791664403,
+        "upper": 2.9444389791664403,
+        "decision": "accept_h1",
+        "elo0": 0.0,
+        "elo1": 65.0
+      },
+      "promote": true,
+      "phases": {
+        "opening": {
+          "n_games": 120,
+          "totals": {
+            "wins": 34,
+            "draws": 85,
+            "losses": 1
+          },
+          "score_rate": 0.6375,
+          "adjudicated_score_rate": 0.9083,
+          "paired_delta_mean": 711.17
+        },
+        "midgame": {
+          "n_games": 120,
+          "totals": {
+            "wins": 28,
+            "draws": 91,
+            "losses": 1
+          },
+          "score_rate": 0.6125,
+          "adjudicated_score_rate": 0.9417,
+          "paired_delta_mean": 568.46
+        },
+        "endgame": {
+          "n_games": 120,
+          "totals": {
+            "wins": 28,
+            "draws": 80,
+            "losses": 12
+          },
+          "score_rate": 0.5667,
+          "adjudicated_score_rate": 0.5417,
+          "paired_delta_mean": 195.58
+        }
+      }
+    }
+  }
+}

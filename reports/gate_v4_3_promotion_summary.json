@@ -1,0 +1,128 @@
+{
+  "timestamp": "2026-11-27T11:13:02",
+  "v4_3_path": "models/v4_3_62ch_rail_attn.pt",
+  "vs_v4_2_180g": {
+    "spec_a": "gumbel_mcts_32",
+    "spec_b": "gumbel_mcts_32",
+    "model_a": "models/v4_3_62ch_rail_attn.pt",
+    "model_b": "models/v4_2_62ch_rail_attn.pt",
+    "n_games": 180,
+    "totals": {
+      "wins": 15,
+      "draws": 147,
+      "losses": 18
+    },
+    "score_rate": 0.4917,
+    "score_rate_wilson": [
+      0.4196,
+      0.5641
+    ],
+    "decisive_only_win_rate": 0.4545,
+    "sprt": {
+      "llr": -195.34814143156527,
+      "lower": -2.9444389791664403,
+      "upper": 2.9444389791664403,
+      "decision": "accept_h0",
+      "elo0": 0.0,
+      "elo1": 65.0
+    },
+    "promote": false,
+    "phases": {
+      "opening": {
+        "n_games": 60,
+        "totals": {
+          "wins": 3,
+          "draws": 55,
+          "losses": 2
+        },
+        "score_rate": 0.5083,
+        "adjudicated_score_rate": 0.5333,
+        "paired_delta_mean": -11.55
+      },
+      "midgame": {
+        "n_games": 60,
+        "totals": {
+          "wins": 1,
+          "draws": 54,
+          "losses": 5
+        },
+        "score_rate": 0.4667,
+        "adjudicated_score_rate": 0.5333,
+        "paired_delta_mean": -90.16
+      },
+      "endgame": {
+        "n_games": 60,
+        "totals": {
+          "wins": 11,
+          "draws": 38,
+          "losses": 11
+        },
+        "score_rate": 0.5,
+        "adjudicated_score_rate": 0.5417,
+        "paired_delta_mean": -17.91
+      }
+    }
+  },
+  "vs_best_pt_360g": {
+    "spec_a": "gumbel_mcts_32",
+    "spec_b": "nn_mcts_32",
+    "model_a": "models/v4_3_62ch_rail_attn.pt",
+    "model_b": "models/best.pt",
+    "n_games": 360,
+    "totals": {
+      "wins": 90,
+      "draws": 256,
+      "losses": 14
+    },
+    "score_rate": 0.6056,
+    "score_rate_wilson": [
+      0.5542,
+      0.6547
+    ],
+    "decisive_only_win_rate": 0.8654,
+    "sprt": {
+      "llr": 30.22195428912608,
+      "lower": -2.9444389791664403,
+      "upper": 2.9444389791664403,
+      "decision": "accept_h1",
+      "elo0": 0.0,
+      "elo1": 65.0
+    },
+    "promote": true,
+    "phases": {
+      "opening": {
+        "n_games": 120,
+        "totals": {
+          "wins": 34,
+          "draws": 85,
+          "losses": 1
+        },
+        "score_rate": 0.6375,
+        "adjudicated_score_rate": 0.9083,
+        "paired_delta_mean": 711.17
+      },
+      "midgame": {
+        "n_games": 120,
+        "totals": {
+          "wins": 28,
+          "draws": 91,
+          "losses": 1
+        },
+        "score_rate": 0.6125,
+        "adjudicated_score_rate": 0.9417,
+        "paired_delta_mean": 568.46
+      },
+      "endgame": {
+        "n_games": 120,
+        "totals": {
+          "wins": 28,
+          "draws": 80,
+          "losses": 12
+        },
+        "score_rate": 0.5667,
+        "adjudicated_score_rate": 0.5417,
+        "paired_delta_mean": 195.58
+      }
+    }
+  }
+}

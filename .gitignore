@@ -106,6 +106,7 @@ eval_sets/
 
 # 复盘与对局中间大体积缓存 (多兆字节 JSON/CSV)
 reports/replay_caches/
+reports/blunder_mine_*.json
 reports/**/*.csv
 reports/*.csv
 games/*.json

@@ -1,0 +1,297 @@
+{
+  "model_out": "models/v5_0_distill.pt",
+  "base_model": "models/v4_2_62ch_rail_attn.pt",
+  "teacher_dir": "datasets/p2_teacher_v6_62ch",
+  "blunder_dir": "datasets/blunder_bank_w3_apk_clock_62ch",
+  "elapsed_sec": 53.84,
+  "ptr_gate_final": -0.101,
+  "val_selected_draw_logit_shift": -0.08,
+  "base_v4_2_blunder_val": {
+    "samples": 907,
+    "top1_near_opt_rate": 0.269,
+    "blunder_rate_20": 0.4168,
+    "mean_regret": 44.05
+  },
+  "final_v5_0_blunder_val": {
+    "samples": 907,
+    "top1_near_opt_rate": 0.3539,
+    "blunder_rate_20": 0.3197,
+    "mean_regret": 35.24
+  },
+  "final_p1_val_health": {
+    "n": 9345,
+    "mae": 0.5386689305305481,
+    "auc": 0.8616597192326831,
+    "class_acc": 0.5239165329052969,
+    "balanced_acc": 0.5039372138618293,
+    "per_class_recall": {
+      "0": 0.4651,
+      "1": 0.6195,
+      "2": 0.4272
+    },
+    "pred_counts": {
+      "Win": 2302,
+      "Draw": 5043,
+      "Loss": 2000
+    },
+    "true_counts": {
+      "Win": 2593,
+      "Draw": 4189,
+      "Loss": 2563
+    },
+    "max_pred_prop": 0.5396,
+    "collapse_warning": false,
+    "resign": {
+      "fired": 0,
+      "correct": 0,
+      "wrong": 0,
+      "precision": null,
+      "cut_share": 0.0,
+      "threshold": -0.95
+    }
+  },
+  "final_p1_test_health": {
+    "n": 9381,
+    "mae": 0.5018749833106995,
+    "auc": 0.7849985917852954,
+    "class_acc": 0.5262765163628611,
+    "balanced_acc": 0.4723096235537915,
+    "per_class_recall": {
+      "0": 0.3985,
+      "1": 0.6396,
+      "2": 0.3789
+    },
+    "pred_counts": {
+      "Win": 2052,
+      "Draw": 5444,
+      "Loss": 1885
+    },
+    "true_counts": {
+      "Win": 2128,
+      "Draw": 5144,
+      "Loss": 2109
+    },
+    "max_pred_prop": 0.5803,
+    "collapse_warning": false,
+    "resign": {
+      "fired": 0,
+      "correct": 0,
+      "wrong": 0,
+      "precision": null,
+      "cut_share": 0.0,
+      "threshold": -0.95
+    }
+  },
+  "history": [
+    {
+      "stage": "ValueCal-1",
+      "p1_val_health": {
+        "n": 9345,
+        "mae": 0.5382974743843079,
+        "auc": 0.8614099396330858,
+        "class_acc": 0.5215623327982879,
+        "balanced_acc": 0.4927808390724717,
+        "per_class_recall": {
+          "0": 0.4304,
+          "1": 0.6593,
+          "2": 0.3886
+        },
+        "pred_counts": {
+          "Win": 2091,
+          "Draw": 5454,
+          "Loss": 1800
+        },
+        "true_counts": {
+          "Win": 2593,
+          "Draw": 4189,
+          "Loss": 2563
+        },
+        "max_pred_prop": 0.5836,
+        "collapse_warning": false,
+        "resign": {
+          "fired": 0,
+          "correct": 0,
+          "wrong": 0,
+          "precision": null,
+          "cut_share": 0.0,
+          "threshold": -0.95
+        }
+      }
+    },
+    {
+      "stage": "ValueCal-2",
+      "p1_val_health": {
+        "n": 9345,
+        "mae": 0.5379815697669983,
+        "auc": 0.8597285918945918,
+        "class_acc": 0.5204922418405564,
+        "balanced_acc": 0.4883440494582311,
+        "per_class_recall": {
+          "0": 0.3803,
+          "1": 0.6751,
+          "2": 0.4097
+        },
+        "pred_counts": {
+          "Win": 1804,
+          "Draw": 5620,
+          "Loss": 1921
+        },
+        "true_counts": {
+          "Win": 2593,
+          "Draw": 4189,
+          "Loss": 2563
+        },
+        "max_pred_prop": 0.6014,
+        "collapse_warning": false,
+        "resign": {
+          "fired": 0,
+          "correct": 0,
+          "wrong": 0,
+          "precision": null,
+          "cut_share": 0.0,
+          "threshold": -0.95
+        }
+      }
+    },
+    {
+      "stage": "ValueCal-3",
+      "p1_val_health": {
+        "n": 9345,
+        "mae": 0.5382517576217651,
+        "auc": 0.8581103661693695,
+        "class_acc": 0.5131086142322098,
+        "balanced_acc": 0.478679010552631,
+        "per_class_recall": {
+          "0": 0.3374,
+          "1": 0.6792,
+          "2": 0.4194
+        },
+        "pred_counts": {
+          "Win": 1619,
+          "Draw": 5726,
+          "Loss": 2000
+        },
+        "true_counts": {
+          "Win": 2593,
+          "Draw": 4189,
+          "Loss": 2563
+        },
+        "max_pred_prop": 0.6127,
+        "collapse_warning": false,
+        "resign": {
+          "fired": 0,
+          "correct": 0,
+          "wrong": 0,
+          "precision": null,
+          "cut_share": 0.0,
+          "threshold": -0.95
+        }
+      }
+    },
+    {
+      "stage": "ValueCal-4",
+      "p1_val_health": {
+        "n": 9345,
+        "mae": 0.536694347858429,
+        "auc": 0.8594104238443819,
+        "class_acc": 0.5167469234884965,
+        "balanced_acc": 0.4867879350721204,
+        "per_class_recall": {
+          "0": 0.3887,
+          "1": 0.6608,
+          "2": 0.4108
+        },
+        "pred_counts": {
+          "Win": 1880,
+          "Draw": 5510,
+          "Loss": 1955
+        },
+        "true_counts": {
+          "Win": 2593,
+          "Draw": 4189,
+          "Loss": 2563
+        },
+        "max_pred_prop": 0.5896,
+        "collapse_warning": false,
+        "resign": {
+          "fired": 0,
+          "correct": 0,
+          "wrong": 0,
+          "precision": null,
+          "cut_share": 0.0,
+          "threshold": -0.95
+        }
+      }
+    },
+    {
+      "stage": "ValueCal-5",
+      "p1_val_health": {
+        "n": 9345,
+        "mae": 0.5372141003608704,
+        "auc": 0.8591063247053541,
+        "class_acc": 0.517817014446228,
+        "balanced_acc": 0.49319188485116444,
+        "per_class_recall": {
+          "0": 0.4134,
+          "1": 0.6362,
+          "2": 0.43
+        },
+        "pred_counts": {
+          "Win": 2022,
+          "Draw": 5267,
+          "Loss": 2056
+        },
+        "true_counts": {
+          "Win": 2593,
+          "Draw": 4189,
+          "Loss": 2563
+        },
+        "max_pred_prop": 0.5636,
+        "collapse_warning": false,
+        "resign": {
+          "fired": 0,
+          "correct": 0,
+          "wrong": 0,
+          "precision": null,
+          "cut_share": 0.0,
+          "threshold": -0.95
+        }
+      }
+    },
+    {
+      "stage": "ValueCal-6",
+      "p1_val_health": {
+        "n": 9345,
+        "mae": 0.5369170904159546,
+        "auc": 0.8589095856532617,
+        "class_acc": 0.5150347779561263,
+        "balanced_acc": 0.48344347464265697,
+        "per_class_recall": {
+          "0": 0.3891,
+          "1": 0.6667,
+          "2": 0.3945
+        },
+        "pred_counts": {
+          "Win": 1886,
+          "Draw": 5591,
+          "Loss": 1868
+        },
+        "true_counts": {
+          "Win": 2593,
+          "Draw": 4189,
+          "Loss": 2563
+        },
+        "max_pred_prop": 0.5983,
+        "collapse_warning": false,
+        "resign": {
+          "fired": 0,
+          "correct": 0,
+          "wrong": 0,
+          "precision": null,
+          "cut_share": 0.0,
+          "threshold": -0.95
+        }
+      }
+    }
+  ]
+}

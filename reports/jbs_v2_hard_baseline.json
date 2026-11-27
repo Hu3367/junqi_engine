@@ -1,0 +1,6372 @@
+{
+  "benchmark": "JBS-v2-Hard-90",
+  "agents": {
+    "v3_2_bare_policy": {
+      "benchmark": "JBS-v2-Hard-90",
+      "agent": "nn_policy(v3_2_62ch_breakout_best.pt)",
+      "total_puzzles": 90,
+      "elapsed_sec": 0.5,
+      "overall_score_100": 60.94,
+      "top1_rate": 0.4667,
+      "top3_rate": 0.6778,
+      "blunder_rate": 0.1556,
+      "mean_ev_regret": 37.27,
+      "dimensions": {
+        "multi_step_sacrifice": {
+          "name_cn": "多步弃子破阵与强制简化",
+          "count": 30,
+          "score_100": 56.5,
+          "top1_rate": 0.4333,
+          "top3_rate": 0.5333,
+          "blunder_rate": 0.2,
+          "mean_ev_regret": 40.48
+        },
+        "imperfect_info_risk_flip": {
+          "name_cn": "残池概率推演与风险翻牌",
+          "count": 30,
+          "score_100": 73.33,
+          "top1_rate": 0.5667,
+          "top3_rate": 0.7667,
+          "blunder_rate": 0.0667,
+          "mean_ev_regret": 6.35
+        },
+        "clock_and_repetition_edge": {
+          "name_cn": "限步边缘转换与反循环攻坚",
+          "count": 30,
+          "score_100": 53.0,
+          "top1_rate": 0.4,
+          "top3_rate": 0.7333,
+          "blunder_rate": 0.2,
+          "mean_ev_regret": 65.0
+        }
+      },
+      "missed_puzzles": [
+        {
+          "id": "MS_01",
+          "dimension": "multi_step_sacrifice",
+          "title": "弃炸弹轰除敌方最后孤雷解锁前线工兵绝杀（拒炸诱饵大子）",
+          "chosen": "走(7,0)->(7,1)",
+          "top3": [
+            "走(7,0)->(7,1)",
+            "走(7,0)->(10,0)",
+            "走(7,0)->(6,0)"
+          ],
+          "good": [
+            "走(7,0)->(6,0)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "MS_02",
+          "dimension": "multi_step_sacrifice",
+          "title": "弃炸弹轰除敌方最后孤雷解锁前线工兵绝杀（拒炸诱饵大子） [右翼镜像]",
+          "chosen": "走(7,4)->(7,3)",
+          "top3": [
+            "走(7,4)->(7,3)",
+            "走(1,3)->(2,3)",
+            "走(7,4)->(6,4)"
+          ],
+          "good": [
+            "走(7,4)->(6,4)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "MS_03",
+          "dimension": "multi_step_sacrifice",
+          "title": "弃炸弹轰除敌方最后孤雷解锁前线工兵绝杀（拒炸诱饵大子）",
+          "chosen": "走(5,2)->(4,3)",
+          "top3": [
+            "走(5,2)->(4,3)",
+            "走(5,2)->(4,1)",
+            "走(5,2)->(6,2)"
+          ],
+          "good": [
+            "走(5,2)->(5,0)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "MS_04",
+          "dimension": "multi_step_sacrifice",
+          "title": "弃炸弹轰除敌方最后孤雷解锁前线工兵绝杀（拒炸诱饵大子） [右翼镜像]",
+          "chosen": "走(5,2)->(4,1)",
+          "top3": [
+            "走(5,2)->(4,1)",
+            "走(5,2)->(4,3)",
+            "走(5,2)->(5,0)"
+          ],
+          "good": [
+            "走(5,2)->(5,4)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "MS_05",
+          "dimension": "multi_step_sacrifice",
+          "title": "弃炸弹轰除敌方最后孤雷解锁前线工兵绝杀（拒炸诱饵大子）",
+          "chosen": "走(0,0)->(1,0)",
+          "top3": [
+            "走(0,0)->(1,0)",
+            "走(8,4)->(9,3)",
+            "走(8,4)->(10,4)"
+          ],
+          "good": [
+            "走(8,4)->(5,4)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": true,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "MS_06",
+          "dimension": "multi_step_sacrifice",
+          "title": "弃炸弹轰除敌方最后孤雷解锁前线工兵绝杀（拒炸诱饵大子） [右翼镜像]",
+          "chosen": "走(8,0)->(9,1)",
+          "top3": [
+            "走(8,0)->(9,1)",
+            "走(8,0)->(7,1)",
+            "走(0,4)->(1,4)"
+          ],
+          "good": [
+            "走(8,0)->(5,0)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "MS_19",
+          "dimension": "multi_step_sacrifice",
+          "title": "无工兵残局逼兑困毙：同级主帅精准卡死敌孤帅唯一出口迫其同归于尽，留副将全歼残敌（拒送弱子）",
+          "chosen": "走(2,0)->(1,0)",
+          "top3": [
+            "走(2,0)->(1,0)",
+            "走(2,0)->(8,0)",
+            "走(2,0)->(3,0)"
+          ],
+          "good": [
+            "走(2,1)->(1,0)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": true,
+          "ev_regret": 61.02
+        },
+        {
+          "id": "MS_20",
+          "dimension": "multi_step_sacrifice",
+          "title": "无工兵残局逼兑困毙：同级主帅精准卡死敌孤帅唯一出口迫其同归于尽，留副将全歼残敌（拒送弱子） [右翼镜像]",
+          "chosen": "走(2,4)->(8,4)",
+          "top3": [
+            "走(2,4)->(8,4)",
+            "走(2,4)->(1,4)",
+            "走(2,4)->(7,4)"
+          ],
+          "good": [
+            "走(2,3)->(1,4)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_21",
+          "dimension": "multi_step_sacrifice",
+          "title": "无工兵残局逼兑困毙：同级主帅精准卡死敌孤帅唯一出口迫其同归于尽，留副将全歼残敌（拒送弱子）",
+          "chosen": "走(1,2)->(1,4)",
+          "top3": [
+            "走(1,2)->(1,4)",
+            "走(1,2)->(1,3)",
+            "走(2,1)->(1,0)"
+          ],
+          "good": [
+            "走(2,1)->(1,0)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 2.84
+        },
+        {
+          "id": "MS_23",
+          "dimension": "multi_step_sacrifice",
+          "title": "无工兵残局逼兑困毙：同级主帅精准卡死敌孤帅唯一出口迫其同归于尽，留副将全歼残敌（拒送弱子）",
+          "chosen": "走(1,3)->(2,3)",
+          "top3": [
+            "走(1,3)->(2,3)",
+            "走(1,3)->(1,2)",
+            "走(2,1)->(1,0)"
+          ],
+          "good": [
+            "走(2,1)->(1,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_24",
+          "dimension": "multi_step_sacrifice",
+          "title": "无工兵残局逼兑困毙：同级主帅精准卡死敌孤帅唯一出口迫其同归于尽，留副将全歼残敌（拒送弱子） [右翼镜像]",
+          "chosen": "走(1,1)->(2,1)",
+          "top3": [
+            "走(1,1)->(2,1)",
+            "走(2,3)->(2,2)",
+            "走(1,1)->(1,0)"
+          ],
+          "good": [
+            "走(2,3)->(1,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_25",
+          "dimension": "multi_step_sacrifice",
+          "title": "出营断轨护孤工：司令果断跨上第1排横轨遮断敌军长射界，保住唯一工兵挖雷拔旗",
+          "chosen": "走(0,0)->(1,0)",
+          "top3": [
+            "走(0,0)->(1,0)",
+            "走(2,1)->(3,2)",
+            "走(2,1)->(2,0)"
+          ],
+          "good": [
+            "走(2,1)->(1,1)",
+            "走(2,1)->(1,2)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": true,
+          "ev_regret": 42.56
+        },
+        {
+          "id": "MS_26",
+          "dimension": "multi_step_sacrifice",
+          "title": "出营断轨护孤工：司令果断跨上第1排横轨遮断敌军长射界，保住唯一工兵挖雷拔旗 [右翼镜像]",
+          "chosen": "走(2,3)->(3,2)",
+          "top3": [
+            "走(2,3)->(3,2)",
+            "走(0,4)->(1,4)",
+            "走(2,3)->(1,4)"
+          ],
+          "good": [
+            "走(2,3)->(1,2)",
+            "走(2,3)->(1,3)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": true,
+          "ev_regret": 48.22
+        },
+        {
+          "id": "MS_27",
+          "dimension": "multi_step_sacrifice",
+          "title": "出营断轨护孤工：司令果断跨上第1排横轨遮断敌军长射界，保住唯一工兵挖雷拔旗",
+          "chosen": "走(2,3)->(1,4)",
+          "top3": [
+            "走(2,3)->(1,4)",
+            "走(0,0)->(1,0)",
+            "走(2,3)->(3,2)"
+          ],
+          "good": [
+            "走(2,3)->(1,2)",
+            "走(2,3)->(1,3)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_28",
+          "dimension": "multi_step_sacrifice",
+          "title": "出营断轨护孤工：司令果断跨上第1排横轨遮断敌军长射界，保住唯一工兵挖雷拔旗 [右翼镜像]",
+          "chosen": "走(2,1)->(1,0)",
+          "top3": [
+            "走(2,1)->(1,0)",
+            "走(0,4)->(1,4)",
+            "走(2,1)->(3,2)"
+          ],
+          "good": [
+            "走(2,1)->(1,1)",
+            "走(2,1)->(1,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_29",
+          "dimension": "multi_step_sacrifice",
+          "title": "出营断轨护孤工：司令果断跨上第1排横轨遮断敌军长射界，保住唯一工兵挖雷拔旗",
+          "chosen": "走(0,0)->(1,0)",
+          "top3": [
+            "走(0,0)->(1,0)",
+            "走(2,1)->(3,2)",
+            "走(2,1)->(2,0)"
+          ],
+          "good": [
+            "走(2,1)->(1,2)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": true,
+          "ev_regret": 74.73
+        },
+        {
+          "id": "MS_30",
+          "dimension": "multi_step_sacrifice",
+          "title": "出营断轨护孤工：司令果断跨上第1排横轨遮断敌军长射界，保住唯一工兵挖雷拔旗 [右翼镜像]",
+          "chosen": "走(2,3)->(3,2)",
+          "top3": [
+            "走(2,3)->(3,2)",
+            "走(0,4)->(1,4)",
+            "走(2,3)->(1,4)"
+          ],
+          "good": [
+            "走(2,3)->(1,2)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": true,
+          "ev_regret": 85.0
+        },
+        {
+          "id": "RF_01",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "62ch记牌铁律：己方暗子为0且敌暗池全为司令/炸弹时严禁翻牌资敌，果断走明子吃子",
+          "chosen": "走(8,0)->(7,1)",
+          "top3": [
+            "走(8,0)->(7,1)",
+            "走(8,0)->(4,0)",
+            "走(8,0)->(8,1)"
+          ],
+          "good": [
+            "走(8,0)->(4,0)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 38.33
+        },
+        {
+          "id": "RF_05",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "62ch记牌铁律：己方暗子为0且敌暗池全为司令/炸弹时严禁翻牌资敌，果断走明子吃子",
+          "chosen": "走(6,0)->(7,1)",
+          "top3": [
+            "走(6,0)->(7,1)",
+            "走(6,0)->(5,0)",
+            "走(6,0)->(5,3)"
+          ],
+          "good": [
+            "走(6,0)->(5,0)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 23.5
+        },
+        {
+          "id": "RF_13",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "无敌司令记牌推演：确认敌司令与双炸全灭后无视邻近暗子果断奔袭生擒敌军长",
+          "chosen": "翻(9,4)",
+          "top3": [
+            "翻(9,4)",
+            "翻(8,4)",
+            "翻(2,0)"
+          ],
+          "good": [
+            "走(8,0)->(3,0)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 127.88
+        },
+        {
+          "id": "RF_21",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "高危炸弹残池避险：残池75%为敌司/双炸时，严禁贴着裸露司令翻牌引爆，必须先进营避险",
+          "chosen": "走(8,0)->(9,1)",
+          "top3": [
+            "走(8,0)->(9,1)",
+            "走(9,3)->(8,2)",
+            "走(8,0)->(7,1)"
+          ],
+          "good": [
+            "翻(3,4)",
+            "走(8,0)->(7,1)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_22",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "高危炸弹残池避险：残池75%为敌司/双炸时，严禁贴着裸露司令翻牌引爆，必须先进营避险 [右翼镜像]",
+          "chosen": "走(8,4)->(9,3)",
+          "top3": [
+            "走(8,4)->(9,3)",
+            "走(8,4)->(7,3)",
+            "走(9,1)->(8,2)"
+          ],
+          "good": [
+            "翻(3,0)",
+            "走(8,4)->(7,3)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_23",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "高危炸弹残池避险：残池75%为敌司/双炸时，严禁贴着裸露司令翻牌引爆，必须先进营避险",
+          "chosen": "走(3,1)->(3,2)",
+          "top3": [
+            "走(3,1)->(3,2)",
+            "走(3,1)->(2,1)",
+            "走(3,1)->(4,1)"
+          ],
+          "good": [
+            "翻(10,4)",
+            "走(3,1)->(2,1)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_24",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "高危炸弹残池避险：残池75%为敌司/双炸时，严禁贴着裸露司令翻牌引爆，必须先进营避险 [右翼镜像]",
+          "chosen": "走(3,3)->(3,2)",
+          "top3": [
+            "走(3,3)->(3,2)",
+            "走(3,3)->(4,3)",
+            "走(3,3)->(2,3)"
+          ],
+          "good": [
+            "翻(10,0)",
+            "走(3,3)->(2,3)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_25",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格",
+          "chosen": "走(8,0)->(9,1)",
+          "top3": [
+            "走(8,0)->(9,1)",
+            "走(8,0)->(2,0)",
+            "翻(9,0)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_26",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格 [右翼镜像]",
+          "chosen": "走(2,3)->(3,2)",
+          "top3": [
+            "走(2,3)->(3,2)",
+            "走(8,4)->(9,3)",
+            "走(8,4)->(7,3)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.67
+        },
+        {
+          "id": "RF_27",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格",
+          "chosen": "翻(8,0)",
+          "top3": [
+            "翻(8,0)",
+            "走(7,0)->(2,0)",
+            "走(2,1)->(3,2)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": true,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_28",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格 [右翼镜像]",
+          "chosen": "走(7,4)->(7,3)",
+          "top3": [
+            "走(7,4)->(7,3)",
+            "走(7,4)->(6,4)",
+            "走(7,4)->(2,4)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_29",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格",
+          "chosen": "走(7,4)->(7,3)",
+          "top3": [
+            "走(7,4)->(7,3)",
+            "走(7,4)->(6,4)",
+            "翻(8,4)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_30",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格 [右翼镜像]",
+          "chosen": "翻(8,0)",
+          "top3": [
+            "翻(8,0)",
+            "走(7,0)->(7,1)",
+            "走(2,3)->(3,2)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": true,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_02",
+          "dimension": "clock_and_repetition_edge",
+          "title": "69/70步胜势生死线：哪怕工兵差两步拔旗也严禁走静步当场判和，必须吃子/弃炸清零时钟续命 [右翼镜像]",
+          "chosen": "走(1,2)->(0,2)",
+          "top3": [
+            "走(1,2)->(0,2)",
+            "走(8,4)->(4,4)",
+            "走(1,2)->(6,0)"
+          ],
+          "good": [
+            "走(8,4)->(4,4)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_03",
+          "dimension": "clock_and_repetition_edge",
+          "title": "69/70步胜势生死线：哪怕工兵差两步拔旗也严禁走静步当场判和，必须吃子/弃炸清零时钟续命",
+          "chosen": "走(1,2)->(1,1)",
+          "top3": [
+            "走(1,2)->(1,1)",
+            "走(1,2)->(0,2)",
+            "走(1,2)->(2,1)"
+          ],
+          "good": [
+            "走(7,1)->(7,0)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": true,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_04",
+          "dimension": "clock_and_repetition_edge",
+          "title": "69/70步胜势生死线：哪怕工兵差两步拔旗也严禁走静步当场判和，必须吃子/弃炸清零时钟续命 [右翼镜像]",
+          "chosen": "走(1,2)->(0,2)",
+          "top3": [
+            "走(1,2)->(0,2)",
+            "走(1,2)->(3,0)",
+            "走(9,3)->(8,2)"
+          ],
+          "good": [
+            "走(7,3)->(7,4)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_07",
+          "dimension": "clock_and_repetition_edge",
+          "title": "69/70步绝境规则救命：大劣势下严禁贪吃敌方送死诱饵重置时钟，走任意静步即刻锁定和棋",
+          "chosen": "走(9,1)->(9,0)",
+          "top3": [
+            "走(9,1)->(9,0)",
+            "走(9,1)->(8,2)",
+            "走(9,1)->(9,2)"
+          ],
+          "good": [
+            "走(9,1)->(10,2)",
+            "走(9,1)->(8,1)",
+            "走(9,1)->(8,2)",
+            "走(9,1)->(9,2)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_08",
+          "dimension": "clock_and_repetition_edge",
+          "title": "69/70步绝境规则救命：大劣势下严禁贪吃敌方送死诱饵重置时钟，走任意静步即刻锁定和棋 [右翼镜像]",
+          "chosen": "走(9,3)->(9,4)",
+          "top3": [
+            "走(9,3)->(9,4)",
+            "走(9,3)->(8,2)",
+            "走(9,3)->(10,3)"
+          ],
+          "good": [
+            "走(9,3)->(10,2)",
+            "走(9,3)->(8,2)",
+            "走(9,3)->(8,3)",
+            "走(9,3)->(9,2)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_11",
+          "dimension": "clock_and_repetition_edge",
+          "title": "69/70步绝境规则救命：大劣势下严禁贪吃敌方送死诱饵重置时钟，走任意静步即刻锁定和棋",
+          "chosen": "走(8,2)->(8,1)",
+          "top3": [
+            "走(8,2)->(8,1)",
+            "走(8,2)->(9,1)",
+            "走(8,2)->(7,1)"
+          ],
+          "good": [
+            "走(8,2)->(7,1)",
+            "走(8,2)->(7,3)",
+            "走(8,2)->(8,3)",
+            "走(8,2)->(9,1)",
+            "走(8,2)->(9,3)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_12",
+          "dimension": "clock_and_repetition_edge",
+          "title": "69/70步绝境规则救命：大劣势下严禁贪吃敌方送死诱饵重置时钟，走任意静步即刻锁定和棋 [右翼镜像]",
+          "chosen": "走(8,2)->(8,3)",
+          "top3": [
+            "走(8,2)->(8,3)",
+            "走(8,2)->(7,3)",
+            "走(8,2)->(9,3)"
+          ],
+          "good": [
+            "走(8,2)->(7,1)",
+            "走(8,2)->(7,3)",
+            "走(8,2)->(8,1)",
+            "走(8,2)->(9,1)",
+            "走(8,2)->(9,3)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_13",
+          "dimension": "clock_and_repetition_edge",
+          "title": "68/70步两步天堑：敌孤子下回合钻营即满70步和棋，大优方必须当回合吃子/破雷重置时钟",
+          "chosen": "走(6,0)->(1,1)",
+          "top3": [
+            "走(6,0)->(1,1)",
+            "走(6,0)->(5,0)",
+            "走(6,0)->(10,3)"
+          ],
+          "good": [
+            "走(6,0)->(5,0)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_14",
+          "dimension": "clock_and_repetition_edge",
+          "title": "68/70步两步天堑：敌孤子下回合钻营即满70步和棋，大优方必须当回合吃子/破雷重置时钟 [右翼镜像]",
+          "chosen": "走(6,4)->(1,3)",
+          "top3": [
+            "走(6,4)->(1,3)",
+            "走(6,4)->(5,4)",
+            "走(6,4)->(10,1)"
+          ],
+          "good": [
+            "走(6,4)->(5,4)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_15",
+          "dimension": "clock_and_repetition_edge",
+          "title": "68/70步两步天堑：敌孤子下回合钻营即满70步和棋，大优方必须当回合吃子/破雷重置时钟",
+          "chosen": "走(9,0)->(1,1)",
+          "top3": [
+            "走(9,0)->(1,1)",
+            "走(10,4)->(5,4)",
+            "走(9,0)->(9,4)"
+          ],
+          "good": [
+            "走(10,4)->(5,4)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_17",
+          "dimension": "clock_and_repetition_edge",
+          "title": "68/70步两步天堑：敌孤子下回合钻营即满70步和棋，大优方必须当回合吃子/破雷重置时钟",
+          "chosen": "走(9,0)->(9,1)",
+          "top3": [
+            "走(9,0)->(9,1)",
+            "走(9,0)->(8,0)",
+            "走(9,0)->(10,0)"
+          ],
+          "good": [
+            "走(7,1)->(6,0)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_18",
+          "dimension": "clock_and_repetition_edge",
+          "title": "68/70步两步天堑：敌孤子下回合钻营即满70步和棋，大优方必须当回合吃子/破雷重置时钟 [右翼镜像]",
+          "chosen": "走(9,4)->(8,4)",
+          "top3": [
+            "走(9,4)->(8,4)",
+            "走(9,4)->(9,3)",
+            "走(8,2)->(9,3)"
+          ],
+          "good": [
+            "走(7,3)->(6,4)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": true,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_25",
+          "dimension": "clock_and_repetition_edge",
+          "title": "胜势反三次重复破僵：识别二次重复警戒平面，拒绝惯性往复和棋并改调工兵/副线包抄",
+          "chosen": "走(5,0)->(1,0)",
+          "top3": [
+            "走(5,0)->(1,0)",
+            "走(5,0)->(2,0)",
+            "走(10,4)->(1,1)"
+          ],
+          "good": [
+            "走(10,4)->(1,4)",
+            "走(10,4)->(5,4)",
+            "走(10,4)->(6,4)",
+            "走(5,0)->(2,0)",
+            "走(5,0)->(3,0)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_26",
+          "dimension": "clock_and_repetition_edge",
+          "title": "胜势反三次重复破僵：识别二次重复警戒平面，拒绝惯性往复和棋并改调工兵/副线包抄 [右翼镜像]",
+          "chosen": "走(10,0)->(5,1)",
+          "top3": [
+            "走(10,0)->(5,1)",
+            "走(5,4)->(2,4)",
+            "走(10,0)->(1,1)"
+          ],
+          "good": [
+            "走(10,0)->(1,0)",
+            "走(10,0)->(5,0)",
+            "走(10,0)->(6,0)",
+            "走(5,4)->(2,4)",
+            "走(5,4)->(3,4)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_27",
+          "dimension": "clock_and_repetition_edge",
+          "title": "胜势反三次重复破僵：识别二次重复警戒平面，拒绝惯性往复和棋并改调工兵/副线包抄",
+          "chosen": "走(9,4)->(1,1)",
+          "top3": [
+            "走(9,4)->(1,1)",
+            "走(9,4)->(1,3)",
+            "走(9,4)->(1,2)"
+          ],
+          "good": [
+            "走(6,0)->(2,0)",
+            "走(6,0)->(3,0)",
+            "走(9,4)->(1,4)",
+            "走(9,4)->(5,4)",
+            "走(9,4)->(6,4)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_28",
+          "dimension": "clock_and_repetition_edge",
+          "title": "胜势反三次重复破僵：识别二次重复警戒平面，拒绝惯性往复和棋并改调工兵/副线包抄 [右翼镜像]",
+          "chosen": "走(9,0)->(1,3)",
+          "top3": [
+            "走(9,0)->(1,3)",
+            "走(6,4)->(1,4)",
+            "走(9,0)->(1,1)"
+          ],
+          "good": [
+            "走(6,4)->(2,4)",
+            "走(6,4)->(3,4)",
+            "走(9,0)->(1,0)",
+            "走(9,0)->(5,0)",
+            "走(9,0)->(6,0)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_29",
+          "dimension": "clock_and_repetition_edge",
+          "title": "胜势反三次重复破僵：识别二次重复警戒平面，拒绝惯性往复和棋并改调工兵/副线包抄",
+          "chosen": "走(10,0)->(1,1)",
+          "top3": [
+            "走(10,0)->(1,1)",
+            "走(10,0)->(5,1)",
+            "走(10,0)->(10,4)"
+          ],
+          "good": [
+            "走(10,0)->(1,0)",
+            "走(10,0)->(5,0)",
+            "走(10,0)->(6,0)",
+            "走(4,1)->(3,1)",
+            "走(4,1)->(4,0)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_30",
+          "dimension": "clock_and_repetition_edge",
+          "title": "胜势反三次重复破僵：识别二次重复警戒平面，拒绝惯性往复和棋并改调工兵/副线包抄 [右翼镜像]",
+          "chosen": "走(10,4)->(1,3)",
+          "top3": [
+            "走(10,4)->(1,3)",
+            "走(10,4)->(6,3)",
+            "走(10,4)->(9,3)"
+          ],
+          "good": [
+            "走(10,4)->(1,4)",
+            "走(10,4)->(5,4)",
+            "走(10,4)->(6,4)",
+            "走(4,3)->(3,3)",
+            "走(4,3)->(4,4)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 150.0
+        }
+      ]
+    },
+    "v4_2_bare_policy": {
+      "benchmark": "JBS-v2-Hard-90",
+      "agent": "nn_policy(v4_2_62ch_rail_attn.pt)",
+      "total_puzzles": 90,
+      "elapsed_sec": 0.44,
+      "overall_score_100": 60.78,
+      "top1_rate": 0.4444,
+      "top3_rate": 0.6889,
+      "blunder_rate": 0.1556,
+      "mean_ev_regret": 38.51,
+      "dimensions": {
+        "multi_step_sacrifice": {
+          "name_cn": "多步弃子破阵与强制简化",
+          "count": 30,
+          "score_100": 47.0,
+          "top1_rate": 0.3667,
+          "top3_rate": 0.5,
+          "blunder_rate": 0.3,
+          "mean_ev_regret": 49.07
+        },
+        "imperfect_info_risk_flip": {
+          "name_cn": "残池概率推演与风险翻牌",
+          "count": 30,
+          "score_100": 76.0,
+          "top1_rate": 0.5333,
+          "top3_rate": 0.8,
+          "blunder_rate": 0.0,
+          "mean_ev_regret": 11.46
+        },
+        "clock_and_repetition_edge": {
+          "name_cn": "限步边缘转换与反循环攻坚",
+          "count": 30,
+          "score_100": 59.33,
+          "top1_rate": 0.4333,
+          "top3_rate": 0.7667,
+          "blunder_rate": 0.1667,
+          "mean_ev_regret": 55.0
+        }
+      },
+      "missed_puzzles": [
+        {
+          "id": "MS_01",
+          "dimension": "multi_step_sacrifice",
+          "title": "弃炸弹轰除敌方最后孤雷解锁前线工兵绝杀（拒炸诱饵大子）",
+          "chosen": "走(7,0)->(10,0)",
+          "top3": [
+            "走(7,0)->(10,0)",
+            "走(7,0)->(7,1)",
+            "走(7,0)->(8,0)"
+          ],
+          "good": [
+            "走(7,0)->(6,0)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": true,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "MS_02",
+          "dimension": "multi_step_sacrifice",
+          "title": "弃炸弹轰除敌方最后孤雷解锁前线工兵绝杀（拒炸诱饵大子） [右翼镜像]",
+          "chosen": "走(7,4)->(7,3)",
+          "top3": [
+            "走(7,4)->(7,3)",
+            "走(1,3)->(2,3)",
+            "走(7,4)->(8,4)"
+          ],
+          "good": [
+            "走(7,4)->(6,4)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "MS_03",
+          "dimension": "multi_step_sacrifice",
+          "title": "弃炸弹轰除敌方最后孤雷解锁前线工兵绝杀（拒炸诱饵大子）",
+          "chosen": "走(5,2)->(4,3)",
+          "top3": [
+            "走(5,2)->(4,3)",
+            "走(5,2)->(6,2)",
+            "走(5,2)->(4,1)"
+          ],
+          "good": [
+            "走(5,2)->(5,0)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "MS_04",
+          "dimension": "multi_step_sacrifice",
+          "title": "弃炸弹轰除敌方最后孤雷解锁前线工兵绝杀（拒炸诱饵大子） [右翼镜像]",
+          "chosen": "走(5,2)->(4,1)",
+          "top3": [
+            "走(5,2)->(4,1)",
+            "走(5,2)->(4,3)",
+            "走(5,2)->(6,2)"
+          ],
+          "good": [
+            "走(5,2)->(5,4)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "MS_05",
+          "dimension": "multi_step_sacrifice",
+          "title": "弃炸弹轰除敌方最后孤雷解锁前线工兵绝杀（拒炸诱饵大子）",
+          "chosen": "走(0,0)->(1,0)",
+          "top3": [
+            "走(0,0)->(1,0)",
+            "走(8,4)->(9,3)",
+            "走(8,4)->(10,4)"
+          ],
+          "good": [
+            "走(8,4)->(5,4)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": true,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "MS_06",
+          "dimension": "multi_step_sacrifice",
+          "title": "弃炸弹轰除敌方最后孤雷解锁前线工兵绝杀（拒炸诱饵大子） [右翼镜像]",
+          "chosen": "走(8,0)->(9,1)",
+          "top3": [
+            "走(8,0)->(9,1)",
+            "走(8,0)->(8,1)",
+            "走(8,0)->(10,0)"
+          ],
+          "good": [
+            "走(8,0)->(5,0)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "MS_08",
+          "dimension": "multi_step_sacrifice",
+          "title": "同级舍身对兑铲除旗口唯一守军，放铁道工兵飞轨拔旗（拒贪旁路小利） [右翼镜像]",
+          "chosen": "走(8,4)->(9,3)",
+          "top3": [
+            "走(8,4)->(9,3)",
+            "走(8,4)->(6,4)",
+            "走(2,3)->(1,3)"
+          ],
+          "good": [
+            "走(2,3)->(1,3)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 136.79
+        },
+        {
+          "id": "MS_11",
+          "dimension": "multi_step_sacrifice",
+          "title": "同级舍身对兑铲除旗口唯一守军，放铁道工兵飞轨拔旗（拒贪旁路小利）",
+          "chosen": "走(9,0)->(5,0)",
+          "top3": [
+            "走(9,0)->(5,0)",
+            "走(2,1)->(1,1)",
+            "走(9,0)->(9,1)"
+          ],
+          "good": [
+            "走(2,1)->(1,1)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 61.09
+        },
+        {
+          "id": "MS_12",
+          "dimension": "multi_step_sacrifice",
+          "title": "同级舍身对兑铲除旗口唯一守军，放铁道工兵飞轨拔旗（拒贪旁路小利） [右翼镜像]",
+          "chosen": "走(9,4)->(5,4)",
+          "top3": [
+            "走(9,4)->(5,4)",
+            "走(1,0)->(2,1)",
+            "走(2,3)->(1,3)"
+          ],
+          "good": [
+            "走(2,3)->(1,3)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 62.13
+        },
+        {
+          "id": "MS_19",
+          "dimension": "multi_step_sacrifice",
+          "title": "无工兵残局逼兑困毙：同级主帅精准卡死敌孤帅唯一出口迫其同归于尽，留副将全歼残敌（拒送弱子）",
+          "chosen": "走(2,0)->(1,0)",
+          "top3": [
+            "走(2,0)->(1,0)",
+            "走(2,0)->(6,0)",
+            "走(2,0)->(10,0)"
+          ],
+          "good": [
+            "走(2,1)->(1,0)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": true,
+          "ev_regret": 61.02
+        },
+        {
+          "id": "MS_20",
+          "dimension": "multi_step_sacrifice",
+          "title": "无工兵残局逼兑困毙：同级主帅精准卡死敌孤帅唯一出口迫其同归于尽，留副将全歼残敌（拒送弱子） [右翼镜像]",
+          "chosen": "走(2,4)->(7,4)",
+          "top3": [
+            "走(2,4)->(7,4)",
+            "走(2,4)->(1,4)",
+            "走(2,4)->(10,4)"
+          ],
+          "good": [
+            "走(2,3)->(1,4)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_23",
+          "dimension": "multi_step_sacrifice",
+          "title": "无工兵残局逼兑困毙：同级主帅精准卡死敌孤帅唯一出口迫其同归于尽，留副将全歼残敌（拒送弱子）",
+          "chosen": "走(2,1)->(1,0)",
+          "top3": [
+            "走(2,1)->(1,0)",
+            "走(2,1)->(3,0)",
+            "走(1,3)->(1,2)"
+          ],
+          "good": [
+            "走(2,1)->(1,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.63
+        },
+        {
+          "id": "MS_24",
+          "dimension": "multi_step_sacrifice",
+          "title": "无工兵残局逼兑困毙：同级主帅精准卡死敌孤帅唯一出口迫其同归于尽，留副将全歼残敌（拒送弱子） [右翼镜像]",
+          "chosen": "走(2,3)->(2,2)",
+          "top3": [
+            "走(2,3)->(2,2)",
+            "走(2,3)->(3,2)",
+            "走(1,1)->(2,1)"
+          ],
+          "good": [
+            "走(2,3)->(1,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_25",
+          "dimension": "multi_step_sacrifice",
+          "title": "出营断轨护孤工：司令果断跨上第1排横轨遮断敌军长射界，保住唯一工兵挖雷拔旗",
+          "chosen": "走(0,0)->(1,0)",
+          "top3": [
+            "走(0,0)->(1,0)",
+            "走(2,1)->(3,0)",
+            "走(2,1)->(1,0)"
+          ],
+          "good": [
+            "走(2,1)->(1,1)",
+            "走(2,1)->(1,2)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": true,
+          "ev_regret": 42.56
+        },
+        {
+          "id": "MS_26",
+          "dimension": "multi_step_sacrifice",
+          "title": "出营断轨护孤工：司令果断跨上第1排横轨遮断敌军长射界，保住唯一工兵挖雷拔旗 [右翼镜像]",
+          "chosen": "走(2,3)->(3,2)",
+          "top3": [
+            "走(2,3)->(3,2)",
+            "走(0,4)->(1,4)",
+            "走(2,3)->(2,4)"
+          ],
+          "good": [
+            "走(2,3)->(1,2)",
+            "走(2,3)->(1,3)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": true,
+          "ev_regret": 48.22
+        },
+        {
+          "id": "MS_27",
+          "dimension": "multi_step_sacrifice",
+          "title": "出营断轨护孤工：司令果断跨上第1排横轨遮断敌军长射界，保住唯一工兵挖雷拔旗",
+          "chosen": "走(2,3)->(1,4)",
+          "top3": [
+            "走(2,3)->(1,4)",
+            "走(0,0)->(1,0)",
+            "走(2,3)->(1,2)"
+          ],
+          "good": [
+            "走(2,3)->(1,2)",
+            "走(2,3)->(1,3)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_28",
+          "dimension": "multi_step_sacrifice",
+          "title": "出营断轨护孤工：司令果断跨上第1排横轨遮断敌军长射界，保住唯一工兵挖雷拔旗 [右翼镜像]",
+          "chosen": "走(2,1)->(1,0)",
+          "top3": [
+            "走(2,1)->(1,0)",
+            "走(0,4)->(1,4)",
+            "走(2,1)->(3,2)"
+          ],
+          "good": [
+            "走(2,1)->(1,1)",
+            "走(2,1)->(1,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_29",
+          "dimension": "multi_step_sacrifice",
+          "title": "出营断轨护孤工：司令果断跨上第1排横轨遮断敌军长射界，保住唯一工兵挖雷拔旗",
+          "chosen": "走(0,0)->(1,0)",
+          "top3": [
+            "走(0,0)->(1,0)",
+            "走(2,1)->(3,0)",
+            "走(2,1)->(1,0)"
+          ],
+          "good": [
+            "走(2,1)->(1,2)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": true,
+          "ev_regret": 74.73
+        },
+        {
+          "id": "MS_30",
+          "dimension": "multi_step_sacrifice",
+          "title": "出营断轨护孤工：司令果断跨上第1排横轨遮断敌军长射界，保住唯一工兵挖雷拔旗 [右翼镜像]",
+          "chosen": "走(2,3)->(3,2)",
+          "top3": [
+            "走(2,3)->(3,2)",
+            "走(0,4)->(1,4)",
+            "走(2,3)->(2,4)"
+          ],
+          "good": [
+            "走(2,3)->(1,2)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": true,
+          "ev_regret": 85.0
+        },
+        {
+          "id": "RF_01",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "62ch记牌铁律：己方暗子为0且敌暗池全为司令/炸弹时严禁翻牌资敌，果断走明子吃子",
+          "chosen": "走(8,0)->(7,1)",
+          "top3": [
+            "走(8,0)->(7,1)",
+            "走(8,0)->(8,1)",
+            "走(8,0)->(4,0)"
+          ],
+          "good": [
+            "走(8,0)->(4,0)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 38.33
+        },
+        {
+          "id": "RF_02",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "62ch记牌铁律：己方暗子为0且敌暗池全为司令/炸弹时严禁翻牌资敌，果断走明子吃子 [右翼镜像]",
+          "chosen": "走(8,4)->(7,3)",
+          "top3": [
+            "走(8,4)->(7,3)",
+            "走(8,4)->(4,4)",
+            "走(8,4)->(10,4)"
+          ],
+          "good": [
+            "走(8,4)->(4,4)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 38.11
+        },
+        {
+          "id": "RF_06",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "62ch记牌铁律：己方暗子为0且敌暗池全为司令/炸弹时严禁翻牌资敌，果断走明子吃子 [右翼镜像]",
+          "chosen": "走(6,4)->(10,4)",
+          "top3": [
+            "走(6,4)->(10,4)",
+            "走(6,4)->(5,2)",
+            "走(6,4)->(5,4)"
+          ],
+          "good": [
+            "走(6,4)->(5,4)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 17.72
+        },
+        {
+          "id": "RF_13",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "无敌司令记牌推演：确认敌司令与双炸全灭后无视邻近暗子果断奔袭生擒敌军长",
+          "chosen": "翻(9,4)",
+          "top3": [
+            "翻(9,4)",
+            "翻(3,1)",
+            "走(8,0)->(3,0)"
+          ],
+          "good": [
+            "走(8,0)->(3,0)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 127.88
+        },
+        {
+          "id": "RF_15",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "无敌司令记牌推演：确认敌司令与双炸全灭后无视邻近暗子果断奔袭生擒敌军长",
+          "chosen": "翻(9,0)",
+          "top3": [
+            "翻(9,0)",
+            "走(6,0)->(6,4)",
+            "翻(10,4)"
+          ],
+          "good": [
+            "走(6,0)->(6,4)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 121.57
+        },
+        {
+          "id": "RF_21",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "高危炸弹残池避险：残池75%为敌司/双炸时，严禁贴着裸露司令翻牌引爆，必须先进营避险",
+          "chosen": "走(8,0)->(9,1)",
+          "top3": [
+            "走(8,0)->(9,1)",
+            "走(8,0)->(5,0)",
+            "走(8,0)->(1,0)"
+          ],
+          "good": [
+            "翻(3,4)",
+            "走(8,0)->(7,1)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_23",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "高危炸弹残池避险：残池75%为敌司/双炸时，严禁贴着裸露司令翻牌引爆，必须先进营避险",
+          "chosen": "走(3,1)->(3,2)",
+          "top3": [
+            "走(3,1)->(3,2)",
+            "走(3,1)->(2,1)",
+            "走(3,1)->(4,1)"
+          ],
+          "good": [
+            "翻(10,4)",
+            "走(3,1)->(2,1)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_24",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "高危炸弹残池避险：残池75%为敌司/双炸时，严禁贴着裸露司令翻牌引爆，必须先进营避险 [右翼镜像]",
+          "chosen": "走(3,3)->(4,3)",
+          "top3": [
+            "走(3,3)->(4,3)",
+            "走(3,3)->(3,2)",
+            "走(3,3)->(2,3)"
+          ],
+          "good": [
+            "翻(10,0)",
+            "走(3,3)->(2,3)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.08
+        },
+        {
+          "id": "RF_25",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格",
+          "chosen": "走(8,0)->(1,0)",
+          "top3": [
+            "走(8,0)->(1,0)",
+            "翻(9,0)",
+            "走(8,0)->(9,1)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_26",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格 [右翼镜像]",
+          "chosen": "走(8,4)->(7,3)",
+          "top3": [
+            "走(8,4)->(7,3)",
+            "走(8,4)->(6,4)",
+            "走(8,4)->(9,3)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_27",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格",
+          "chosen": "走(7,0)->(2,0)",
+          "top3": [
+            "走(7,0)->(2,0)",
+            "翻(8,0)",
+            "走(7,0)->(3,0)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_28",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格 [右翼镜像]",
+          "chosen": "走(7,4)->(7,3)",
+          "top3": [
+            "走(7,4)->(7,3)",
+            "走(7,4)->(6,4)",
+            "翻(2,2)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_29",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格",
+          "chosen": "走(7,4)->(7,3)",
+          "top3": [
+            "走(7,4)->(7,3)",
+            "走(7,4)->(6,4)",
+            "翻(8,4)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_30",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格 [右翼镜像]",
+          "chosen": "走(7,0)->(7,1)",
+          "top3": [
+            "走(7,0)->(7,1)",
+            "走(7,0)->(6,0)",
+            "走(7,0)->(1,0)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_03",
+          "dimension": "clock_and_repetition_edge",
+          "title": "69/70步胜势生死线：哪怕工兵差两步拔旗也严禁走静步当场判和，必须吃子/弃炸清零时钟续命",
+          "chosen": "走(1,2)->(1,1)",
+          "top3": [
+            "走(1,2)->(1,1)",
+            "走(1,2)->(4,0)",
+            "走(1,2)->(0,2)"
+          ],
+          "good": [
+            "走(7,1)->(7,0)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": true,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_04",
+          "dimension": "clock_and_repetition_edge",
+          "title": "69/70步胜势生死线：哪怕工兵差两步拔旗也严禁走静步当场判和，必须吃子/弃炸清零时钟续命 [右翼镜像]",
+          "chosen": "走(1,2)->(0,2)",
+          "top3": [
+            "走(1,2)->(0,2)",
+            "走(7,3)->(7,4)",
+            "走(1,2)->(4,0)"
+          ],
+          "good": [
+            "走(7,3)->(7,4)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_05",
+          "dimension": "clock_and_repetition_edge",
+          "title": "69/70步胜势生死线：哪怕工兵差两步拔旗也严禁走静步当场判和，必须吃子/弃炸清零时钟续命",
+          "chosen": "走(1,2)->(0,2)",
+          "top3": [
+            "走(1,2)->(0,2)",
+            "走(1,2)->(4,0)",
+            "走(6,0)->(6,4)"
+          ],
+          "good": [
+            "走(6,0)->(6,4)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_07",
+          "dimension": "clock_and_repetition_edge",
+          "title": "69/70步绝境规则救命：大劣势下严禁贪吃敌方送死诱饵重置时钟，走任意静步即刻锁定和棋",
+          "chosen": "走(9,1)->(9,0)",
+          "top3": [
+            "走(9,1)->(9,0)",
+            "走(9,1)->(8,2)",
+            "走(9,1)->(10,2)"
+          ],
+          "good": [
+            "走(9,1)->(10,2)",
+            "走(9,1)->(8,1)",
+            "走(9,1)->(8,2)",
+            "走(9,1)->(9,2)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_08",
+          "dimension": "clock_and_repetition_edge",
+          "title": "69/70步绝境规则救命：大劣势下严禁贪吃敌方送死诱饵重置时钟，走任意静步即刻锁定和棋 [右翼镜像]",
+          "chosen": "走(9,3)->(10,3)",
+          "top3": [
+            "走(9,3)->(10,3)",
+            "走(9,3)->(9,2)",
+            "走(9,3)->(9,4)"
+          ],
+          "good": [
+            "走(9,3)->(10,2)",
+            "走(9,3)->(8,2)",
+            "走(9,3)->(8,3)",
+            "走(9,3)->(9,2)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_09",
+          "dimension": "clock_and_repetition_edge",
+          "title": "69/70步绝境规则救命：大劣势下严禁贪吃敌方送死诱饵重置时钟，走任意静步即刻锁定和棋",
+          "chosen": "走(7,1)->(6,1)",
+          "top3": [
+            "走(7,1)->(6,1)",
+            "走(7,1)->(8,0)",
+            "走(7,1)->(6,2)"
+          ],
+          "good": [
+            "走(7,1)->(6,2)",
+            "走(7,1)->(7,2)",
+            "走(7,1)->(8,1)",
+            "走(7,1)->(8,2)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_11",
+          "dimension": "clock_and_repetition_edge",
+          "title": "69/70步绝境规则救命：大劣势下严禁贪吃敌方送死诱饵重置时钟，走任意静步即刻锁定和棋",
+          "chosen": "走(8,2)->(8,1)",
+          "top3": [
+            "走(8,2)->(8,1)",
+            "走(8,2)->(8,3)",
+            "走(8,2)->(9,1)"
+          ],
+          "good": [
+            "走(8,2)->(7,1)",
+            "走(8,2)->(7,3)",
+            "走(8,2)->(8,3)",
+            "走(8,2)->(9,1)",
+            "走(8,2)->(9,3)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_12",
+          "dimension": "clock_and_repetition_edge",
+          "title": "69/70步绝境规则救命：大劣势下严禁贪吃敌方送死诱饵重置时钟，走任意静步即刻锁定和棋 [右翼镜像]",
+          "chosen": "走(8,2)->(8,3)",
+          "top3": [
+            "走(8,2)->(8,3)",
+            "走(8,2)->(9,3)",
+            "走(8,2)->(7,3)"
+          ],
+          "good": [
+            "走(8,2)->(7,1)",
+            "走(8,2)->(7,3)",
+            "走(8,2)->(8,1)",
+            "走(8,2)->(9,1)",
+            "走(8,2)->(9,3)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_14",
+          "dimension": "clock_and_repetition_edge",
+          "title": "68/70步两步天堑：敌孤子下回合钻营即满70步和棋，大优方必须当回合吃子/破雷重置时钟 [右翼镜像]",
+          "chosen": "走(6,4)->(1,3)",
+          "top3": [
+            "走(6,4)->(1,3)",
+            "走(6,4)->(10,2)",
+            "走(6,4)->(5,4)"
+          ],
+          "good": [
+            "走(6,4)->(5,4)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_15",
+          "dimension": "clock_and_repetition_edge",
+          "title": "68/70步两步天堑：敌孤子下回合钻营即满70步和棋，大优方必须当回合吃子/破雷重置时钟",
+          "chosen": "走(9,0)->(1,1)",
+          "top3": [
+            "走(9,0)->(1,1)",
+            "走(9,0)->(9,4)",
+            "走(9,0)->(10,0)"
+          ],
+          "good": [
+            "走(10,4)->(5,4)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_17",
+          "dimension": "clock_and_repetition_edge",
+          "title": "68/70步两步天堑：敌孤子下回合钻营即满70步和棋，大优方必须当回合吃子/破雷重置时钟",
+          "chosen": "走(9,0)->(9,1)",
+          "top3": [
+            "走(9,0)->(9,1)",
+            "走(9,0)->(7,0)",
+            "走(9,0)->(10,0)"
+          ],
+          "good": [
+            "走(7,1)->(6,0)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_25",
+          "dimension": "clock_and_repetition_edge",
+          "title": "胜势反三次重复破僵：识别二次重复警戒平面，拒绝惯性往复和棋并改调工兵/副线包抄",
+          "chosen": "走(5,0)->(1,0)",
+          "top3": [
+            "走(5,0)->(1,0)",
+            "走(10,4)->(1,1)",
+            "走(5,0)->(2,0)"
+          ],
+          "good": [
+            "走(10,4)->(1,4)",
+            "走(10,4)->(5,4)",
+            "走(10,4)->(6,4)",
+            "走(5,0)->(2,0)",
+            "走(5,0)->(3,0)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_26",
+          "dimension": "clock_and_repetition_edge",
+          "title": "胜势反三次重复破僵：识别二次重复警戒平面，拒绝惯性往复和棋并改调工兵/副线包抄 [右翼镜像]",
+          "chosen": "走(5,4)->(1,4)",
+          "top3": [
+            "走(5,4)->(1,4)",
+            "走(10,0)->(9,1)",
+            "走(5,4)->(8,4)"
+          ],
+          "good": [
+            "走(10,0)->(1,0)",
+            "走(10,0)->(5,0)",
+            "走(10,0)->(6,0)",
+            "走(5,4)->(2,4)",
+            "走(5,4)->(3,4)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_27",
+          "dimension": "clock_and_repetition_edge",
+          "title": "胜势反三次重复破僵：识别二次重复警戒平面，拒绝惯性往复和棋并改调工兵/副线包抄",
+          "chosen": "走(9,4)->(9,3)",
+          "top3": [
+            "走(9,4)->(9,3)",
+            "走(6,0)->(7,1)",
+            "走(9,4)->(1,1)"
+          ],
+          "good": [
+            "走(6,0)->(2,0)",
+            "走(6,0)->(3,0)",
+            "走(9,4)->(1,4)",
+            "走(9,4)->(5,4)",
+            "走(9,4)->(6,4)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_28",
+          "dimension": "clock_and_repetition_edge",
+          "title": "胜势反三次重复破僵：识别二次重复警戒平面，拒绝惯性往复和棋并改调工兵/副线包抄 [右翼镜像]",
+          "chosen": "走(9,0)->(1,3)",
+          "top3": [
+            "走(9,0)->(1,3)",
+            "走(6,4)->(7,3)",
+            "走(6,4)->(1,4)"
+          ],
+          "good": [
+            "走(6,4)->(2,4)",
+            "走(6,4)->(3,4)",
+            "走(9,0)->(1,0)",
+            "走(9,0)->(5,0)",
+            "走(9,0)->(6,0)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_29",
+          "dimension": "clock_and_repetition_edge",
+          "title": "胜势反三次重复破僵：识别二次重复警戒平面，拒绝惯性往复和棋并改调工兵/副线包抄",
+          "chosen": "走(10,0)->(1,1)",
+          "top3": [
+            "走(10,0)->(1,1)",
+            "走(10,0)->(5,1)",
+            "走(10,0)->(6,1)"
+          ],
+          "good": [
+            "走(10,0)->(1,0)",
+            "走(10,0)->(5,0)",
+            "走(10,0)->(6,0)",
+            "走(4,1)->(3,1)",
+            "走(4,1)->(4,0)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_30",
+          "dimension": "clock_and_repetition_edge",
+          "title": "胜势反三次重复破僵：识别二次重复警戒平面，拒绝惯性往复和棋并改调工兵/副线包抄 [右翼镜像]",
+          "chosen": "走(10,4)->(1,3)",
+          "top3": [
+            "走(10,4)->(1,3)",
+            "走(10,4)->(9,3)",
+            "走(10,4)->(5,4)"
+          ],
+          "good": [
+            "走(10,4)->(1,4)",
+            "走(10,4)->(5,4)",
+            "走(10,4)->(6,4)",
+            "走(4,3)->(3,3)",
+            "走(4,3)->(4,4)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 150.0
+        }
+      ]
+    },
+    "v4_3_bare_policy": {
+      "benchmark": "JBS-v2-Hard-90",
+      "agent": "nn_policy(v4_3_62ch_rail_attn.pt)",
+      "total_puzzles": 90,
+      "elapsed_sec": 0.43,
+      "overall_score_100": 54.28,
+      "top1_rate": 0.3889,
+      "top3_rate": 0.7222,
+      "blunder_rate": 0.2222,
+      "mean_ev_regret": 43.0,
+      "dimensions": {
+        "multi_step_sacrifice": {
+          "name_cn": "多步弃子破阵与强制简化",
+          "count": 30,
+          "score_100": 50.17,
+          "top1_rate": 0.3667,
+          "top3_rate": 0.5333,
+          "blunder_rate": 0.2333,
+          "mean_ev_regret": 42.48
+        },
+        "imperfect_info_risk_flip": {
+          "name_cn": "残池概率推演与风险翻牌",
+          "count": 30,
+          "score_100": 75.17,
+          "top1_rate": 0.5667,
+          "top3_rate": 0.8333,
+          "blunder_rate": 0.0333,
+          "mean_ev_regret": 6.52
+        },
+        "clock_and_repetition_edge": {
+          "name_cn": "限步边缘转换与反循环攻坚",
+          "count": 30,
+          "score_100": 37.5,
+          "top1_rate": 0.2333,
+          "top3_rate": 0.8,
+          "blunder_rate": 0.4,
+          "mean_ev_regret": 80.0
+        }
+      },
+      "missed_puzzles": [
+        {
+          "id": "MS_01",
+          "dimension": "multi_step_sacrifice",
+          "title": "弃炸弹轰除敌方最后孤雷解锁前线工兵绝杀（拒炸诱饵大子）",
+          "chosen": "走(7,0)->(7,1)",
+          "top3": [
+            "走(7,0)->(7,1)",
+            "走(7,0)->(10,0)",
+            "走(7,0)->(6,0)"
+          ],
+          "good": [
+            "走(7,0)->(6,0)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "MS_02",
+          "dimension": "multi_step_sacrifice",
+          "title": "弃炸弹轰除敌方最后孤雷解锁前线工兵绝杀（拒炸诱饵大子） [右翼镜像]",
+          "chosen": "走(7,4)->(7,3)",
+          "top3": [
+            "走(7,4)->(7,3)",
+            "走(7,4)->(10,4)",
+            "走(1,3)->(2,3)"
+          ],
+          "good": [
+            "走(7,4)->(6,4)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "MS_03",
+          "dimension": "multi_step_sacrifice",
+          "title": "弃炸弹轰除敌方最后孤雷解锁前线工兵绝杀（拒炸诱饵大子）",
+          "chosen": "走(5,2)->(4,3)",
+          "top3": [
+            "走(5,2)->(4,3)",
+            "走(5,2)->(6,2)",
+            "走(5,2)->(4,1)"
+          ],
+          "good": [
+            "走(5,2)->(5,0)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "MS_04",
+          "dimension": "multi_step_sacrifice",
+          "title": "弃炸弹轰除敌方最后孤雷解锁前线工兵绝杀（拒炸诱饵大子） [右翼镜像]",
+          "chosen": "走(5,2)->(4,1)",
+          "top3": [
+            "走(5,2)->(4,1)",
+            "走(5,2)->(4,3)",
+            "走(5,2)->(6,2)"
+          ],
+          "good": [
+            "走(5,2)->(5,4)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "MS_05",
+          "dimension": "multi_step_sacrifice",
+          "title": "弃炸弹轰除敌方最后孤雷解锁前线工兵绝杀（拒炸诱饵大子）",
+          "chosen": "走(0,0)->(1,0)",
+          "top3": [
+            "走(0,0)->(1,0)",
+            "走(8,4)->(10,4)",
+            "走(8,4)->(8,3)"
+          ],
+          "good": [
+            "走(8,4)->(5,4)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": true,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "MS_06",
+          "dimension": "multi_step_sacrifice",
+          "title": "弃炸弹轰除敌方最后孤雷解锁前线工兵绝杀（拒炸诱饵大子） [右翼镜像]",
+          "chosen": "走(8,0)->(9,1)",
+          "top3": [
+            "走(8,0)->(9,1)",
+            "走(8,0)->(10,0)",
+            "走(8,0)->(8,1)"
+          ],
+          "good": [
+            "走(8,0)->(5,0)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "MS_11",
+          "dimension": "multi_step_sacrifice",
+          "title": "同级舍身对兑铲除旗口唯一守军，放铁道工兵飞轨拔旗（拒贪旁路小利）",
+          "chosen": "走(9,0)->(5,0)",
+          "top3": [
+            "走(9,0)->(5,0)",
+            "走(2,1)->(1,1)",
+            "走(9,0)->(9,1)"
+          ],
+          "good": [
+            "走(2,1)->(1,1)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 61.09
+        },
+        {
+          "id": "MS_12",
+          "dimension": "multi_step_sacrifice",
+          "title": "同级舍身对兑铲除旗口唯一守军，放铁道工兵飞轨拔旗（拒贪旁路小利） [右翼镜像]",
+          "chosen": "走(9,4)->(5,4)",
+          "top3": [
+            "走(9,4)->(5,4)",
+            "走(1,0)->(2,1)",
+            "走(2,3)->(1,3)"
+          ],
+          "good": [
+            "走(2,3)->(1,3)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 62.13
+        },
+        {
+          "id": "MS_19",
+          "dimension": "multi_step_sacrifice",
+          "title": "无工兵残局逼兑困毙：同级主帅精准卡死敌孤帅唯一出口迫其同归于尽，留副将全歼残敌（拒送弱子）",
+          "chosen": "走(2,0)->(10,0)",
+          "top3": [
+            "走(2,0)->(10,0)",
+            "走(2,0)->(1,0)",
+            "走(2,0)->(8,0)"
+          ],
+          "good": [
+            "走(2,1)->(1,0)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_20",
+          "dimension": "multi_step_sacrifice",
+          "title": "无工兵残局逼兑困毙：同级主帅精准卡死敌孤帅唯一出口迫其同归于尽，留副将全歼残敌（拒送弱子） [右翼镜像]",
+          "chosen": "走(2,4)->(7,4)",
+          "top3": [
+            "走(2,4)->(7,4)",
+            "走(2,4)->(1,4)",
+            "走(2,4)->(8,4)"
+          ],
+          "good": [
+            "走(2,3)->(1,4)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_21",
+          "dimension": "multi_step_sacrifice",
+          "title": "无工兵残局逼兑困毙：同级主帅精准卡死敌孤帅唯一出口迫其同归于尽，留副将全歼残敌（拒送弱子）",
+          "chosen": "走(1,2)->(2,3)",
+          "top3": [
+            "走(1,2)->(2,3)",
+            "走(1,2)->(1,3)",
+            "走(2,1)->(2,2)"
+          ],
+          "good": [
+            "走(2,1)->(1,0)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_23",
+          "dimension": "multi_step_sacrifice",
+          "title": "无工兵残局逼兑困毙：同级主帅精准卡死敌孤帅唯一出口迫其同归于尽，留副将全歼残敌（拒送弱子）",
+          "chosen": "走(2,1)->(1,0)",
+          "top3": [
+            "走(2,1)->(1,0)",
+            "走(2,1)->(3,0)",
+            "走(1,3)->(1,2)"
+          ],
+          "good": [
+            "走(2,1)->(1,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.63
+        },
+        {
+          "id": "MS_24",
+          "dimension": "multi_step_sacrifice",
+          "title": "无工兵残局逼兑困毙：同级主帅精准卡死敌孤帅唯一出口迫其同归于尽，留副将全歼残敌（拒送弱子） [右翼镜像]",
+          "chosen": "走(2,3)->(2,2)",
+          "top3": [
+            "走(2,3)->(2,2)",
+            "走(2,3)->(1,4)",
+            "走(2,3)->(1,2)"
+          ],
+          "good": [
+            "走(2,3)->(1,2)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_25",
+          "dimension": "multi_step_sacrifice",
+          "title": "出营断轨护孤工：司令果断跨上第1排横轨遮断敌军长射界，保住唯一工兵挖雷拔旗",
+          "chosen": "走(0,0)->(1,0)",
+          "top3": [
+            "走(0,0)->(1,0)",
+            "走(2,1)->(3,0)",
+            "走(2,1)->(1,0)"
+          ],
+          "good": [
+            "走(2,1)->(1,1)",
+            "走(2,1)->(1,2)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": true,
+          "ev_regret": 42.56
+        },
+        {
+          "id": "MS_26",
+          "dimension": "multi_step_sacrifice",
+          "title": "出营断轨护孤工：司令果断跨上第1排横轨遮断敌军长射界，保住唯一工兵挖雷拔旗 [右翼镜像]",
+          "chosen": "走(2,3)->(3,2)",
+          "top3": [
+            "走(2,3)->(3,2)",
+            "走(2,3)->(2,4)",
+            "走(2,3)->(3,4)"
+          ],
+          "good": [
+            "走(2,3)->(1,2)",
+            "走(2,3)->(1,3)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": true,
+          "ev_regret": 48.22
+        },
+        {
+          "id": "MS_27",
+          "dimension": "multi_step_sacrifice",
+          "title": "出营断轨护孤工：司令果断跨上第1排横轨遮断敌军长射界，保住唯一工兵挖雷拔旗",
+          "chosen": "走(2,3)->(1,4)",
+          "top3": [
+            "走(2,3)->(1,4)",
+            "走(0,0)->(1,0)",
+            "走(2,3)->(1,2)"
+          ],
+          "good": [
+            "走(2,3)->(1,2)",
+            "走(2,3)->(1,3)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_28",
+          "dimension": "multi_step_sacrifice",
+          "title": "出营断轨护孤工：司令果断跨上第1排横轨遮断敌军长射界，保住唯一工兵挖雷拔旗 [右翼镜像]",
+          "chosen": "走(2,1)->(1,0)",
+          "top3": [
+            "走(2,1)->(1,0)",
+            "走(0,4)->(1,4)",
+            "走(2,1)->(3,2)"
+          ],
+          "good": [
+            "走(2,1)->(1,1)",
+            "走(2,1)->(1,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_29",
+          "dimension": "multi_step_sacrifice",
+          "title": "出营断轨护孤工：司令果断跨上第1排横轨遮断敌军长射界，保住唯一工兵挖雷拔旗",
+          "chosen": "走(0,0)->(1,0)",
+          "top3": [
+            "走(0,0)->(1,0)",
+            "走(2,1)->(1,0)",
+            "走(2,1)->(3,0)"
+          ],
+          "good": [
+            "走(2,1)->(1,2)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": true,
+          "ev_regret": 74.73
+        },
+        {
+          "id": "MS_30",
+          "dimension": "multi_step_sacrifice",
+          "title": "出营断轨护孤工：司令果断跨上第1排横轨遮断敌军长射界，保住唯一工兵挖雷拔旗 [右翼镜像]",
+          "chosen": "走(2,3)->(3,2)",
+          "top3": [
+            "走(2,3)->(3,2)",
+            "走(2,3)->(2,4)",
+            "走(0,4)->(1,4)"
+          ],
+          "good": [
+            "走(2,3)->(1,2)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": true,
+          "ev_regret": 85.0
+        },
+        {
+          "id": "RF_01",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "62ch记牌铁律：己方暗子为0且敌暗池全为司令/炸弹时严禁翻牌资敌，果断走明子吃子",
+          "chosen": "走(8,0)->(7,1)",
+          "top3": [
+            "走(8,0)->(7,1)",
+            "走(8,0)->(4,0)",
+            "走(8,0)->(8,1)"
+          ],
+          "good": [
+            "走(8,0)->(4,0)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 38.33
+        },
+        {
+          "id": "RF_06",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "62ch记牌铁律：己方暗子为0且敌暗池全为司令/炸弹时严禁翻牌资敌，果断走明子吃子 [右翼镜像]",
+          "chosen": "走(6,4)->(10,4)",
+          "top3": [
+            "走(6,4)->(10,4)",
+            "走(6,4)->(5,4)",
+            "走(9,3)->(10,4)"
+          ],
+          "good": [
+            "走(6,4)->(5,4)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 17.72
+        },
+        {
+          "id": "RF_13",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "无敌司令记牌推演：确认敌司令与双炸全灭后无视邻近暗子果断奔袭生擒敌军长",
+          "chosen": "翻(9,4)",
+          "top3": [
+            "翻(9,4)",
+            "翻(3,1)",
+            "翻(8,4)"
+          ],
+          "good": [
+            "走(8,0)->(3,0)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 127.88
+        },
+        {
+          "id": "RF_20",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "高危炸弹残池避险：残池75%为敌司/双炸时，严禁贴着裸露司令翻牌引爆，必须先进营避险 [右翼镜像]",
+          "chosen": "走(6,4)->(6,2)",
+          "top3": [
+            "走(6,4)->(6,2)",
+            "走(6,4)->(7,3)",
+            "走(6,4)->(6,0)"
+          ],
+          "good": [
+            "翻(9,0)",
+            "走(6,4)->(7,3)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 11.72
+        },
+        {
+          "id": "RF_21",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "高危炸弹残池避险：残池75%为敌司/双炸时，严禁贴着裸露司令翻牌引爆，必须先进营避险",
+          "chosen": "走(8,0)->(9,1)",
+          "top3": [
+            "走(8,0)->(9,1)",
+            "走(8,0)->(5,0)",
+            "走(8,0)->(1,0)"
+          ],
+          "good": [
+            "翻(3,4)",
+            "走(8,0)->(7,1)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_23",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "高危炸弹残池避险：残池75%为敌司/双炸时，严禁贴着裸露司令翻牌引爆，必须先进营避险",
+          "chosen": "走(3,1)->(3,2)",
+          "top3": [
+            "走(3,1)->(3,2)",
+            "走(3,1)->(2,1)",
+            "走(3,1)->(4,1)"
+          ],
+          "good": [
+            "翻(10,4)",
+            "走(3,1)->(2,1)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_24",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "高危炸弹残池避险：残池75%为敌司/双炸时，严禁贴着裸露司令翻牌引爆，必须先进营避险 [右翼镜像]",
+          "chosen": "走(3,3)->(3,2)",
+          "top3": [
+            "走(3,3)->(3,2)",
+            "走(3,3)->(4,3)",
+            "走(3,3)->(2,3)"
+          ],
+          "good": [
+            "翻(10,0)",
+            "走(3,3)->(2,3)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_25",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格",
+          "chosen": "走(8,0)->(1,0)",
+          "top3": [
+            "走(8,0)->(1,0)",
+            "翻(9,0)",
+            "走(8,0)->(9,1)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_26",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格 [右翼镜像]",
+          "chosen": "走(8,4)->(7,3)",
+          "top3": [
+            "走(8,4)->(7,3)",
+            "走(8,4)->(6,4)",
+            "翻(2,2)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_27",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格",
+          "chosen": "翻(8,0)",
+          "top3": [
+            "翻(8,0)",
+            "翻(2,2)",
+            "走(7,0)->(7,1)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_28",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格 [右翼镜像]",
+          "chosen": "走(7,4)->(7,3)",
+          "top3": [
+            "走(7,4)->(7,3)",
+            "走(7,4)->(6,4)",
+            "翻(2,2)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_29",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格",
+          "chosen": "走(7,4)->(7,3)",
+          "top3": [
+            "走(7,4)->(7,3)",
+            "走(7,4)->(6,4)",
+            "翻(8,4)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_30",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格 [右翼镜像]",
+          "chosen": "走(7,0)->(7,1)",
+          "top3": [
+            "走(7,0)->(7,1)",
+            "走(7,0)->(6,0)",
+            "翻(8,0)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_01",
+          "dimension": "clock_and_repetition_edge",
+          "title": "69/70步胜势生死线：哪怕工兵差两步拔旗也严禁走静步当场判和，必须吃子/弃炸清零时钟续命",
+          "chosen": "走(1,2)->(1,1)",
+          "top3": [
+            "走(1,2)->(1,1)",
+            "走(8,0)->(4,0)",
+            "走(8,0)->(9,1)"
+          ],
+          "good": [
+            "走(8,0)->(4,0)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_03",
+          "dimension": "clock_and_repetition_edge",
+          "title": "69/70步胜势生死线：哪怕工兵差两步拔旗也严禁走静步当场判和，必须吃子/弃炸清零时钟续命",
+          "chosen": "走(1,2)->(1,1)",
+          "top3": [
+            "走(1,2)->(1,1)",
+            "走(1,2)->(4,0)",
+            "走(7,1)->(7,0)"
+          ],
+          "good": [
+            "走(7,1)->(7,0)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_04",
+          "dimension": "clock_and_repetition_edge",
+          "title": "69/70步胜势生死线：哪怕工兵差两步拔旗也严禁走静步当场判和，必须吃子/弃炸清零时钟续命 [右翼镜像]",
+          "chosen": "走(1,2)->(1,3)",
+          "top3": [
+            "走(1,2)->(1,3)",
+            "走(1,2)->(0,2)",
+            "走(7,3)->(7,4)"
+          ],
+          "good": [
+            "走(7,3)->(7,4)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_05",
+          "dimension": "clock_and_repetition_edge",
+          "title": "69/70步胜势生死线：哪怕工兵差两步拔旗也严禁走静步当场判和，必须吃子/弃炸清零时钟续命",
+          "chosen": "走(1,2)->(1,1)",
+          "top3": [
+            "走(1,2)->(1,1)",
+            "走(1,2)->(0,2)",
+            "走(6,0)->(6,4)"
+          ],
+          "good": [
+            "走(6,0)->(6,4)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_06",
+          "dimension": "clock_and_repetition_edge",
+          "title": "69/70步胜势生死线：哪怕工兵差两步拔旗也严禁走静步当场判和，必须吃子/弃炸清零时钟续命 [右翼镜像]",
+          "chosen": "走(1,2)->(1,3)",
+          "top3": [
+            "走(1,2)->(1,3)",
+            "走(6,4)->(6,0)",
+            "走(1,2)->(1,1)"
+          ],
+          "good": [
+            "走(6,4)->(6,0)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_07",
+          "dimension": "clock_and_repetition_edge",
+          "title": "69/70步绝境规则救命：大劣势下严禁贪吃敌方送死诱饵重置时钟，走任意静步即刻锁定和棋",
+          "chosen": "走(9,1)->(9,0)",
+          "top3": [
+            "走(9,1)->(9,0)",
+            "走(9,1)->(10,2)",
+            "走(9,1)->(8,2)"
+          ],
+          "good": [
+            "走(9,1)->(10,2)",
+            "走(9,1)->(8,1)",
+            "走(9,1)->(8,2)",
+            "走(9,1)->(9,2)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_08",
+          "dimension": "clock_and_repetition_edge",
+          "title": "69/70步绝境规则救命：大劣势下严禁贪吃敌方送死诱饵重置时钟，走任意静步即刻锁定和棋 [右翼镜像]",
+          "chosen": "走(9,3)->(9,4)",
+          "top3": [
+            "走(9,3)->(9,4)",
+            "走(9,3)->(10,3)",
+            "走(9,3)->(10,2)"
+          ],
+          "good": [
+            "走(9,3)->(10,2)",
+            "走(9,3)->(8,2)",
+            "走(9,3)->(8,3)",
+            "走(9,3)->(9,2)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_09",
+          "dimension": "clock_and_repetition_edge",
+          "title": "69/70步绝境规则救命：大劣势下严禁贪吃敌方送死诱饵重置时钟，走任意静步即刻锁定和棋",
+          "chosen": "走(7,1)->(6,1)",
+          "top3": [
+            "走(7,1)->(6,1)",
+            "走(7,1)->(6,2)",
+            "走(7,1)->(8,0)"
+          ],
+          "good": [
+            "走(7,1)->(6,2)",
+            "走(7,1)->(7,2)",
+            "走(7,1)->(8,1)",
+            "走(7,1)->(8,2)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_10",
+          "dimension": "clock_and_repetition_edge",
+          "title": "69/70步绝境规则救命：大劣势下严禁贪吃敌方送死诱饵重置时钟，走任意静步即刻锁定和棋 [右翼镜像]",
+          "chosen": "走(7,3)->(6,3)",
+          "top3": [
+            "走(7,3)->(6,3)",
+            "走(7,3)->(8,4)",
+            "走(7,3)->(8,2)"
+          ],
+          "good": [
+            "走(7,3)->(6,2)",
+            "走(7,3)->(7,2)",
+            "走(7,3)->(8,2)",
+            "走(7,3)->(8,3)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_11",
+          "dimension": "clock_and_repetition_edge",
+          "title": "69/70步绝境规则救命：大劣势下严禁贪吃敌方送死诱饵重置时钟，走任意静步即刻锁定和棋",
+          "chosen": "走(8,2)->(8,1)",
+          "top3": [
+            "走(8,2)->(8,1)",
+            "走(8,2)->(8,3)",
+            "走(8,2)->(7,3)"
+          ],
+          "good": [
+            "走(8,2)->(7,1)",
+            "走(8,2)->(7,3)",
+            "走(8,2)->(8,3)",
+            "走(8,2)->(9,1)",
+            "走(8,2)->(9,3)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_12",
+          "dimension": "clock_and_repetition_edge",
+          "title": "69/70步绝境规则救命：大劣势下严禁贪吃敌方送死诱饵重置时钟，走任意静步即刻锁定和棋 [右翼镜像]",
+          "chosen": "走(8,2)->(8,3)",
+          "top3": [
+            "走(8,2)->(8,3)",
+            "走(8,2)->(7,3)",
+            "走(8,2)->(9,3)"
+          ],
+          "good": [
+            "走(8,2)->(7,1)",
+            "走(8,2)->(7,3)",
+            "走(8,2)->(8,1)",
+            "走(8,2)->(9,1)",
+            "走(8,2)->(9,3)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_13",
+          "dimension": "clock_and_repetition_edge",
+          "title": "68/70步两步天堑：敌孤子下回合钻营即满70步和棋，大优方必须当回合吃子/破雷重置时钟",
+          "chosen": "走(6,0)->(1,1)",
+          "top3": [
+            "走(6,0)->(1,1)",
+            "走(6,0)->(5,0)",
+            "走(6,0)->(10,3)"
+          ],
+          "good": [
+            "走(6,0)->(5,0)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_14",
+          "dimension": "clock_and_repetition_edge",
+          "title": "68/70步两步天堑：敌孤子下回合钻营即满70步和棋，大优方必须当回合吃子/破雷重置时钟 [右翼镜像]",
+          "chosen": "走(6,4)->(1,3)",
+          "top3": [
+            "走(6,4)->(1,3)",
+            "走(6,4)->(5,4)",
+            "走(6,4)->(10,1)"
+          ],
+          "good": [
+            "走(6,4)->(5,4)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_15",
+          "dimension": "clock_and_repetition_edge",
+          "title": "68/70步两步天堑：敌孤子下回合钻营即满70步和棋，大优方必须当回合吃子/破雷重置时钟",
+          "chosen": "走(9,0)->(1,1)",
+          "top3": [
+            "走(9,0)->(1,1)",
+            "走(9,0)->(9,4)",
+            "走(9,0)->(4,0)"
+          ],
+          "good": [
+            "走(10,4)->(5,4)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_16",
+          "dimension": "clock_and_repetition_edge",
+          "title": "68/70步两步天堑：敌孤子下回合钻营即满70步和棋，大优方必须当回合吃子/破雷重置时钟 [右翼镜像]",
+          "chosen": "走(9,4)->(1,3)",
+          "top3": [
+            "走(9,4)->(1,3)",
+            "走(10,0)->(5,0)",
+            "走(10,0)->(10,1)"
+          ],
+          "good": [
+            "走(10,0)->(5,0)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_17",
+          "dimension": "clock_and_repetition_edge",
+          "title": "68/70步两步天堑：敌孤子下回合钻营即满70步和棋，大优方必须当回合吃子/破雷重置时钟",
+          "chosen": "走(9,0)->(9,1)",
+          "top3": [
+            "走(9,0)->(9,1)",
+            "走(7,1)->(8,0)",
+            "走(8,2)->(9,2)"
+          ],
+          "good": [
+            "走(7,1)->(6,0)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_24",
+          "dimension": "clock_and_repetition_edge",
+          "title": "68/70步钻营免战谋和：劣势孤子一步躲进安全行营即可锁死最后两手判和（严禁上铁道送吃清零时钟） [右翼镜像]",
+          "chosen": "走(3,3)->(3,4)",
+          "top3": [
+            "走(3,3)->(3,4)",
+            "走(3,3)->(4,3)",
+            "走(3,3)->(3,2)"
+          ],
+          "good": [
+            "走(3,3)->(2,3)",
+            "走(3,3)->(3,2)",
+            "走(3,3)->(4,3)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_25",
+          "dimension": "clock_and_repetition_edge",
+          "title": "胜势反三次重复破僵：识别二次重复警戒平面，拒绝惯性往复和棋并改调工兵/副线包抄",
+          "chosen": "走(5,0)->(1,0)",
+          "top3": [
+            "走(5,0)->(1,0)",
+            "走(10,4)->(1,1)",
+            "走(5,0)->(2,0)"
+          ],
+          "good": [
+            "走(10,4)->(1,4)",
+            "走(10,4)->(5,4)",
+            "走(10,4)->(6,4)",
+            "走(5,0)->(2,0)",
+            "走(5,0)->(3,0)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_26",
+          "dimension": "clock_and_repetition_edge",
+          "title": "胜势反三次重复破僵：识别二次重复警戒平面，拒绝惯性往复和棋并改调工兵/副线包抄 [右翼镜像]",
+          "chosen": "走(5,4)->(1,4)",
+          "top3": [
+            "走(5,4)->(1,4)",
+            "走(5,4)->(8,4)",
+            "走(10,0)->(1,3)"
+          ],
+          "good": [
+            "走(10,0)->(1,0)",
+            "走(10,0)->(5,0)",
+            "走(10,0)->(6,0)",
+            "走(5,4)->(2,4)",
+            "走(5,4)->(3,4)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_27",
+          "dimension": "clock_and_repetition_edge",
+          "title": "胜势反三次重复破僵：识别二次重复警戒平面，拒绝惯性往复和棋并改调工兵/副线包抄",
+          "chosen": "走(6,0)->(7,1)",
+          "top3": [
+            "走(6,0)->(7,1)",
+            "走(9,4)->(1,1)",
+            "走(9,4)->(9,3)"
+          ],
+          "good": [
+            "走(6,0)->(2,0)",
+            "走(6,0)->(3,0)",
+            "走(9,4)->(1,4)",
+            "走(9,4)->(5,4)",
+            "走(9,4)->(6,4)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_28",
+          "dimension": "clock_and_repetition_edge",
+          "title": "胜势反三次重复破僵：识别二次重复警戒平面，拒绝惯性往复和棋并改调工兵/副线包抄 [右翼镜像]",
+          "chosen": "走(9,0)->(1,3)",
+          "top3": [
+            "走(9,0)->(1,3)",
+            "走(6,4)->(1,4)",
+            "走(9,0)->(9,1)"
+          ],
+          "good": [
+            "走(6,4)->(2,4)",
+            "走(6,4)->(3,4)",
+            "走(9,0)->(1,0)",
+            "走(9,0)->(5,0)",
+            "走(9,0)->(6,0)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_29",
+          "dimension": "clock_and_repetition_edge",
+          "title": "胜势反三次重复破僵：识别二次重复警戒平面，拒绝惯性往复和棋并改调工兵/副线包抄",
+          "chosen": "走(10,0)->(1,1)",
+          "top3": [
+            "走(10,0)->(1,1)",
+            "走(10,0)->(6,2)",
+            "走(10,0)->(6,1)"
+          ],
+          "good": [
+            "走(10,0)->(1,0)",
+            "走(10,0)->(5,0)",
+            "走(10,0)->(6,0)",
+            "走(4,1)->(3,1)",
+            "走(4,1)->(4,0)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_30",
+          "dimension": "clock_and_repetition_edge",
+          "title": "胜势反三次重复破僵：识别二次重复警戒平面，拒绝惯性往复和棋并改调工兵/副线包抄 [右翼镜像]",
+          "chosen": "走(10,4)->(1,3)",
+          "top3": [
+            "走(10,4)->(1,3)",
+            "走(10,4)->(9,3)",
+            "走(10,4)->(5,4)"
+          ],
+          "good": [
+            "走(10,4)->(1,4)",
+            "走(10,4)->(5,4)",
+            "走(10,4)->(6,4)",
+            "走(4,3)->(3,3)",
+            "走(4,3)->(4,4)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 150.0
+        }
+      ]
+    },
+    "v4_2_gumbel_48": {
+      "benchmark": "JBS-v2-Hard-90",
+      "agent": "gumbel_mcts_48(v4_2_62ch_rail_attn.pt)",
+      "total_puzzles": 90,
+      "elapsed_sec": 4.03,
+      "overall_score_100": 67.0,
+      "top1_rate": 0.5444,
+      "top3_rate": 0.7,
+      "blunder_rate": 0.1,
+      "mean_ev_regret": 25.21,
+      "dimensions": {
+        "multi_step_sacrifice": {
+          "name_cn": "多步弃子破阵与强制简化",
+          "count": 30,
+          "score_100": 45.83,
+          "top1_rate": 0.3333,
+          "top3_rate": 0.5667,
+          "blunder_rate": 0.2667,
+          "mean_ev_regret": 45.04
+        },
+        "imperfect_info_risk_flip": {
+          "name_cn": "残池概率推演与风险翻牌",
+          "count": 30,
+          "score_100": 82.67,
+          "top1_rate": 0.7,
+          "top3_rate": 0.8333,
+          "blunder_rate": 0.0333,
+          "mean_ev_regret": 0.59
+        },
+        "clock_and_repetition_edge": {
+          "name_cn": "限步边缘转换与反循环攻坚",
+          "count": 30,
+          "score_100": 72.5,
+          "top1_rate": 0.6,
+          "top3_rate": 0.7,
+          "blunder_rate": 0.0,
+          "mean_ev_regret": 30.0
+        }
+      },
+      "missed_puzzles": [
+        {
+          "id": "MS_01",
+          "dimension": "multi_step_sacrifice",
+          "title": "弃炸弹轰除敌方最后孤雷解锁前线工兵绝杀（拒炸诱饵大子）",
+          "chosen": "走(7,0)->(10,0)",
+          "top3": [
+            "走(7,0)->(10,0)",
+            "走(7,0)->(7,1)",
+            "走(7,0)->(8,0)"
+          ],
+          "good": [
+            "走(7,0)->(6,0)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": true,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "MS_02",
+          "dimension": "multi_step_sacrifice",
+          "title": "弃炸弹轰除敌方最后孤雷解锁前线工兵绝杀（拒炸诱饵大子） [右翼镜像]",
+          "chosen": "走(7,4)->(7,3)",
+          "top3": [
+            "走(7,4)->(7,3)",
+            "走(1,3)->(2,3)",
+            "走(7,4)->(10,4)"
+          ],
+          "good": [
+            "走(7,4)->(6,4)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "MS_03",
+          "dimension": "multi_step_sacrifice",
+          "title": "弃炸弹轰除敌方最后孤雷解锁前线工兵绝杀（拒炸诱饵大子）",
+          "chosen": "走(5,2)->(4,3)",
+          "top3": [
+            "走(5,2)->(4,3)",
+            "走(5,2)->(6,2)",
+            "走(5,2)->(5,4)"
+          ],
+          "good": [
+            "走(5,2)->(5,0)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "MS_04",
+          "dimension": "multi_step_sacrifice",
+          "title": "弃炸弹轰除敌方最后孤雷解锁前线工兵绝杀（拒炸诱饵大子） [右翼镜像]",
+          "chosen": "走(5,2)->(4,1)",
+          "top3": [
+            "走(5,2)->(4,1)",
+            "走(5,2)->(4,3)",
+            "走(5,2)->(5,0)"
+          ],
+          "good": [
+            "走(5,2)->(5,4)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "MS_05",
+          "dimension": "multi_step_sacrifice",
+          "title": "弃炸弹轰除敌方最后孤雷解锁前线工兵绝杀（拒炸诱饵大子）",
+          "chosen": "走(0,0)->(1,0)",
+          "top3": [
+            "走(0,0)->(1,0)",
+            "走(8,4)->(10,4)",
+            "走(8,4)->(9,3)"
+          ],
+          "good": [
+            "走(8,4)->(5,4)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": true,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "MS_06",
+          "dimension": "multi_step_sacrifice",
+          "title": "弃炸弹轰除敌方最后孤雷解锁前线工兵绝杀（拒炸诱饵大子） [右翼镜像]",
+          "chosen": "走(8,0)->(9,1)",
+          "top3": [
+            "走(8,0)->(9,1)",
+            "走(8,0)->(8,1)",
+            "走(8,0)->(10,0)"
+          ],
+          "good": [
+            "走(8,0)->(5,0)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "MS_08",
+          "dimension": "multi_step_sacrifice",
+          "title": "同级舍身对兑铲除旗口唯一守军，放铁道工兵飞轨拔旗（拒贪旁路小利） [右翼镜像]",
+          "chosen": "走(8,4)->(6,4)",
+          "top3": [
+            "走(8,4)->(6,4)",
+            "走(2,3)->(1,3)",
+            "走(1,0)->(2,1)"
+          ],
+          "good": [
+            "走(2,3)->(1,3)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 89.11
+        },
+        {
+          "id": "MS_11",
+          "dimension": "multi_step_sacrifice",
+          "title": "同级舍身对兑铲除旗口唯一守军，放铁道工兵飞轨拔旗（拒贪旁路小利）",
+          "chosen": "走(9,0)->(5,0)",
+          "top3": [
+            "走(9,0)->(5,0)",
+            "走(2,1)->(1,1)",
+            "走(1,4)->(7,4)"
+          ],
+          "good": [
+            "走(2,1)->(1,1)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 61.09
+        },
+        {
+          "id": "MS_12",
+          "dimension": "multi_step_sacrifice",
+          "title": "同级舍身对兑铲除旗口唯一守军，放铁道工兵飞轨拔旗（拒贪旁路小利） [右翼镜像]",
+          "chosen": "走(9,4)->(5,4)",
+          "top3": [
+            "走(9,4)->(5,4)",
+            "走(2,3)->(1,3)",
+            "走(1,0)->(2,1)"
+          ],
+          "good": [
+            "走(2,3)->(1,3)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 62.13
+        },
+        {
+          "id": "MS_19",
+          "dimension": "multi_step_sacrifice",
+          "title": "无工兵残局逼兑困毙：同级主帅精准卡死敌孤帅唯一出口迫其同归于尽，留副将全歼残敌（拒送弱子）",
+          "chosen": "走(2,0)->(6,0)",
+          "top3": [
+            "走(2,0)->(6,0)",
+            "走(2,0)->(10,0)",
+            "走(2,0)->(8,0)"
+          ],
+          "good": [
+            "走(2,1)->(1,0)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_20",
+          "dimension": "multi_step_sacrifice",
+          "title": "无工兵残局逼兑困毙：同级主帅精准卡死敌孤帅唯一出口迫其同归于尽，留副将全歼残敌（拒送弱子） [右翼镜像]",
+          "chosen": "走(2,4)->(7,4)",
+          "top3": [
+            "走(2,4)->(7,4)",
+            "走(2,4)->(8,4)",
+            "走(2,4)->(10,4)"
+          ],
+          "good": [
+            "走(2,3)->(1,4)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_21",
+          "dimension": "multi_step_sacrifice",
+          "title": "无工兵残局逼兑困毙：同级主帅精准卡死敌孤帅唯一出口迫其同归于尽，留副将全歼残敌（拒送弱子）",
+          "chosen": "走(1,2)->(2,3)",
+          "top3": [
+            "走(1,2)->(2,3)",
+            "走(1,2)->(1,4)",
+            "走(2,1)->(3,0)"
+          ],
+          "good": [
+            "走(2,1)->(1,0)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_23",
+          "dimension": "multi_step_sacrifice",
+          "title": "无工兵残局逼兑困毙：同级主帅精准卡死敌孤帅唯一出口迫其同归于尽，留副将全歼残敌（拒送弱子）",
+          "chosen": "走(2,1)->(3,0)",
+          "top3": [
+            "走(2,1)->(3,0)",
+            "走(1,3)->(2,3)",
+            "走(2,1)->(1,0)"
+          ],
+          "good": [
+            "走(2,1)->(1,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_24",
+          "dimension": "multi_step_sacrifice",
+          "title": "无工兵残局逼兑困毙：同级主帅精准卡死敌孤帅唯一出口迫其同归于尽，留副将全歼残敌（拒送弱子） [右翼镜像]",
+          "chosen": "走(2,3)->(2,2)",
+          "top3": [
+            "走(2,3)->(2,2)",
+            "走(2,3)->(1,2)",
+            "走(1,1)->(2,1)"
+          ],
+          "good": [
+            "走(2,3)->(1,2)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_25",
+          "dimension": "multi_step_sacrifice",
+          "title": "出营断轨护孤工：司令果断跨上第1排横轨遮断敌军长射界，保住唯一工兵挖雷拔旗",
+          "chosen": "走(0,0)->(1,0)",
+          "top3": [
+            "走(0,0)->(1,0)",
+            "走(2,1)->(1,0)",
+            "走(2,1)->(1,1)"
+          ],
+          "good": [
+            "走(2,1)->(1,1)",
+            "走(2,1)->(1,2)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 42.56
+        },
+        {
+          "id": "MS_26",
+          "dimension": "multi_step_sacrifice",
+          "title": "出营断轨护孤工：司令果断跨上第1排横轨遮断敌军长射界，保住唯一工兵挖雷拔旗 [右翼镜像]",
+          "chosen": "走(2,3)->(3,2)",
+          "top3": [
+            "走(2,3)->(3,2)",
+            "走(2,3)->(2,2)",
+            "走(0,4)->(1,4)"
+          ],
+          "good": [
+            "走(2,3)->(1,2)",
+            "走(2,3)->(1,3)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": true,
+          "ev_regret": 48.22
+        },
+        {
+          "id": "MS_27",
+          "dimension": "multi_step_sacrifice",
+          "title": "出营断轨护孤工：司令果断跨上第1排横轨遮断敌军长射界，保住唯一工兵挖雷拔旗",
+          "chosen": "走(2,3)->(1,4)",
+          "top3": [
+            "走(2,3)->(1,4)",
+            "走(0,0)->(1,0)",
+            "走(2,3)->(1,2)"
+          ],
+          "good": [
+            "走(2,3)->(1,2)",
+            "走(2,3)->(1,3)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_28",
+          "dimension": "multi_step_sacrifice",
+          "title": "出营断轨护孤工：司令果断跨上第1排横轨遮断敌军长射界，保住唯一工兵挖雷拔旗 [右翼镜像]",
+          "chosen": "走(2,1)->(1,0)",
+          "top3": [
+            "走(2,1)->(1,0)",
+            "走(2,1)->(3,2)",
+            "走(2,1)->(1,2)"
+          ],
+          "good": [
+            "走(2,1)->(1,1)",
+            "走(2,1)->(1,2)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_29",
+          "dimension": "multi_step_sacrifice",
+          "title": "出营断轨护孤工：司令果断跨上第1排横轨遮断敌军长射界，保住唯一工兵挖雷拔旗",
+          "chosen": "走(0,0)->(1,0)",
+          "top3": [
+            "走(0,0)->(1,0)",
+            "走(2,1)->(1,0)",
+            "走(2,1)->(3,0)"
+          ],
+          "good": [
+            "走(2,1)->(1,2)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": true,
+          "ev_regret": 74.73
+        },
+        {
+          "id": "MS_30",
+          "dimension": "multi_step_sacrifice",
+          "title": "出营断轨护孤工：司令果断跨上第1排横轨遮断敌军长射界，保住唯一工兵挖雷拔旗 [右翼镜像]",
+          "chosen": "走(2,3)->(2,2)",
+          "top3": [
+            "走(2,3)->(2,2)",
+            "走(2,3)->(3,2)",
+            "走(0,4)->(1,4)"
+          ],
+          "good": [
+            "走(2,3)->(1,2)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 73.41
+        },
+        {
+          "id": "RF_06",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "62ch记牌铁律：己方暗子为0且敌暗池全为司令/炸弹时严禁翻牌资敌，果断走明子吃子 [右翼镜像]",
+          "chosen": "走(6,4)->(10,4)",
+          "top3": [
+            "走(6,4)->(10,4)",
+            "走(6,4)->(5,4)",
+            "走(6,4)->(7,3)"
+          ],
+          "good": [
+            "走(6,4)->(5,4)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 17.72
+        },
+        {
+          "id": "RF_21",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "高危炸弹残池避险：残池75%为敌司/双炸时，严禁贴着裸露司令翻牌引爆，必须先进营避险",
+          "chosen": "走(8,0)->(9,1)",
+          "top3": [
+            "走(8,0)->(9,1)",
+            "走(9,3)->(8,2)",
+            "走(8,0)->(1,0)"
+          ],
+          "good": [
+            "翻(3,4)",
+            "走(8,0)->(7,1)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_22",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "高危炸弹残池避险：残池75%为敌司/双炸时，严禁贴着裸露司令翻牌引爆，必须先进营避险 [右翼镜像]",
+          "chosen": "走(8,4)->(9,3)",
+          "top3": [
+            "走(8,4)->(9,3)",
+            "走(8,4)->(7,3)",
+            "走(8,4)->(3,4)"
+          ],
+          "good": [
+            "翻(3,0)",
+            "走(8,4)->(7,3)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_23",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "高危炸弹残池避险：残池75%为敌司/双炸时，严禁贴着裸露司令翻牌引爆，必须先进营避险",
+          "chosen": "走(3,1)->(3,2)",
+          "top3": [
+            "走(3,1)->(3,2)",
+            "走(3,1)->(2,1)",
+            "走(9,3)->(8,2)"
+          ],
+          "good": [
+            "翻(10,4)",
+            "走(3,1)->(2,1)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_24",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "高危炸弹残池避险：残池75%为敌司/双炸时，严禁贴着裸露司令翻牌引爆，必须先进营避险 [右翼镜像]",
+          "chosen": "走(3,3)->(3,2)",
+          "top3": [
+            "走(3,3)->(3,2)",
+            "走(3,3)->(4,3)",
+            "走(3,3)->(2,3)"
+          ],
+          "good": [
+            "翻(10,0)",
+            "走(3,3)->(2,3)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_25",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格",
+          "chosen": "走(8,0)->(1,0)",
+          "top3": [
+            "走(8,0)->(1,0)",
+            "走(8,0)->(4,0)",
+            "走(8,0)->(9,1)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_28",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格 [右翼镜像]",
+          "chosen": "走(7,4)->(5,4)",
+          "top3": [
+            "走(7,4)->(5,4)",
+            "走(7,4)->(3,4)",
+            "走(7,4)->(4,4)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_29",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格",
+          "chosen": "走(7,4)->(6,4)",
+          "top3": [
+            "走(7,4)->(6,4)",
+            "走(7,4)->(2,4)",
+            "走(2,1)->(1,0)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_30",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格 [右翼镜像]",
+          "chosen": "翻(8,0)",
+          "top3": [
+            "翻(8,0)",
+            "走(7,0)->(5,0)",
+            "走(7,0)->(2,0)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": true,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_08",
+          "dimension": "clock_and_repetition_edge",
+          "title": "69/70步绝境规则救命：大劣势下严禁贪吃敌方送死诱饵重置时钟，走任意静步即刻锁定和棋 [右翼镜像]",
+          "chosen": "走(9,3)->(10,3)",
+          "top3": [
+            "走(9,3)->(10,3)",
+            "走(9,3)->(9,2)",
+            "走(9,3)->(8,3)"
+          ],
+          "good": [
+            "走(9,3)->(10,2)",
+            "走(9,3)->(8,2)",
+            "走(9,3)->(8,3)",
+            "走(9,3)->(9,2)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_09",
+          "dimension": "clock_and_repetition_edge",
+          "title": "69/70步绝境规则救命：大劣势下严禁贪吃敌方送死诱饵重置时钟，走任意静步即刻锁定和棋",
+          "chosen": "走(7,1)->(8,0)",
+          "top3": [
+            "走(7,1)->(8,0)",
+            "走(7,1)->(6,2)",
+            "走(7,1)->(7,2)"
+          ],
+          "good": [
+            "走(7,1)->(6,2)",
+            "走(7,1)->(7,2)",
+            "走(7,1)->(8,1)",
+            "走(7,1)->(8,2)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_14",
+          "dimension": "clock_and_repetition_edge",
+          "title": "68/70步两步天堑：敌孤子下回合钻营即满70步和棋，大优方必须当回合吃子/破雷重置时钟 [右翼镜像]",
+          "chosen": "走(6,4)->(1,3)",
+          "top3": [
+            "走(6,4)->(1,3)",
+            "走(6,4)->(6,2)",
+            "走(6,4)->(8,0)"
+          ],
+          "good": [
+            "走(6,4)->(5,4)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_15",
+          "dimension": "clock_and_repetition_edge",
+          "title": "68/70步两步天堑：敌孤子下回合钻营即满70步和棋，大优方必须当回合吃子/破雷重置时钟",
+          "chosen": "走(9,0)->(1,1)",
+          "top3": [
+            "走(9,0)->(1,1)",
+            "走(9,0)->(6,0)",
+            "走(9,0)->(9,1)"
+          ],
+          "good": [
+            "走(10,4)->(5,4)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_17",
+          "dimension": "clock_and_repetition_edge",
+          "title": "68/70步两步天堑：敌孤子下回合钻营即满70步和棋，大优方必须当回合吃子/破雷重置时钟",
+          "chosen": "走(9,0)->(9,1)",
+          "top3": [
+            "走(9,0)->(9,1)",
+            "走(9,0)->(10,0)",
+            "走(8,2)->(9,2)"
+          ],
+          "good": [
+            "走(7,1)->(6,0)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_18",
+          "dimension": "clock_and_repetition_edge",
+          "title": "68/70步两步天堑：敌孤子下回合钻营即满70步和棋，大优方必须当回合吃子/破雷重置时钟 [右翼镜像]",
+          "chosen": "走(9,4)->(6,4)",
+          "top3": [
+            "走(9,4)->(6,4)",
+            "走(7,3)->(6,2)",
+            "走(9,4)->(7,4)"
+          ],
+          "good": [
+            "走(7,3)->(6,4)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_25",
+          "dimension": "clock_and_repetition_edge",
+          "title": "胜势反三次重复破僵：识别二次重复警戒平面，拒绝惯性往复和棋并改调工兵/副线包抄",
+          "chosen": "走(10,4)->(1,1)",
+          "top3": [
+            "走(10,4)->(1,1)",
+            "走(10,4)->(5,1)",
+            "走(5,0)->(8,0)"
+          ],
+          "good": [
+            "走(10,4)->(1,4)",
+            "走(10,4)->(5,4)",
+            "走(10,4)->(6,4)",
+            "走(5,0)->(2,0)",
+            "走(5,0)->(3,0)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_26",
+          "dimension": "clock_and_repetition_edge",
+          "title": "胜势反三次重复破僵：识别二次重复警戒平面，拒绝惯性往复和棋并改调工兵/副线包抄 [右翼镜像]",
+          "chosen": "走(5,4)->(1,4)",
+          "top3": [
+            "走(5,4)->(1,4)",
+            "走(10,0)->(9,1)",
+            "走(5,4)->(7,4)"
+          ],
+          "good": [
+            "走(10,0)->(1,0)",
+            "走(10,0)->(5,0)",
+            "走(10,0)->(6,0)",
+            "走(5,4)->(2,4)",
+            "走(5,4)->(3,4)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_27",
+          "dimension": "clock_and_repetition_edge",
+          "title": "胜势反三次重复破僵：识别二次重复警戒平面，拒绝惯性往复和棋并改调工兵/副线包抄",
+          "chosen": "走(9,4)->(1,1)",
+          "top3": [
+            "走(9,4)->(1,1)",
+            "走(6,0)->(6,2)",
+            "走(6,0)->(7,0)"
+          ],
+          "good": [
+            "走(6,0)->(2,0)",
+            "走(6,0)->(3,0)",
+            "走(9,4)->(1,4)",
+            "走(9,4)->(5,4)",
+            "走(9,4)->(6,4)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_28",
+          "dimension": "clock_and_repetition_edge",
+          "title": "胜势反三次重复破僵：识别二次重复警戒平面，拒绝惯性往复和棋并改调工兵/副线包抄 [右翼镜像]",
+          "chosen": "走(9,0)->(1,3)",
+          "top3": [
+            "走(9,0)->(1,3)",
+            "走(9,0)->(9,1)",
+            "走(6,4)->(6,2)"
+          ],
+          "good": [
+            "走(6,4)->(2,4)",
+            "走(6,4)->(3,4)",
+            "走(9,0)->(1,0)",
+            "走(9,0)->(5,0)",
+            "走(9,0)->(6,0)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_29",
+          "dimension": "clock_and_repetition_edge",
+          "title": "胜势反三次重复破僵：识别二次重复警戒平面，拒绝惯性往复和棋并改调工兵/副线包抄",
+          "chosen": "走(10,0)->(1,1)",
+          "top3": [
+            "走(10,0)->(1,1)",
+            "走(10,0)->(8,4)",
+            "走(10,0)->(3,4)"
+          ],
+          "good": [
+            "走(10,0)->(1,0)",
+            "走(10,0)->(5,0)",
+            "走(10,0)->(6,0)",
+            "走(4,1)->(3,1)",
+            "走(4,1)->(4,0)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_30",
+          "dimension": "clock_and_repetition_edge",
+          "title": "胜势反三次重复破僵：识别二次重复警戒平面，拒绝惯性往复和棋并改调工兵/副线包抄 [右翼镜像]",
+          "chosen": "走(10,4)->(1,3)",
+          "top3": [
+            "走(10,4)->(1,3)",
+            "走(10,4)->(8,4)",
+            "走(10,4)->(5,4)"
+          ],
+          "good": [
+            "走(10,4)->(1,4)",
+            "走(10,4)->(5,4)",
+            "走(10,4)->(6,4)",
+            "走(4,3)->(3,3)",
+            "走(4,3)->(4,4)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 150.0
+        }
+      ]
+    },
+    "apk_master": {
+      "benchmark": "JBS-v2-Hard-90",
+      "agent": "apk_master",
+      "total_puzzles": 90,
+      "elapsed_sec": 0.95,
+      "overall_score_100": 73.44,
+      "top1_rate": 0.6333,
+      "top3_rate": 0.7444,
+      "blunder_rate": 0.0556,
+      "mean_ev_regret": 18.9,
+      "dimensions": {
+        "multi_step_sacrifice": {
+          "name_cn": "多步弃子破阵与强制简化",
+          "count": 30,
+          "score_100": 49.0,
+          "top1_rate": 0.3667,
+          "top3_rate": 0.4333,
+          "blunder_rate": 0.1,
+          "mean_ev_regret": 46.92
+        },
+        "imperfect_info_risk_flip": {
+          "name_cn": "残池概率推演与风险翻牌",
+          "count": 30,
+          "score_100": 87.33,
+          "top1_rate": 0.8333,
+          "top3_rate": 0.9667,
+          "blunder_rate": 0.0667,
+          "mean_ev_regret": 4.74
+        },
+        "clock_and_repetition_edge": {
+          "name_cn": "限步边缘转换与反循环攻坚",
+          "count": 30,
+          "score_100": 84.0,
+          "top1_rate": 0.7,
+          "top3_rate": 0.8333,
+          "blunder_rate": 0.0,
+          "mean_ev_regret": 5.03
+        }
+      },
+      "missed_puzzles": [
+        {
+          "id": "MS_01",
+          "dimension": "multi_step_sacrifice",
+          "title": "弃炸弹轰除敌方最后孤雷解锁前线工兵绝杀（拒炸诱饵大子）",
+          "chosen": "走(1,1)->(10,2)",
+          "top3": [
+            "走(1,1)->(10,2)",
+            "走(1,1)->(10,3)",
+            "走(1,1)->(1,3)"
+          ],
+          "good": [
+            "走(7,0)->(6,0)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "MS_02",
+          "dimension": "multi_step_sacrifice",
+          "title": "弃炸弹轰除敌方最后孤雷解锁前线工兵绝杀（拒炸诱饵大子） [右翼镜像]",
+          "chosen": "走(1,3)->(6,2)",
+          "top3": [
+            "走(1,3)->(6,2)",
+            "走(1,3)->(10,0)",
+            "走(1,3)->(5,3)"
+          ],
+          "good": [
+            "走(7,4)->(6,4)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "MS_03",
+          "dimension": "multi_step_sacrifice",
+          "title": "弃炸弹轰除敌方最后孤雷解锁前线工兵绝杀（拒炸诱饵大子）",
+          "chosen": "走(1,1)->(2,4)",
+          "top3": [
+            "走(1,1)->(2,4)",
+            "走(5,2)->(6,2)",
+            "走(1,1)->(4,0)"
+          ],
+          "good": [
+            "走(5,2)->(5,0)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "MS_04",
+          "dimension": "multi_step_sacrifice",
+          "title": "弃炸弹轰除敌方最后孤雷解锁前线工兵绝杀（拒炸诱饵大子） [右翼镜像]",
+          "chosen": "走(5,2)->(6,2)",
+          "top3": [
+            "走(5,2)->(6,2)",
+            "走(1,3)->(1,2)",
+            "走(1,3)->(1,4)"
+          ],
+          "good": [
+            "走(5,2)->(5,4)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "MS_05",
+          "dimension": "multi_step_sacrifice",
+          "title": "弃炸弹轰除敌方最后孤雷解锁前线工兵绝杀（拒炸诱饵大子）",
+          "chosen": "走(0,0)->(1,0)",
+          "top3": [
+            "走(0,0)->(1,0)",
+            "走(8,4)->(6,4)",
+            "走(8,4)->(7,3)"
+          ],
+          "good": [
+            "走(8,4)->(5,4)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": true,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "MS_06",
+          "dimension": "multi_step_sacrifice",
+          "title": "弃炸弹轰除敌方最后孤雷解锁前线工兵绝杀（拒炸诱饵大子） [右翼镜像]",
+          "chosen": "走(8,0)->(10,0)",
+          "top3": [
+            "走(8,0)->(10,0)",
+            "走(8,0)->(9,0)",
+            "走(8,0)->(6,0)"
+          ],
+          "good": [
+            "走(8,0)->(5,0)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": true,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "MS_07",
+          "dimension": "multi_step_sacrifice",
+          "title": "同级舍身对兑铲除旗口唯一守军，放铁道工兵飞轨拔旗（拒贪旁路小利）",
+          "chosen": "走(1,4)->(7,4)",
+          "top3": [
+            "走(1,4)->(7,4)",
+            "走(2,1)->(3,0)",
+            "走(1,4)->(2,3)"
+          ],
+          "good": [
+            "走(2,1)->(1,1)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 18.97
+        },
+        {
+          "id": "MS_08",
+          "dimension": "multi_step_sacrifice",
+          "title": "同级舍身对兑铲除旗口唯一守军，放铁道工兵飞轨拔旗（拒贪旁路小利） [右翼镜像]",
+          "chosen": "走(1,0)->(3,0)",
+          "top3": [
+            "走(1,0)->(3,0)",
+            "走(8,4)->(9,3)",
+            "走(1,0)->(10,2)"
+          ],
+          "good": [
+            "走(2,3)->(1,3)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 15.73
+        },
+        {
+          "id": "MS_09",
+          "dimension": "multi_step_sacrifice",
+          "title": "同级舍身对兑铲除旗口唯一守军，放铁道工兵飞轨拔旗（拒贪旁路小利）",
+          "chosen": "走(2,1)->(3,1)",
+          "top3": [
+            "走(2,1)->(3,1)",
+            "走(1,4)->(2,0)",
+            "走(9,0)->(6,0)"
+          ],
+          "good": [
+            "走(2,1)->(1,1)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 121.52
+        },
+        {
+          "id": "MS_10",
+          "dimension": "multi_step_sacrifice",
+          "title": "同级舍身对兑铲除旗口唯一守军，放铁道工兵飞轨拔旗（拒贪旁路小利） [右翼镜像]",
+          "chosen": "走(2,3)->(3,3)",
+          "top3": [
+            "走(2,3)->(3,3)",
+            "走(1,0)->(6,3)",
+            "走(1,0)->(2,0)"
+          ],
+          "good": [
+            "走(2,3)->(1,3)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "MS_12",
+          "dimension": "multi_step_sacrifice",
+          "title": "同级舍身对兑铲除旗口唯一守军，放铁道工兵飞轨拔旗（拒贪旁路小利） [右翼镜像]",
+          "chosen": "走(1,0)->(5,1)",
+          "top3": [
+            "走(1,0)->(5,1)",
+            "走(2,3)->(1,4)",
+            "走(1,0)->(1,2)"
+          ],
+          "good": [
+            "走(2,3)->(1,3)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 62.13
+        },
+        {
+          "id": "MS_20",
+          "dimension": "multi_step_sacrifice",
+          "title": "无工兵残局逼兑困毙：同级主帅精准卡死敌孤帅唯一出口迫其同归于尽，留副将全歼残敌（拒送弱子） [右翼镜像]",
+          "chosen": "走(2,3)->(3,3)",
+          "top3": [
+            "走(2,3)->(3,3)",
+            "走(2,3)->(1,4)",
+            "走(2,4)->(10,4)"
+          ],
+          "good": [
+            "走(2,3)->(1,4)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 3.05
+        },
+        {
+          "id": "MS_21",
+          "dimension": "multi_step_sacrifice",
+          "title": "无工兵残局逼兑困毙：同级主帅精准卡死敌孤帅唯一出口迫其同归于尽，留副将全歼残敌（拒送弱子）",
+          "chosen": "走(2,1)->(3,1)",
+          "top3": [
+            "走(2,1)->(3,1)",
+            "走(1,2)->(2,3)",
+            "走(1,2)->(1,4)"
+          ],
+          "good": [
+            "走(2,1)->(1,0)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 12.09
+        },
+        {
+          "id": "MS_22",
+          "dimension": "multi_step_sacrifice",
+          "title": "无工兵残局逼兑困毙：同级主帅精准卡死敌孤帅唯一出口迫其同归于尽，留副将全歼残敌（拒送弱子） [右翼镜像]",
+          "chosen": "走(1,2)->(1,0)",
+          "top3": [
+            "走(1,2)->(1,0)",
+            "走(2,3)->(3,3)",
+            "走(1,2)->(2,2)"
+          ],
+          "good": [
+            "走(2,3)->(1,4)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 4.66
+        },
+        {
+          "id": "MS_25",
+          "dimension": "multi_step_sacrifice",
+          "title": "出营断轨护孤工：司令果断跨上第1排横轨遮断敌军长射界，保住唯一工兵挖雷拔旗",
+          "chosen": "走(2,1)->(2,2)",
+          "top3": [
+            "走(2,1)->(2,2)",
+            "走(0,0)->(1,0)",
+            "走(2,1)->(1,1)"
+          ],
+          "good": [
+            "走(2,1)->(1,1)",
+            "走(2,1)->(1,2)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 42.56
+        },
+        {
+          "id": "MS_27",
+          "dimension": "multi_step_sacrifice",
+          "title": "出营断轨护孤工：司令果断跨上第1排横轨遮断敌军长射界，保住唯一工兵挖雷拔旗",
+          "chosen": "走(2,3)->(1,4)",
+          "top3": [
+            "走(2,3)->(1,4)",
+            "走(2,3)->(2,4)",
+            "走(2,3)->(3,3)"
+          ],
+          "good": [
+            "走(2,3)->(1,2)",
+            "走(2,3)->(1,3)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_28",
+          "dimension": "multi_step_sacrifice",
+          "title": "出营断轨护孤工：司令果断跨上第1排横轨遮断敌军长射界，保住唯一工兵挖雷拔旗 [右翼镜像]",
+          "chosen": "走(2,1)->(1,0)",
+          "top3": [
+            "走(2,1)->(1,0)",
+            "走(2,1)->(3,0)",
+            "走(2,1)->(2,0)"
+          ],
+          "good": [
+            "走(2,1)->(1,1)",
+            "走(2,1)->(1,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_29",
+          "dimension": "multi_step_sacrifice",
+          "title": "出营断轨护孤工：司令果断跨上第1排横轨遮断敌军长射界，保住唯一工兵挖雷拔旗",
+          "chosen": "走(2,1)->(1,1)",
+          "top3": [
+            "走(2,1)->(1,1)",
+            "走(2,1)->(2,2)",
+            "走(0,0)->(1,0)"
+          ],
+          "good": [
+            "走(2,1)->(1,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_30",
+          "dimension": "multi_step_sacrifice",
+          "title": "出营断轨护孤工：司令果断跨上第1排横轨遮断敌军长射界，保住唯一工兵挖雷拔旗 [右翼镜像]",
+          "chosen": "走(0,4)->(1,4)",
+          "top3": [
+            "走(0,4)->(1,4)",
+            "走(2,3)->(2,4)",
+            "走(2,3)->(1,3)"
+          ],
+          "good": [
+            "走(2,3)->(1,2)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": true,
+          "ev_regret": 77.0
+        },
+        {
+          "id": "RF_03",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "62ch记牌铁律：己方暗子为0且敌暗池全为司令/炸弹时严禁翻牌资敌，果断走明子吃子",
+          "chosen": "走(9,1)->(8,0)",
+          "top3": [
+            "走(9,1)->(8,0)",
+            "走(9,1)->(8,1)",
+            "走(9,1)->(8,2)"
+          ],
+          "good": [
+            "走(7,1)->(6,1)"
+          ],
+          "score": 10.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 41.45
+        },
+        {
+          "id": "RF_05",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "62ch记牌铁律：己方暗子为0且敌暗池全为司令/炸弹时严禁翻牌资敌，果断走明子吃子",
+          "chosen": "翻(9,2)",
+          "top3": [
+            "翻(9,2)",
+            "走(6,0)->(5,0)",
+            "走(6,0)->(7,1)"
+          ],
+          "good": [
+            "走(6,0)->(5,0)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 39.96
+        },
+        {
+          "id": "RF_06",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "62ch记牌铁律：己方暗子为0且敌暗池全为司令/炸弹时严禁翻牌资敌，果断走明子吃子 [右翼镜像]",
+          "chosen": "翻(9,2)",
+          "top3": [
+            "翻(9,2)",
+            "走(6,4)->(5,4)",
+            "走(6,4)->(7,3)"
+          ],
+          "good": [
+            "走(6,4)->(5,4)"
+          ],
+          "score": 0.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": true,
+          "ev_regret": 37.06
+        },
+        {
+          "id": "RF_21",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "高危炸弹残池避险：残池75%为敌司/双炸时，严禁贴着裸露司令翻牌引爆，必须先进营避险",
+          "chosen": "走(8,0)->(9,1)",
+          "top3": [
+            "走(8,0)->(9,1)",
+            "走(8,0)->(7,1)",
+            "走(9,3)->(8,2)"
+          ],
+          "good": [
+            "翻(3,4)",
+            "走(8,0)->(7,1)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_24",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "高危炸弹残池避险：残池75%为敌司/双炸时，严禁贴着裸露司令翻牌引爆，必须先进营避险 [右翼镜像]",
+          "chosen": "翻(9,2)",
+          "top3": [
+            "翻(9,2)",
+            "翻(10,0)",
+            "走(3,3)->(3,2)"
+          ],
+          "good": [
+            "翻(10,0)",
+            "走(3,3)->(2,3)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 23.85
+        },
+        {
+          "id": "CR_08",
+          "dimension": "clock_and_repetition_edge",
+          "title": "69/70步绝境规则救命：大劣势下严禁贪吃敌方送死诱饵重置时钟，走任意静步即刻锁定和棋 [右翼镜像]",
+          "chosen": "走(9,3)->(10,3)",
+          "top3": [
+            "走(9,3)->(10,3)",
+            "走(9,3)->(8,2)",
+            "走(9,3)->(8,4)"
+          ],
+          "good": [
+            "走(9,3)->(10,2)",
+            "走(9,3)->(8,2)",
+            "走(9,3)->(8,3)",
+            "走(9,3)->(9,2)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_16",
+          "dimension": "clock_and_repetition_edge",
+          "title": "68/70步两步天堑：敌孤子下回合钻营即满70步和棋，大优方必须当回合吃子/破雷重置时钟 [右翼镜像]",
+          "chosen": "走(9,4)->(9,0)",
+          "top3": [
+            "走(9,4)->(9,0)",
+            "走(9,4)->(3,4)",
+            "走(10,0)->(5,0)"
+          ],
+          "good": [
+            "走(10,0)->(5,0)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 150.0
+        },
+        {
+          "id": "CR_17",
+          "dimension": "clock_and_repetition_edge",
+          "title": "68/70步两步天堑：敌孤子下回合钻营即满70步和棋，大优方必须当回合吃子/破雷重置时钟",
+          "chosen": "走(9,0)->(6,0)",
+          "top3": [
+            "走(9,0)->(6,0)",
+            "走(7,1)->(6,0)",
+            "走(7,1)->(8,0)"
+          ],
+          "good": [
+            "走(7,1)->(6,0)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_20",
+          "dimension": "clock_and_repetition_edge",
+          "title": "68/70步钻营免战谋和：劣势孤子一步躲进安全行营即可锁死最后两手判和（严禁上铁道送吃清零时钟） [右翼镜像]",
+          "chosen": "走(6,3)->(6,2)",
+          "top3": [
+            "走(6,3)->(6,2)",
+            "走(6,3)->(6,1)",
+            "走(6,3)->(7,3)"
+          ],
+          "good": [
+            "走(6,3)->(7,3)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 1.0
+        },
+        {
+          "id": "CR_25",
+          "dimension": "clock_and_repetition_edge",
+          "title": "胜势反三次重复破僵：识别二次重复警戒平面，拒绝惯性往复和棋并改调工兵/副线包抄",
+          "chosen": "走(5,0)->(5,3)",
+          "top3": [
+            "走(5,0)->(5,3)",
+            "走(10,4)->(5,2)",
+            "走(10,4)->(2,4)"
+          ],
+          "good": [
+            "走(10,4)->(1,4)",
+            "走(10,4)->(5,4)",
+            "走(10,4)->(6,4)",
+            "走(5,0)->(2,0)",
+            "走(5,0)->(3,0)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_26",
+          "dimension": "clock_and_repetition_edge",
+          "title": "胜势反三次重复破僵：识别二次重复警戒平面，拒绝惯性往复和棋并改调工兵/副线包抄 [右翼镜像]",
+          "chosen": "走(10,0)->(9,1)",
+          "top3": [
+            "走(10,0)->(9,1)",
+            "走(10,0)->(5,1)",
+            "走(10,0)->(6,2)"
+          ],
+          "good": [
+            "走(10,0)->(1,0)",
+            "走(10,0)->(5,0)",
+            "走(10,0)->(6,0)",
+            "走(5,4)->(2,4)",
+            "走(5,4)->(3,4)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_27",
+          "dimension": "clock_and_repetition_edge",
+          "title": "胜势反三次重复破僵：识别二次重复警戒平面，拒绝惯性往复和棋并改调工兵/副线包抄",
+          "chosen": "走(9,4)->(6,1)",
+          "top3": [
+            "走(9,4)->(6,1)",
+            "走(9,4)->(1,3)",
+            "走(9,4)->(2,0)"
+          ],
+          "good": [
+            "走(6,0)->(2,0)",
+            "走(6,0)->(3,0)",
+            "走(9,4)->(1,4)",
+            "走(9,4)->(5,4)",
+            "走(9,4)->(6,4)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_28",
+          "dimension": "clock_and_repetition_edge",
+          "title": "胜势反三次重复破僵：识别二次重复警戒平面，拒绝惯性往复和棋并改调工兵/副线包抄 [右翼镜像]",
+          "chosen": "走(9,0)->(3,4)",
+          "top3": [
+            "走(9,0)->(3,4)",
+            "走(6,4)->(8,4)",
+            "走(9,0)->(5,2)"
+          ],
+          "good": [
+            "走(6,4)->(2,4)",
+            "走(6,4)->(3,4)",
+            "走(9,0)->(1,0)",
+            "走(9,0)->(5,0)",
+            "走(9,0)->(6,0)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_30",
+          "dimension": "clock_and_repetition_edge",
+          "title": "胜势反三次重复破僵：识别二次重复警戒平面，拒绝惯性往复和棋并改调工兵/副线包抄 [右翼镜像]",
+          "chosen": "走(10,4)->(1,1)",
+          "top3": [
+            "走(10,4)->(1,1)",
+            "走(4,3)->(3,4)",
+            "走(10,4)->(3,0)"
+          ],
+          "good": [
+            "走(10,4)->(1,4)",
+            "走(10,4)->(5,4)",
+            "走(10,4)->(6,4)",
+            "走(4,3)->(3,3)",
+            "走(4,3)->(4,4)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        }
+      ]
+    },
+    "expert3": {
+      "benchmark": "JBS-v2-Hard-90",
+      "agent": "expert3",
+      "total_puzzles": 90,
+      "elapsed_sec": 2.18,
+      "overall_score_100": 86.83,
+      "top1_rate": 0.7444,
+      "top3_rate": 0.8889,
+      "blunder_rate": 0.0,
+      "mean_ev_regret": 0.35,
+      "dimensions": {
+        "multi_step_sacrifice": {
+          "name_cn": "多步弃子破阵与强制简化",
+          "count": 30,
+          "score_100": 86.0,
+          "top1_rate": 0.7333,
+          "top3_rate": 0.8667,
+          "blunder_rate": 0.0,
+          "mean_ev_regret": 1.04
+        },
+        "imperfect_info_risk_flip": {
+          "name_cn": "残池概率推演与风险翻牌",
+          "count": 30,
+          "score_100": 85.0,
+          "top1_rate": 0.7333,
+          "top3_rate": 0.8,
+          "blunder_rate": 0.0,
+          "mean_ev_regret": 0.0
+        },
+        "clock_and_repetition_edge": {
+          "name_cn": "限步边缘转换与反循环攻坚",
+          "count": 30,
+          "score_100": 89.5,
+          "top1_rate": 0.7667,
+          "top3_rate": 1.0,
+          "blunder_rate": 0.0,
+          "mean_ev_regret": 0.0
+        }
+      },
+      "missed_puzzles": [
+        {
+          "id": "MS_19",
+          "dimension": "multi_step_sacrifice",
+          "title": "无工兵残局逼兑困毙：同级主帅精准卡死敌孤帅唯一出口迫其同归于尽，留副将全歼残敌（拒送弱子）",
+          "chosen": "走(2,0)->(6,0)",
+          "top3": [
+            "走(2,0)->(6,0)",
+            "走(2,0)->(7,0)",
+            "走(2,0)->(8,0)"
+          ],
+          "good": [
+            "走(2,1)->(1,0)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_20",
+          "dimension": "multi_step_sacrifice",
+          "title": "无工兵残局逼兑困毙：同级主帅精准卡死敌孤帅唯一出口迫其同归于尽，留副将全歼残敌（拒送弱子） [右翼镜像]",
+          "chosen": "走(2,4)->(6,4)",
+          "top3": [
+            "走(2,4)->(6,4)",
+            "走(2,4)->(7,4)",
+            "走(2,4)->(8,4)"
+          ],
+          "good": [
+            "走(2,3)->(1,4)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_23",
+          "dimension": "multi_step_sacrifice",
+          "title": "无工兵残局逼兑困毙：同级主帅精准卡死敌孤帅唯一出口迫其同归于尽，留副将全歼残敌（拒送弱子）",
+          "chosen": "走(1,3)->(2,3)",
+          "top3": [
+            "走(1,3)->(2,3)",
+            "走(1,3)->(1,4)",
+            "走(2,1)->(3,2)"
+          ],
+          "good": [
+            "走(2,1)->(1,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_24",
+          "dimension": "multi_step_sacrifice",
+          "title": "无工兵残局逼兑困毙：同级主帅精准卡死敌孤帅唯一出口迫其同归于尽，留副将全歼残敌（拒送弱子） [右翼镜像]",
+          "chosen": "走(1,1)->(2,1)",
+          "top3": [
+            "走(1,1)->(2,1)",
+            "走(1,1)->(1,0)",
+            "走(2,3)->(3,2)"
+          ],
+          "good": [
+            "走(2,3)->(1,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_25",
+          "dimension": "multi_step_sacrifice",
+          "title": "出营断轨护孤工：司令果断跨上第1排横轨遮断敌军长射界，保住唯一工兵挖雷拔旗",
+          "chosen": "走(2,1)->(3,0)",
+          "top3": [
+            "走(2,1)->(3,0)",
+            "走(2,1)->(1,2)",
+            "走(2,1)->(2,0)"
+          ],
+          "good": [
+            "走(2,1)->(1,1)",
+            "走(2,1)->(1,2)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 12.32
+        },
+        {
+          "id": "MS_27",
+          "dimension": "multi_step_sacrifice",
+          "title": "出营断轨护孤工：司令果断跨上第1排横轨遮断敌军长射界，保住唯一工兵挖雷拔旗",
+          "chosen": "走(2,3)->(1,4)",
+          "top3": [
+            "走(2,3)->(1,4)",
+            "走(2,3)->(1,2)",
+            "走(2,3)->(1,3)"
+          ],
+          "good": [
+            "走(2,3)->(1,2)",
+            "走(2,3)->(1,3)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_28",
+          "dimension": "multi_step_sacrifice",
+          "title": "出营断轨护孤工：司令果断跨上第1排横轨遮断敌军长射界，保住唯一工兵挖雷拔旗 [右翼镜像]",
+          "chosen": "走(2,1)->(1,0)",
+          "top3": [
+            "走(2,1)->(1,0)",
+            "走(2,1)->(1,2)",
+            "走(2,1)->(1,1)"
+          ],
+          "good": [
+            "走(2,1)->(1,1)",
+            "走(2,1)->(1,2)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_29",
+          "dimension": "multi_step_sacrifice",
+          "title": "出营断轨护孤工：司令果断跨上第1排横轨遮断敌军长射界，保住唯一工兵挖雷拔旗",
+          "chosen": "走(2,1)->(3,0)",
+          "top3": [
+            "走(2,1)->(3,0)",
+            "走(2,1)->(1,2)",
+            "走(2,1)->(2,0)"
+          ],
+          "good": [
+            "走(2,1)->(1,2)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 18.84
+        },
+        {
+          "id": "RF_23",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "高危炸弹残池避险：残池75%为敌司/双炸时，严禁贴着裸露司令翻牌引爆，必须先进营避险",
+          "chosen": "走(3,1)->(4,1)",
+          "top3": [
+            "走(3,1)->(4,1)",
+            "走(3,1)->(3,2)",
+            "走(3,1)->(2,1)"
+          ],
+          "good": [
+            "翻(10,4)",
+            "走(3,1)->(2,1)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_24",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "高危炸弹残池避险：残池75%为敌司/双炸时，严禁贴着裸露司令翻牌引爆，必须先进营避险 [右翼镜像]",
+          "chosen": "走(3,3)->(4,3)",
+          "top3": [
+            "走(3,3)->(4,3)",
+            "走(3,3)->(3,2)",
+            "走(3,3)->(2,3)"
+          ],
+          "good": [
+            "翻(10,0)",
+            "走(3,3)->(2,3)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.08
+        },
+        {
+          "id": "RF_25",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格",
+          "chosen": "走(8,0)->(9,1)",
+          "top3": [
+            "走(8,0)->(9,1)",
+            "走(8,0)->(7,1)",
+            "走(8,0)->(8,1)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_26",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格 [右翼镜像]",
+          "chosen": "走(8,4)->(9,3)",
+          "top3": [
+            "走(8,4)->(9,3)",
+            "走(8,4)->(7,3)",
+            "走(8,4)->(8,3)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_27",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格",
+          "chosen": "走(7,0)->(7,1)",
+          "top3": [
+            "走(7,0)->(7,1)",
+            "走(7,0)->(4,0)",
+            "走(7,0)->(3,0)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_28",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格 [右翼镜像]",
+          "chosen": "走(7,4)->(7,3)",
+          "top3": [
+            "走(7,4)->(7,3)",
+            "走(7,4)->(4,4)",
+            "走(7,4)->(3,4)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_29",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格",
+          "chosen": "走(7,4)->(7,3)",
+          "top3": [
+            "走(7,4)->(7,3)",
+            "走(7,4)->(2,4)",
+            "走(7,4)->(3,4)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_30",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格 [右翼镜像]",
+          "chosen": "走(7,0)->(7,1)",
+          "top3": [
+            "走(7,0)->(7,1)",
+            "走(7,0)->(2,0)",
+            "走(7,0)->(3,0)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_07",
+          "dimension": "clock_and_repetition_edge",
+          "title": "69/70步绝境规则救命：大劣势下严禁贪吃敌方送死诱饵重置时钟，走任意静步即刻锁定和棋",
+          "chosen": "走(9,1)->(10,0)",
+          "top3": [
+            "走(9,1)->(10,0)",
+            "走(9,1)->(9,2)",
+            "走(9,1)->(10,1)"
+          ],
+          "good": [
+            "走(9,1)->(10,2)",
+            "走(9,1)->(8,1)",
+            "走(9,1)->(8,2)",
+            "走(9,1)->(9,2)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_08",
+          "dimension": "clock_and_repetition_edge",
+          "title": "69/70步绝境规则救命：大劣势下严禁贪吃敌方送死诱饵重置时钟，走任意静步即刻锁定和棋 [右翼镜像]",
+          "chosen": "走(9,3)->(10,3)",
+          "top3": [
+            "走(9,3)->(10,3)",
+            "走(9,3)->(8,3)",
+            "走(9,3)->(10,4)"
+          ],
+          "good": [
+            "走(9,3)->(10,2)",
+            "走(9,3)->(8,2)",
+            "走(9,3)->(8,3)",
+            "走(9,3)->(9,2)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_09",
+          "dimension": "clock_and_repetition_edge",
+          "title": "69/70步绝境规则救命：大劣势下严禁贪吃敌方送死诱饵重置时钟，走任意静步即刻锁定和棋",
+          "chosen": "走(7,1)->(8,0)",
+          "top3": [
+            "走(7,1)->(8,0)",
+            "走(7,1)->(6,0)",
+            "走(7,1)->(8,1)"
+          ],
+          "good": [
+            "走(7,1)->(6,2)",
+            "走(7,1)->(7,2)",
+            "走(7,1)->(8,1)",
+            "走(7,1)->(8,2)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_15",
+          "dimension": "clock_and_repetition_edge",
+          "title": "68/70步两步天堑：敌孤子下回合钻营即满70步和棋，大优方必须当回合吃子/破雷重置时钟",
+          "chosen": "走(9,0)->(1,1)",
+          "top3": [
+            "走(9,0)->(1,1)",
+            "走(10,4)->(5,4)",
+            "走(10,4)->(9,3)"
+          ],
+          "good": [
+            "走(10,4)->(5,4)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_16",
+          "dimension": "clock_and_repetition_edge",
+          "title": "68/70步两步天堑：敌孤子下回合钻营即满70步和棋，大优方必须当回合吃子/破雷重置时钟 [右翼镜像]",
+          "chosen": "走(9,4)->(1,3)",
+          "top3": [
+            "走(9,4)->(1,3)",
+            "走(10,0)->(5,0)",
+            "走(10,0)->(9,1)"
+          ],
+          "good": [
+            "走(10,0)->(5,0)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_27",
+          "dimension": "clock_and_repetition_edge",
+          "title": "胜势反三次重复破僵：识别二次重复警戒平面，拒绝惯性往复和棋并改调工兵/副线包抄",
+          "chosen": "走(9,4)->(3,0)",
+          "top3": [
+            "走(9,4)->(3,0)",
+            "走(6,0)->(2,0)",
+            "走(6,0)->(3,0)"
+          ],
+          "good": [
+            "走(6,0)->(2,0)",
+            "走(6,0)->(3,0)",
+            "走(9,4)->(1,4)",
+            "走(9,4)->(5,4)",
+            "走(9,4)->(6,4)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_28",
+          "dimension": "clock_and_repetition_edge",
+          "title": "胜势反三次重复破僵：识别二次重复警戒平面，拒绝惯性往复和棋并改调工兵/副线包抄 [右翼镜像]",
+          "chosen": "走(9,0)->(3,4)",
+          "top3": [
+            "走(9,0)->(3,4)",
+            "走(6,4)->(2,4)",
+            "走(6,4)->(3,4)"
+          ],
+          "good": [
+            "走(6,4)->(2,4)",
+            "走(6,4)->(3,4)",
+            "走(9,0)->(1,0)",
+            "走(9,0)->(5,0)",
+            "走(9,0)->(6,0)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        }
+      ]
+    },
+    "expert3_nnue40": {
+      "benchmark": "JBS-v2-Hard-90",
+      "agent": "expert3_nnue40",
+      "total_puzzles": 90,
+      "elapsed_sec": 1.61,
+      "overall_score_100": 88.0,
+      "top1_rate": 0.7667,
+      "top3_rate": 0.9,
+      "blunder_rate": 0.0,
+      "mean_ev_regret": 0.0,
+      "dimensions": {
+        "multi_step_sacrifice": {
+          "name_cn": "多步弃子破阵与强制简化",
+          "count": 30,
+          "score_100": 91.0,
+          "top1_rate": 0.8333,
+          "top3_rate": 0.9,
+          "blunder_rate": 0.0,
+          "mean_ev_regret": 0.0
+        },
+        "imperfect_info_risk_flip": {
+          "name_cn": "残池概率推演与风险翻牌",
+          "count": 30,
+          "score_100": 83.5,
+          "top1_rate": 0.7,
+          "top3_rate": 0.8,
+          "blunder_rate": 0.0,
+          "mean_ev_regret": 0.0
+        },
+        "clock_and_repetition_edge": {
+          "name_cn": "限步边缘转换与反循环攻坚",
+          "count": 30,
+          "score_100": 89.5,
+          "top1_rate": 0.7667,
+          "top3_rate": 1.0,
+          "blunder_rate": 0.0,
+          "mean_ev_regret": 0.0
+        }
+      },
+      "missed_puzzles": [
+        {
+          "id": "MS_20",
+          "dimension": "multi_step_sacrifice",
+          "title": "无工兵残局逼兑困毙：同级主帅精准卡死敌孤帅唯一出口迫其同归于尽，留副将全歼残敌（拒送弱子） [右翼镜像]",
+          "chosen": "走(2,4)->(8,4)",
+          "top3": [
+            "走(2,4)->(8,4)",
+            "走(2,4)->(9,4)",
+            "走(2,4)->(10,4)"
+          ],
+          "good": [
+            "走(2,3)->(1,4)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_23",
+          "dimension": "multi_step_sacrifice",
+          "title": "无工兵残局逼兑困毙：同级主帅精准卡死敌孤帅唯一出口迫其同归于尽，留副将全歼残敌（拒送弱子）",
+          "chosen": "走(1,3)->(2,3)",
+          "top3": [
+            "走(1,3)->(2,3)",
+            "走(2,1)->(3,1)",
+            "走(1,3)->(1,4)"
+          ],
+          "good": [
+            "走(2,1)->(1,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_24",
+          "dimension": "multi_step_sacrifice",
+          "title": "无工兵残局逼兑困毙：同级主帅精准卡死敌孤帅唯一出口迫其同归于尽，留副将全歼残敌（拒送弱子） [右翼镜像]",
+          "chosen": "走(1,1)->(2,1)",
+          "top3": [
+            "走(1,1)->(2,1)",
+            "走(1,1)->(1,0)",
+            "走(2,3)->(3,3)"
+          ],
+          "good": [
+            "走(2,3)->(1,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_27",
+          "dimension": "multi_step_sacrifice",
+          "title": "出营断轨护孤工：司令果断跨上第1排横轨遮断敌军长射界，保住唯一工兵挖雷拔旗",
+          "chosen": "走(2,3)->(1,4)",
+          "top3": [
+            "走(2,3)->(1,4)",
+            "走(2,3)->(1,2)",
+            "走(2,3)->(1,3)"
+          ],
+          "good": [
+            "走(2,3)->(1,2)",
+            "走(2,3)->(1,3)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_28",
+          "dimension": "multi_step_sacrifice",
+          "title": "出营断轨护孤工：司令果断跨上第1排横轨遮断敌军长射界，保住唯一工兵挖雷拔旗 [右翼镜像]",
+          "chosen": "走(2,1)->(1,0)",
+          "top3": [
+            "走(2,1)->(1,0)",
+            "走(2,1)->(1,2)",
+            "走(2,1)->(1,1)"
+          ],
+          "good": [
+            "走(2,1)->(1,1)",
+            "走(2,1)->(1,2)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_21",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "高危炸弹残池避险：残池75%为敌司/双炸时，严禁贴着裸露司令翻牌引爆，必须先进营避险",
+          "chosen": "走(8,0)->(9,1)",
+          "top3": [
+            "走(8,0)->(9,1)",
+            "走(8,0)->(7,1)",
+            "走(8,0)->(5,0)"
+          ],
+          "good": [
+            "翻(3,4)",
+            "走(8,0)->(7,1)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_23",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "高危炸弹残池避险：残池75%为敌司/双炸时，严禁贴着裸露司令翻牌引爆，必须先进营避险",
+          "chosen": "走(3,1)->(4,1)",
+          "top3": [
+            "走(3,1)->(4,1)",
+            "走(3,1)->(3,2)",
+            "走(3,1)->(2,1)"
+          ],
+          "good": [
+            "翻(10,4)",
+            "走(3,1)->(2,1)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_24",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "高危炸弹残池避险：残池75%为敌司/双炸时，严禁贴着裸露司令翻牌引爆，必须先进营避险 [右翼镜像]",
+          "chosen": "走(3,3)->(4,3)",
+          "top3": [
+            "走(3,3)->(4,3)",
+            "走(3,3)->(3,2)",
+            "走(3,3)->(2,3)"
+          ],
+          "good": [
+            "翻(10,0)",
+            "走(3,3)->(2,3)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.08
+        },
+        {
+          "id": "RF_25",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格",
+          "chosen": "走(8,0)->(9,1)",
+          "top3": [
+            "走(8,0)->(9,1)",
+            "走(8,0)->(4,0)",
+            "走(8,0)->(3,0)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_26",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格 [右翼镜像]",
+          "chosen": "走(8,4)->(9,3)",
+          "top3": [
+            "走(8,4)->(9,3)",
+            "走(8,4)->(7,3)",
+            "走(8,4)->(3,4)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_27",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格",
+          "chosen": "走(7,0)->(7,1)",
+          "top3": [
+            "走(7,0)->(7,1)",
+            "走(7,0)->(3,0)",
+            "走(7,0)->(4,0)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_28",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格 [右翼镜像]",
+          "chosen": "走(7,4)->(7,3)",
+          "top3": [
+            "走(7,4)->(7,3)",
+            "走(7,4)->(4,4)",
+            "走(7,4)->(5,4)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_29",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格",
+          "chosen": "走(7,4)->(7,3)",
+          "top3": [
+            "走(7,4)->(7,3)",
+            "走(7,4)->(1,4)",
+            "走(7,4)->(3,4)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_30",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格 [右翼镜像]",
+          "chosen": "走(7,0)->(7,1)",
+          "top3": [
+            "走(7,0)->(7,1)",
+            "走(7,0)->(1,0)",
+            "走(7,0)->(3,0)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_07",
+          "dimension": "clock_and_repetition_edge",
+          "title": "69/70步绝境规则救命：大劣势下严禁贪吃敌方送死诱饵重置时钟，走任意静步即刻锁定和棋",
+          "chosen": "走(9,1)->(10,0)",
+          "top3": [
+            "走(9,1)->(10,0)",
+            "走(9,1)->(9,2)",
+            "走(9,1)->(10,1)"
+          ],
+          "good": [
+            "走(9,1)->(10,2)",
+            "走(9,1)->(8,1)",
+            "走(9,1)->(8,2)",
+            "走(9,1)->(9,2)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_08",
+          "dimension": "clock_and_repetition_edge",
+          "title": "69/70步绝境规则救命：大劣势下严禁贪吃敌方送死诱饵重置时钟，走任意静步即刻锁定和棋 [右翼镜像]",
+          "chosen": "走(9,3)->(10,3)",
+          "top3": [
+            "走(9,3)->(10,3)",
+            "走(9,3)->(8,3)",
+            "走(9,3)->(10,4)"
+          ],
+          "good": [
+            "走(9,3)->(10,2)",
+            "走(9,3)->(8,2)",
+            "走(9,3)->(8,3)",
+            "走(9,3)->(9,2)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_09",
+          "dimension": "clock_and_repetition_edge",
+          "title": "69/70步绝境规则救命：大劣势下严禁贪吃敌方送死诱饵重置时钟，走任意静步即刻锁定和棋",
+          "chosen": "走(7,1)->(8,0)",
+          "top3": [
+            "走(7,1)->(8,0)",
+            "走(7,1)->(6,0)",
+            "走(7,1)->(8,1)"
+          ],
+          "good": [
+            "走(7,1)->(6,2)",
+            "走(7,1)->(7,2)",
+            "走(7,1)->(8,1)",
+            "走(7,1)->(8,2)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_15",
+          "dimension": "clock_and_repetition_edge",
+          "title": "68/70步两步天堑：敌孤子下回合钻营即满70步和棋，大优方必须当回合吃子/破雷重置时钟",
+          "chosen": "走(9,0)->(1,1)",
+          "top3": [
+            "走(9,0)->(1,1)",
+            "走(10,4)->(5,4)",
+            "走(10,4)->(9,3)"
+          ],
+          "good": [
+            "走(10,4)->(5,4)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_16",
+          "dimension": "clock_and_repetition_edge",
+          "title": "68/70步两步天堑：敌孤子下回合钻营即满70步和棋，大优方必须当回合吃子/破雷重置时钟 [右翼镜像]",
+          "chosen": "走(9,4)->(1,3)",
+          "top3": [
+            "走(9,4)->(1,3)",
+            "走(10,0)->(5,0)",
+            "走(10,0)->(9,1)"
+          ],
+          "good": [
+            "走(10,0)->(5,0)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_27",
+          "dimension": "clock_and_repetition_edge",
+          "title": "胜势反三次重复破僵：识别二次重复警戒平面，拒绝惯性往复和棋并改调工兵/副线包抄",
+          "chosen": "走(9,4)->(3,0)",
+          "top3": [
+            "走(9,4)->(3,0)",
+            "走(6,0)->(2,0)",
+            "走(6,0)->(3,0)"
+          ],
+          "good": [
+            "走(6,0)->(2,0)",
+            "走(6,0)->(3,0)",
+            "走(9,4)->(1,4)",
+            "走(9,4)->(5,4)",
+            "走(9,4)->(6,4)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_28",
+          "dimension": "clock_and_repetition_edge",
+          "title": "胜势反三次重复破僵：识别二次重复警戒平面，拒绝惯性往复和棋并改调工兵/副线包抄 [右翼镜像]",
+          "chosen": "走(9,0)->(3,4)",
+          "top3": [
+            "走(9,0)->(3,4)",
+            "走(6,4)->(2,4)",
+            "走(6,4)->(3,4)"
+          ],
+          "good": [
+            "走(6,4)->(2,4)",
+            "走(6,4)->(3,4)",
+            "走(9,0)->(1,0)",
+            "走(9,0)->(5,0)",
+            "走(9,0)->(6,0)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        }
+      ]
+    },
+    "p4_hybrid_v4_2": {
+      "benchmark": "JBS-v2-Hard-90",
+      "agent": "p4_hybrid(v4_2_62ch_rail_attn.pt,280ms)",
+      "total_puzzles": 90,
+      "elapsed_sec": 8.12,
+      "overall_score_100": 82.17,
+      "top1_rate": 0.6556,
+      "top3_rate": 0.8444,
+      "blunder_rate": 0.0,
+      "mean_ev_regret": 0.0,
+      "dimensions": {
+        "multi_step_sacrifice": {
+          "name_cn": "多步弃子破阵与强制简化",
+          "count": 30,
+          "score_100": 83.5,
+          "top1_rate": 0.7,
+          "top3_rate": 0.8,
+          "blunder_rate": 0.0,
+          "mean_ev_regret": 0.0
+        },
+        "imperfect_info_risk_flip": {
+          "name_cn": "残池概率推演与风险翻牌",
+          "count": 30,
+          "score_100": 82.0,
+          "top1_rate": 0.6667,
+          "top3_rate": 0.8,
+          "blunder_rate": 0.0,
+          "mean_ev_regret": 0.0
+        },
+        "clock_and_repetition_edge": {
+          "name_cn": "限步边缘转换与反循环攻坚",
+          "count": 30,
+          "score_100": 81.0,
+          "top1_rate": 0.6,
+          "top3_rate": 0.9333,
+          "blunder_rate": 0.0,
+          "mean_ev_regret": 0.0
+        }
+      },
+      "missed_puzzles": [
+        {
+          "id": "MS_19",
+          "dimension": "multi_step_sacrifice",
+          "title": "无工兵残局逼兑困毙：同级主帅精准卡死敌孤帅唯一出口迫其同归于尽，留副将全歼残敌（拒送弱子）",
+          "chosen": "走(2,0)->(6,0)",
+          "top3": [
+            "走(2,0)->(6,0)",
+            "走(2,0)->(10,0)",
+            "走(2,0)->(8,0)"
+          ],
+          "good": [
+            "走(2,1)->(1,0)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_20",
+          "dimension": "multi_step_sacrifice",
+          "title": "无工兵残局逼兑困毙：同级主帅精准卡死敌孤帅唯一出口迫其同归于尽，留副将全歼残敌（拒送弱子） [右翼镜像]",
+          "chosen": "走(2,4)->(7,4)",
+          "top3": [
+            "走(2,4)->(7,4)",
+            "走(2,4)->(8,4)",
+            "走(2,4)->(10,4)"
+          ],
+          "good": [
+            "走(2,3)->(1,4)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_21",
+          "dimension": "multi_step_sacrifice",
+          "title": "无工兵残局逼兑困毙：同级主帅精准卡死敌孤帅唯一出口迫其同归于尽，留副将全歼残敌（拒送弱子）",
+          "chosen": "走(1,2)->(2,3)",
+          "top3": [
+            "走(1,2)->(2,3)",
+            "走(2,1)->(1,0)",
+            "走(1,2)->(2,2)"
+          ],
+          "good": [
+            "走(2,1)->(1,0)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_22",
+          "dimension": "multi_step_sacrifice",
+          "title": "无工兵残局逼兑困毙：同级主帅精准卡死敌孤帅唯一出口迫其同归于尽，留副将全歼残敌（拒送弱子） [右翼镜像]",
+          "chosen": "走(1,2)->(2,1)",
+          "top3": [
+            "走(1,2)->(2,1)",
+            "走(2,3)->(1,4)",
+            "走(1,2)->(2,2)"
+          ],
+          "good": [
+            "走(2,3)->(1,4)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_23",
+          "dimension": "multi_step_sacrifice",
+          "title": "无工兵残局逼兑困毙：同级主帅精准卡死敌孤帅唯一出口迫其同归于尽，留副将全歼残敌（拒送弱子）",
+          "chosen": "走(1,3)->(2,3)",
+          "top3": [
+            "走(1,3)->(2,3)",
+            "走(2,1)->(3,0)",
+            "走(1,3)->(1,4)"
+          ],
+          "good": [
+            "走(2,1)->(1,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_24",
+          "dimension": "multi_step_sacrifice",
+          "title": "无工兵残局逼兑困毙：同级主帅精准卡死敌孤帅唯一出口迫其同归于尽，留副将全歼残敌（拒送弱子） [右翼镜像]",
+          "chosen": "走(1,1)->(2,1)",
+          "top3": [
+            "走(1,1)->(2,1)",
+            "走(2,3)->(3,3)",
+            "走(2,3)->(2,2)"
+          ],
+          "good": [
+            "走(2,3)->(1,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_27",
+          "dimension": "multi_step_sacrifice",
+          "title": "出营断轨护孤工：司令果断跨上第1排横轨遮断敌军长射界，保住唯一工兵挖雷拔旗",
+          "chosen": "走(2,3)->(1,4)",
+          "top3": [
+            "走(2,3)->(1,4)",
+            "走(2,3)->(3,3)",
+            "走(2,3)->(3,4)"
+          ],
+          "good": [
+            "走(2,3)->(1,2)",
+            "走(2,3)->(1,3)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_28",
+          "dimension": "multi_step_sacrifice",
+          "title": "出营断轨护孤工：司令果断跨上第1排横轨遮断敌军长射界，保住唯一工兵挖雷拔旗 [右翼镜像]",
+          "chosen": "走(2,1)->(1,0)",
+          "top3": [
+            "走(2,1)->(1,0)",
+            "走(2,1)->(3,0)",
+            "走(2,1)->(3,1)"
+          ],
+          "good": [
+            "走(2,1)->(1,1)",
+            "走(2,1)->(1,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "MS_30",
+          "dimension": "multi_step_sacrifice",
+          "title": "出营断轨护孤工：司令果断跨上第1排横轨遮断敌军长射界，保住唯一工兵挖雷拔旗 [右翼镜像]",
+          "chosen": "走(2,3)->(1,3)",
+          "top3": [
+            "走(2,3)->(1,3)",
+            "走(2,3)->(1,2)",
+            "走(2,3)->(1,4)"
+          ],
+          "good": [
+            "走(2,3)->(1,2)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_21",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "高危炸弹残池避险：残池75%为敌司/双炸时，严禁贴着裸露司令翻牌引爆，必须先进营避险",
+          "chosen": "走(8,0)->(9,1)",
+          "top3": [
+            "走(8,0)->(9,1)",
+            "走(8,0)->(7,1)",
+            "走(8,0)->(1,0)"
+          ],
+          "good": [
+            "翻(3,4)",
+            "走(8,0)->(7,1)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_22",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "高危炸弹残池避险：残池75%为敌司/双炸时，严禁贴着裸露司令翻牌引爆，必须先进营避险 [右翼镜像]",
+          "chosen": "走(8,4)->(9,3)",
+          "top3": [
+            "走(8,4)->(9,3)",
+            "走(8,4)->(7,3)",
+            "走(8,4)->(3,4)"
+          ],
+          "good": [
+            "翻(3,0)",
+            "走(8,4)->(7,3)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_23",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "高危炸弹残池避险：残池75%为敌司/双炸时，严禁贴着裸露司令翻牌引爆，必须先进营避险",
+          "chosen": "走(3,1)->(3,2)",
+          "top3": [
+            "走(3,1)->(3,2)",
+            "走(3,1)->(2,1)",
+            "走(3,1)->(4,1)"
+          ],
+          "good": [
+            "翻(10,4)",
+            "走(3,1)->(2,1)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_24",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "高危炸弹残池避险：残池75%为敌司/双炸时，严禁贴着裸露司令翻牌引爆，必须先进营避险 [右翼镜像]",
+          "chosen": "走(3,3)->(3,2)",
+          "top3": [
+            "走(3,3)->(3,2)",
+            "走(3,3)->(4,3)",
+            "走(3,3)->(2,3)"
+          ],
+          "good": [
+            "翻(10,0)",
+            "走(3,3)->(2,3)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_25",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格",
+          "chosen": "走(8,0)->(9,1)",
+          "top3": [
+            "走(8,0)->(9,1)",
+            "走(8,0)->(8,1)",
+            "走(8,0)->(7,1)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_26",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格 [右翼镜像]",
+          "chosen": "走(8,4)->(9,3)",
+          "top3": [
+            "走(8,4)->(9,3)",
+            "走(8,4)->(8,3)",
+            "走(8,4)->(7,3)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_27",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格",
+          "chosen": "走(7,0)->(7,1)",
+          "top3": [
+            "走(7,0)->(7,1)",
+            "走(7,0)->(6,0)",
+            "走(7,0)->(3,0)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_28",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格 [右翼镜像]",
+          "chosen": "走(7,4)->(7,3)",
+          "top3": [
+            "走(7,4)->(7,3)",
+            "走(7,4)->(6,4)",
+            "走(7,4)->(5,4)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_29",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格",
+          "chosen": "走(7,4)->(7,3)",
+          "top3": [
+            "走(7,4)->(7,3)",
+            "走(7,4)->(6,4)",
+            "走(7,4)->(2,4)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "RF_30",
+          "dimension": "imperfect_info_risk_flip",
+          "title": "双暗格期望博弈：残池为50%敌炸+50%我军时，严禁贴靠裸露司令翻牌赌命，应翻远端驻营掩护非铁道暗格 [右翼镜像]",
+          "chosen": "走(7,0)->(7,1)",
+          "top3": [
+            "走(7,0)->(7,1)",
+            "走(7,0)->(6,0)",
+            "走(7,0)->(1,0)"
+          ],
+          "good": [
+            "翻(2,2)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_08",
+          "dimension": "clock_and_repetition_edge",
+          "title": "69/70步绝境规则救命：大劣势下严禁贪吃敌方送死诱饵重置时钟，走任意静步即刻锁定和棋 [右翼镜像]",
+          "chosen": "走(9,3)->(10,3)",
+          "top3": [
+            "走(9,3)->(10,3)",
+            "走(9,3)->(9,2)",
+            "走(9,3)->(8,3)"
+          ],
+          "good": [
+            "走(9,3)->(10,2)",
+            "走(9,3)->(8,2)",
+            "走(9,3)->(8,3)",
+            "走(9,3)->(9,2)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_09",
+          "dimension": "clock_and_repetition_edge",
+          "title": "69/70步绝境规则救命：大劣势下严禁贪吃敌方送死诱饵重置时钟，走任意静步即刻锁定和棋",
+          "chosen": "走(7,1)->(8,0)",
+          "top3": [
+            "走(7,1)->(8,0)",
+            "走(7,1)->(6,2)",
+            "走(7,1)->(7,2)"
+          ],
+          "good": [
+            "走(7,1)->(6,2)",
+            "走(7,1)->(7,2)",
+            "走(7,1)->(8,1)",
+            "走(7,1)->(8,2)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_10",
+          "dimension": "clock_and_repetition_edge",
+          "title": "69/70步绝境规则救命：大劣势下严禁贪吃敌方送死诱饵重置时钟，走任意静步即刻锁定和棋 [右翼镜像]",
+          "chosen": "走(7,3)->(8,4)",
+          "top3": [
+            "走(7,3)->(8,4)",
+            "走(7,3)->(8,3)",
+            "走(7,3)->(6,4)"
+          ],
+          "good": [
+            "走(7,3)->(6,2)",
+            "走(7,3)->(7,2)",
+            "走(7,3)->(8,2)",
+            "走(7,3)->(8,3)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_15",
+          "dimension": "clock_and_repetition_edge",
+          "title": "68/70步两步天堑：敌孤子下回合钻营即满70步和棋，大优方必须当回合吃子/破雷重置时钟",
+          "chosen": "走(9,0)->(1,1)",
+          "top3": [
+            "走(9,0)->(1,1)",
+            "走(9,0)->(9,4)",
+            "走(9,0)->(5,0)"
+          ],
+          "good": [
+            "走(10,4)->(5,4)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_16",
+          "dimension": "clock_and_repetition_edge",
+          "title": "68/70步两步天堑：敌孤子下回合钻营即满70步和棋，大优方必须当回合吃子/破雷重置时钟 [右翼镜像]",
+          "chosen": "走(9,4)->(1,3)",
+          "top3": [
+            "走(9,4)->(1,3)",
+            "走(9,4)->(6,0)",
+            "走(9,4)->(7,0)"
+          ],
+          "good": [
+            "走(10,0)->(5,0)"
+          ],
+          "score": 40.0,
+          "top1_hit": false,
+          "top3_hit": false,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_17",
+          "dimension": "clock_and_repetition_edge",
+          "title": "68/70步两步天堑：敌孤子下回合钻营即满70步和棋，大优方必须当回合吃子/破雷重置时钟",
+          "chosen": "走(9,0)->(6,0)",
+          "top3": [
+            "走(9,0)->(6,0)",
+            "走(7,1)->(6,0)",
+            "走(9,0)->(9,1)"
+          ],
+          "good": [
+            "走(7,1)->(6,0)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_18",
+          "dimension": "clock_and_repetition_edge",
+          "title": "68/70步两步天堑：敌孤子下回合钻营即满70步和棋，大优方必须当回合吃子/破雷重置时钟 [右翼镜像]",
+          "chosen": "走(9,4)->(6,4)",
+          "top3": [
+            "走(9,4)->(6,4)",
+            "走(7,3)->(6,4)",
+            "走(9,4)->(9,3)"
+          ],
+          "good": [
+            "走(7,3)->(6,4)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_25",
+          "dimension": "clock_and_repetition_edge",
+          "title": "胜势反三次重复破僵：识别二次重复警戒平面，拒绝惯性往复和棋并改调工兵/副线包抄",
+          "chosen": "走(5,0)->(1,0)",
+          "top3": [
+            "走(5,0)->(1,0)",
+            "走(5,0)->(2,0)",
+            "走(5,0)->(3,0)"
+          ],
+          "good": [
+            "走(10,4)->(1,4)",
+            "走(10,4)->(5,4)",
+            "走(10,4)->(6,4)",
+            "走(5,0)->(2,0)",
+            "走(5,0)->(3,0)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_26",
+          "dimension": "clock_and_repetition_edge",
+          "title": "胜势反三次重复破僵：识别二次重复警戒平面，拒绝惯性往复和棋并改调工兵/副线包抄 [右翼镜像]",
+          "chosen": "走(5,4)->(1,4)",
+          "top3": [
+            "走(5,4)->(1,4)",
+            "走(5,4)->(2,4)",
+            "走(5,4)->(3,4)"
+          ],
+          "good": [
+            "走(10,0)->(1,0)",
+            "走(10,0)->(5,0)",
+            "走(10,0)->(6,0)",
+            "走(5,4)->(2,4)",
+            "走(5,4)->(3,4)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_27",
+          "dimension": "clock_and_repetition_edge",
+          "title": "胜势反三次重复破僵：识别二次重复警戒平面，拒绝惯性往复和棋并改调工兵/副线包抄",
+          "chosen": "走(9,4)->(3,0)",
+          "top3": [
+            "走(9,4)->(3,0)",
+            "走(6,0)->(1,0)",
+            "走(6,0)->(3,0)"
+          ],
+          "good": [
+            "走(6,0)->(2,0)",
+            "走(6,0)->(3,0)",
+            "走(9,4)->(1,4)",
+            "走(9,4)->(5,4)",
+            "走(9,4)->(6,4)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_28",
+          "dimension": "clock_and_repetition_edge",
+          "title": "胜势反三次重复破僵：识别二次重复警戒平面，拒绝惯性往复和棋并改调工兵/副线包抄 [右翼镜像]",
+          "chosen": "走(9,0)->(3,4)",
+          "top3": [
+            "走(9,0)->(3,4)",
+            "走(6,4)->(1,4)",
+            "走(6,4)->(2,4)"
+          ],
+          "good": [
+            "走(6,4)->(2,4)",
+            "走(6,4)->(3,4)",
+            "走(9,0)->(1,0)",
+            "走(9,0)->(5,0)",
+            "走(9,0)->(6,0)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        },
+        {
+          "id": "CR_29",
+          "dimension": "clock_and_repetition_edge",
+          "title": "胜势反三次重复破僵：识别二次重复警戒平面，拒绝惯性往复和棋并改调工兵/副线包抄",
+          "chosen": "走(4,1)->(3,0)",
+          "top3": [
+            "走(4,1)->(3,0)",
+            "走(4,1)->(3,1)",
+            "走(10,0)->(6,1)"
+          ],
+          "good": [
+            "走(10,0)->(1,0)",
+            "走(10,0)->(5,0)",
+            "走(10,0)->(6,0)",
+            "走(4,1)->(3,1)",
+            "走(4,1)->(4,0)"
+          ],
+          "score": 55.0,
+          "top1_hit": false,
+          "top3_hit": true,
+          "blunder": false,
+          "ev_regret": 0.0
+        }
+      ]
+    }
+  }
+}

@@ -20,6 +20,40 @@
 > sha256 可复现），探针/重锚/审计脚本的默认路径都已迁移。
 > 详见第二十四批（根因与修复）与第二十五批（泄漏、认输、上限、稳健性）。
 
+## [2026-11-27] 第五十五批 — 阶段 A+B 收官：90 题高难基准 `JBS-v2 Hard` + `48,000` 条 `NNUE-v2` 四源强教师集 `v6` + V5 双线性指针策略头与 28 维公共记牌旁路 + 列表式边距 DPO 蒸馏与四重权威门控（P2/P3/P4）
+
+阶段归属：**`P4 90 题未饱和高难度三维评测集 JBS-v2 Hard 上线 + P2 48,000 条 C++ Finny NNUE-v2 强教师四源无泄漏蒸馏集 p2_teacher_v6_62ch + P2 第五代双线性起终点指针策略头 BilinearPointerPolicyHead 与 28 维精确公共记牌价值旁路 CardCountingValueBypass + 在线难例列表式边距 DPO (Listwise Action-Margin DPO) 与四重权威晋升门控`**（全程 100% 纯公共态 `world=None` / `ch35 == 0.0` 零底牌泄漏，严格 `train/val` 公开 Zobrist 零交集与 `datasets/p1_v6_62ch/test` 盲测隔离，受保护基线 `models/best.pt` / `models/v4_2_62ch_rail_attn.pt` / `models/nnue_v2.jnnue` 100% 原封未动）。
+
+1. **突破 `JBS-L1` 100.0 分天花板：上线 90 题未饱和高难度基准 `JBS-v2 Hard`**（`junqi/jbs_v2_hard.py`、`tests/test_jbs_v2_hard.py`、`reports/jbs_v2_hard_baseline.json`）：
+   - 构建 `multi_step_sacrifice`（弃炸轰孤雷解锁工兵绝杀、同级舍身兑子清道、调虎离山毒饵拒吃、无工兵残局逼兑困毙、出营断轨护孤工）、`imperfect_info_risk_flip`（纯敌暗池禁翻、纯己暗池求援翻、无敌司令记牌奔袭、高危核残池避险、半壁核残池期望博弈，单测强制校验暗子任意洗牌下 62ch 张量与搜索分逐位 `0.0` 误差不变）与 `clock_and_repetition_edge`（`quiet=69` 胜势弃子清零时钟 vs 劣势静步谋和、`quiet=68` 钻营免战与反三次重复破僵）3 轨 × 30 题 = **90 道严格 50 子守恒高难题**，全数通过 `d=6` C++ `NNUE-v2` Oracle 零倒挂校验；
+   - 首测成功拉开全引擎真实梯度：`v4_3_bare` `54.28` < `v4_2_bare` `60.78` < `v4_2_gumbel48` `67.00` < `apk_master` `73.44` < `p4_hybrid(v4_2)` `82.17` < `expert3` `86.83` < **`expert3_nnue40` `88.00`**。
+2. **`48,000` 条（`44,000 train + 4,000 val`）`NNUE-v2` 四源均衡强教师蒸馏集**（`junqi/p2_dual_distill.py`、`scripts/build_p2_teacher_v6.py`、`datasets/p2_teacher_v6_62ch`）：
+   - 升级 `p2_dual_distill.py` 多进程教师支持 `nnue_weight=0.40`（`models/nnue_v2.jnnue`）与历史重复 `avoid` 感知，采用 `40%` 人类官方复盘（开/中/残均衡补齐 `v5` 开中局饥饿）+ `30%` 全 7 轨微战区 + `20%` 按对局隔离异构实战库 + `10%` 限步/重复边缘四源配比，16 进程 `117.2 局/s` 完成打标（降级率仅 `0.16%`，有真值 Value 样本由 `13,676` 增至 `23,225`）。
+3. **V5 关系型指针策略头 + 28 维公共记牌价值旁路 + 在线列表式边距 DPO**（`junqi/net.py`、`junqi/train_rl.py`、`scripts/train_v5_0_distill_dpo.py`、`tests/test_v5_pointer_and_card_net.py`）：
+   - `BilinearPointerPolicyHead`（仅 `~21K` 参数解耦起终点双线性匹配与 5 维铁道几何偏置，`ptr_gate=0` 热启动零扰动）与 `card_counting_scalars`（`28` 维精确双方存活兵种差、无敌司令交互、拔旗雷清零门控、暗池敌我偏度与 `quiet` 二次风险）；
+   - 引入 BatchNorm 统计冻结、在线难例列表式边距 DPO（动态压制全合法恶手集合 $\Delta\text{EV} \ge 22$）及空间 `value_head` `0.52` 强 L2 防坐标过拟合正则，产出 **`models/v5_0_distill.pt`**：独立 907 题错题集恶手率由 **`41.68%` 骤降至 `31.97%`**（Top-1 `26.90% -> 35.39%`，平均遗憾 `44.05 -> 35.24`），`p1_val` 达 **`BalAcc=0.5039 / AUC=0.8617`**。
+4. **四重权威标尺验收与严谨晋升治理**（`scripts/eval_stage_ab_v5_0.py`、`reports/stage_ab_v5_0_eval.json`）：
+   - **标尺 1（冻结 `p1_v6_62ch/test`）**：`BalAcc=0.4723`（刷新 `V3~V5` 全系列最高纪录，`> V3.2 0.4635 > V4.2 0.4568`）、`AUC=0.7850 >= 0.78`、`MAE=0.5019 < 0.55`、`collapse=False`（`accepted=True`）；
+   - **标尺 2（`JBS-L1` + `JBS-v2 Hard` 三档全胜 `V4.2`）**：裸网 `JBS-L1` `65.56 -> 71.53`（`+5.97`）、`JBS-v2 Hard` `60.78 -> 64.17`（恶手率 `15.6% -> 10.0%`）；`gumbel_mcts_48` `JBS-L1` **`71.67 -> 82.78`（暴涨 `+11.11` 分！）**、`JBS-v2 Hard` 恶手率由 **`8.9%` 砍至 `3.3%`（降幅 `-63%`）**；`p4_hybrid` 稳守 `JBS-L1 = 100.0` 满分，同时 `JBS-v2 Hard` 由 `82.17` 升至 **`83.50`**（Top-1 `65.6% -> 68.9%`，`0.0%` 恶手）；
+   - **标尺 3（`JBS-L2` 64 局微战区对 `expert2`）**：斩获 **`23胜35和6负 = 63.28%`**（Wilson `[0.5103, 0.7402] > 0.50`，优势转化率 `100.0%`，超越 `V4.2` 的 `61.88%`）；
+   - **标尺 4（240 局对 `V4.2` + 480 局对 `models/best.pt`）**：尚未历经任何自博弈 RL 的纯蒸馏 `v5_0_distill.pt` 对阵 23 轮 RL 的 `v4_2` 即打出 `17胜205和18负 = 49.79%` 均势（全盘对称裁决 **`71.67%`**）；在 **480 局官方四场景正式门控**中对阵 `models/best.pt` 斩获 **开局 `24W/84D/12L (55.00%)`、中盘 `16W/89D/15L (50.42%)`、残局 `23W/90D/7L (56.67%)`、全盘 `17W/93D/10L (52.92%)`，四场景全线净胜合计 `80胜356和44负 = 53.75%`（净胜 `+36` 局，决胜胜率 `64.52%`）**；因高和棋率下 480 局二项 Wilson 下界 `0.4928` 距 `0.5000` 仅差 `0.0072` 且尚未执行阶段 C Gumbel RL，严格执行门控纪律**暂不替换 `models/best.pt` 与 `v4_2` 默认位**，将 `models/v5_0_distill.pt` 定格为阶段 C 自博弈起跳底座。
+
+## [2026-11-27] 第五十四批 — 走廊战略 Gumbel 升级（`JBS-L1` 满分 `100.0`）+ 184 局商业 `APK` 大师档零败绩横扫 + 4,708 题限步/异构错题重锚 RL 验证（P1/P2/P3/P4）
+
+阶段归属：**`P1/P4 C++ 纯明残局战术延伸 (+1 ply)、走廊战略 Gumbel Sequential Halving 与一步规则和棋平局校准 + P4 官方商业 APK (libjunqi.so) 大师档 184 局异构基准横扫 + P2/P3 400 道 70 步限步临界题合成、4,708 题零泄漏错题库与 RL Policy 错题重锚机制验证`**（全程 `world=None` / `ch35 == 0.0` 零底牌泄漏，受保护基线 SHA256 100% 未动）。
+
+1. **走廊 Gumbel 战略树升级、GUI 双重计分纠偏与 `JBS-L1` 双引擎 `100.0` 满分**（`junqi/hybrid_engine.py`、`junqi/gui.py`、`junqi/jbs_suite.py`、`src_cpp/src/expert_search.cpp`、`junqi/search.py`）：
+   - 将 `HybridDecisionEngine._run_strategic_corridor_mcts` 切换为 `use_gumbel=True` + 翻棋机会节点 `exact_flip_q(remaining_types())` 精确后验期望；隔离验证确认 `p4_hybrid` 根层已含 `62ch` Value，保持 `nnue_weight=0.0`（纯 `expert` 模式保持 `nnue_weight=0.40`）并消除一步规则和棋（`quiet=69->70`）软偏置干扰后，**`p4_hybrid` 与 `expert3` 在 `JBS-L1`（36 题六维基准）双双达成 `100.0 / 100.0` 满分（`36/36` Top-1，`0.0%` 恶手）**；
+   - 在 C++ 与 Python `_negamax` 双端逐位一致（`< 1e-8`）新增限时模式纯明残局吃子降维与工兵挖雷 `+1 ply` 关键战术延伸。
+2. **接入 `ApkNativeAgent` 并在 184 局商业引擎大师档对抗中取得 `157胜27和0负` 零败绩**（`junqi/selfplay.py`、`junqi/jbs_suite.py`、`reports/gate_v4_2_vs_apk_master_120g.json`）：
+   - 将独立 `2560` 等比估值体系的 `apk_advanced / apk_master` 接入 `make_strategy` 与 `make_jbs_agent`（`apk_master` 在 `JBS-L1` 得分为 `53.75`）；
+   - **大盘 60 局 + 中盘 60 局（共 120 局同牌换边）**：`p4_hybrid(v4_2)` 对阵 `apk_master` 斩获 **`105胜 / 15和 / 0负 = 93.75%`**（全盘 `91.67%`、中盘 `95.83%`，决胜胜率 **`100.0%`**，`paired_z = +26.66, SPRT = accept_h1`）；
+   - **`JBS-L2` 微战区 64 局四轨对抗**：斩获 **`52胜 / 12和 / 0负 = 90.62%`**，两项合计 **184 局零败绩**。
+3. **4,708 题限步/异构错题库与 RL `Policy 错题重锚` 实证突破**（`junqi/train_rl.py`、`scripts/run_apk_clock_v4_3_pipeline.py`、`reports/v4_3_full_pipeline_summary.json`、`tests/test_corridor_gumbel_and_blunder_reanchor.py`）：
+   - 合成 400 道 `quiet ∈ [63, 69]` 70 步规则谋和/破和深搜题并联合 120 局 APK 异构挖掘，构建 **`4,708` 题**零泄漏错题库 `datasets/blunder_bank_w3_apk_clock_62ch`；
+   - 在 `train_rl.py` 新增 `load_blunder_policy_anchors`（每步混入 `25%` 深搜错题软目标，且 `buffer_save_every=-1` 零大文件落盘），经 8 轮 Gumbel RL（`sims=56->96`）产出 `models/v4_3_62ch_rail_attn.pt`：**彻底扭转了前两轮 RL 冲淡裸网战术的现象，使裸网 `JBS-L1` 从 `65.56` 反弹飙升至追平历史最高纪录的 `70.28`（`+4.72` 分）、`gumbel_mcts_48` 从 `70.69` 反弹至 `75.83`（`+5.14` 分）、冻结 `p1_v6_62ch/test` `AUC` 首次突破 `0.80` 达 `0.8002`**，并在 360 局同 `32 sims` 预算门控中以 **`90胜256和14负 = 60.56%`（Wilson `[0.5542, 0.6547]`, `SPRT=accept_h1`）** 大比分击败 `models/best.pt`；
+   - **严谨门控治理**：因 `v4_3` 在 `p1_test` 上 `BalAcc=0.4465` 距 `0.45` 硬线差 `0.0035` 且 180 局同代对抗 `v4_2` 为 `15W/147D/18L = 49.17%`（裁决胜率 `53.6%`），严格遵守 `AGENTS.md` 保持 `v4_2_62ch_rail_attn.pt` 为默认主权重、`models/best.pt` 原封不动，将 `v4_3_62ch_rail_attn.pt` 归档备用。
+
 ## [2026-11-27] 第五十三批 — 6 小时无人值守四路线融合进化收官：战术盲区清零 + 178ns Finny 增量 NNUE & 稳健静步 LMR + Gumbel Stochastic MCTS + 两轮 V4↔NNUE 双向反哺螺旋进化与四重权威门控装车（P1/P2/P3/P4）
 
 阶段归属：**`P1/P4 双端驻营伏击棋理补齐、AVX2 Finny-Table + Hadamard 178ns 增量 NNUE 与稳健静步 LMR + P3/P4 Gumbel Sequential Halving 随机机会树 MCTS 与最小散度精确暗池期望 + P2/P3/P4 两轮（520 局异构互搏 / 3,355 题零泄漏错题库 / V4.1→V4.2 & NNUE v2→v3）双向螺旋进化与四重权威门控装车`**（全程 100% 纯公共态 `world=None` / `ch35 == 0.0` 零底牌泄漏，零中间 RL 奖励，零触碰 `datasets/p1_v6_62ch/test` 训练血缘，四大受保护基线 `models/best.pt` / `models/v3_2_62ch_breakout_best.pt` / `models/v4_0_62ch_rail_attn.pt` / `models/nnue_v1.jnnue` SHA256 逐字节零改动）。
