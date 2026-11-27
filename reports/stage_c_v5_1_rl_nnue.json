@@ -1,0 +1,132 @@
+{
+  "elapsed_sec": 5714.6,
+  "candidates_evaluated": [
+    {
+      "model_path": "models/v5_0_distill.pt",
+      "strict_healthy": true,
+      "test_accept_detail": "平衡acc=0.472 (线 0.45)，MAE=0.502 (线 0.55)，AUC=0.785 (线 0.7)，塌缩=False",
+      "p1_val": {
+        "balanced_acc": 0.504,
+        "auc": 0.8617,
+        "mae": 0.5387
+      },
+      "p1_test": {
+        "balanced_acc": 0.4723,
+        "auc": 0.785,
+        "mae": 0.5019,
+        "collapse": false
+      },
+      "jbs_l1_bare": 71.53,
+      "jbs_l1_gumbel48": 82.78,
+      "jbs_v2_bare": 64.17,
+      "jbs_v2_gumbel48": 69.67,
+      "jbs_v2_gumbel48_blunder": 0.0333,
+      "jbs_l2_32g_score": 0.6719,
+      "selection_score": 138.108
+    },
+    {
+      "model_path": "models/rl_stage_c_v5_1\\best.pt",
+      "strict_healthy": true,
+      "test_accept_detail": "平衡acc=0.472 (线 0.45)，MAE=0.502 (线 0.55)，AUC=0.785 (线 0.7)，塌缩=False",
+      "p1_val": {
+        "balanced_acc": 0.504,
+        "auc": 0.8617,
+        "mae": 0.5387
+      },
+      "p1_test": {
+        "balanced_acc": 0.4723,
+        "auc": 0.785,
+        "mae": 0.5019,
+        "collapse": false
+      },
+      "jbs_l1_bare": 71.53,
+      "jbs_l1_gumbel48": 82.78,
+      "jbs_v2_bare": 64.17,
+      "jbs_v2_gumbel48": 69.67,
+      "jbs_v2_gumbel48_blunder": 0.0333,
+      "jbs_l2_32g_score": 0.6406,
+      "selection_score": 136.543
+    },
+    {
+      "model_path": "models/rl_stage_c_v5_1\\v5_1_rl_final.pt",
+      "strict_healthy": true,
+      "test_accept_detail": "平衡acc=0.482 (线 0.45)，MAE=0.496 (线 0.55)，AUC=0.792 (线 0.7)，塌缩=False",
+      "p1_val": {
+        "balanced_acc": 0.4972,
+        "auc": 0.8585,
+        "mae": 0.542
+      },
+      "p1_test": {
+        "balanced_acc": 0.4819,
+        "auc": 0.7924,
+        "mae": 0.4961,
+        "collapse": false
+      },
+      "jbs_l1_bare": 70.28,
+      "jbs_l1_gumbel48": 78.47,
+      "jbs_v2_bare": 63.83,
+      "jbs_v2_gumbel48": 69.17,
+      "jbs_v2_gumbel48_blunder": 0.0667,
+      "jbs_l2_32g_score": 0.6562,
+      "selection_score": 135.731
+    },
+    {
+      "model_path": "models/rl_stage_c_v5_1\\v5_1_rl_swa.pt",
+      "strict_healthy": true,
+      "test_accept_detail": "平衡acc=0.477 (线 0.45)，MAE=0.500 (线 0.55)，AUC=0.787 (线 0.7)，塌缩=False",
+      "p1_val": {
+        "balanced_acc": 0.5018,
+        "auc": 0.861,
+        "mae": 0.5398
+      },
+      "p1_test": {
+        "balanced_acc": 0.4766,
+        "auc": 0.7874,
+        "mae": 0.4997,
+        "collapse": false
+      },
+      "jbs_l1_bare": 70.14,
+      "jbs_l1_gumbel48": 80.56,
+      "jbs_v2_bare": 63.33,
+      "jbs_v2_gumbel48": 69.11,
+      "jbs_v2_gumbel48_blunder": 0.0556,
+      "jbs_l2_32g_score": 0.625,
+      "selection_score": 134.58
+    }
+  ],
+  "selected_v5_1": {
+    "model_path": "models/v5_0_distill.pt",
+    "strict_healthy": true,
+    "test_accept_detail": "平衡acc=0.472 (线 0.45)，MAE=0.502 (线 0.55)，AUC=0.785 (线 0.7)，塌缩=False",
+    "p1_val": {
+      "balanced_acc": 0.504,
+      "auc": 0.8617,
+      "mae": 0.5387
+    },
+    "p1_test": {
+      "balanced_acc": 0.4723,
+      "auc": 0.785,
+      "mae": 0.5019,
+      "collapse": false
+    },
+    "jbs_l1_bare": 71.53,
+    "jbs_l1_gumbel48": 82.78,
+    "jbs_v2_bare": 64.17,
+    "jbs_v2_gumbel48": 69.67,
+    "jbs_v2_gumbel48_blunder": 0.0333,
+    "jbs_l2_32g_score": 0.6719,
+    "selection_score": 138.108
+  },
+  "out_v5_path": "models/v5_1_62ch_rl.pt",
+  "out_nnue_path": "models/nnue_v4_v5co.jnnue",
+  "nnue_v4_metrics": {
+    "mae_040": 16.144,
+    "mae_100": 15.176,
+    "p1_test_auc": 0.8446
+  },
+  "nnue_v2_metrics": {
+    "mae_040": 16.164,
+    "mae_100": 16.065,
+    "p1_test_auc": 0.8445
+  }
+}

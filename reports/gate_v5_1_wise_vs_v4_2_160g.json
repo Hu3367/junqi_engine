@@ -1,0 +1,111 @@
+{
+  "spec": "gumbel_mcts_32",
+  "model_a": "models/v5_1_wise_62ch.pt",
+  "model_b": "models/v4_2_62ch_rail_attn.pt",
+  "n_games": 160,
+  "totals": {
+    "wins": 9,
+    "draws": 140,
+    "losses": 11
+  },
+  "score_rate": 0.4938,
+  "score_rate_wilson": [
+    0.4173,
+    0.5705
+  ],
+  "sprt": {
+    "llr": -118.1786,
+    "decision": "accept_h0",
+    "lower": -2.9444,
+    "upper": 2.9444
+  },
+  "promote": false,
+  "reason_breakdown": {
+    "no_capture": {
+      "wins": 0,
+      "draws": 124,
+      "losses": 0
+    },
+    "dead_draw": {
+      "wins": 0,
+      "draws": 16,
+      "losses": 0
+    },
+    "immobilized": {
+      "wins": 7,
+      "draws": 0,
+      "losses": 9
+    },
+    "flag": {
+      "wins": 2,
+      "draws": 0,
+      "losses": 2
+    }
+  },
+  "stages": {
+    "opening": {
+      "wins": 1,
+      "draws": 39,
+      "losses": 0,
+      "games": 40,
+      "score_rate": 0.5125,
+      "wilson_95": [
+        0.3634,
+        0.6594
+      ],
+      "adjudicated_score_rate": 0.6,
+      "elapsed_sec": 177.66
+    },
+    "midgame": {
+      "wins": 0,
+      "draws": 37,
+      "losses": 3,
+      "games": 40,
+      "score_rate": 0.4625,
+      "wilson_95": [
+        0.3182,
+        0.6134
+      ],
+      "adjudicated_score_rate": 0.675,
+      "elapsed_sec": 170.7
+    },
+    "endgame": {
+      "wins": 8,
+      "draws": 24,
+      "losses": 8,
+      "games": 40,
+      "score_rate": 0.5,
+      "wilson_95": [
+        0.352,
+        0.648
+      ],
+      "adjudicated_score_rate": 0.5125,
+      "elapsed_sec": 46.92
+    },
+    "random": {
+      "wins": 0,
+      "draws": 40,
+      "losses": 0,
+      "games": 40,
+      "score_rate": 0.5,
+      "wilson_95": [
+        0.352,
+        0.648
+      ],
+      "adjudicated_score_rate": 0.6,
+      "elapsed_sec": 207.26
+    },
+    "overall": {
+      "wins": 9,
+      "draws": 140,
+      "losses": 11,
+      "games": 160,
+      "reasons": {
+        "no_capture": 124,
+        "dead_draw": 16,
+        "immobilized": 16,
+        "flag": 4
+      }
+    }
+  }
+}

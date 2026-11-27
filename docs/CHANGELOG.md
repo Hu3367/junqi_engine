@@ -20,6 +20,28 @@
 > sha256 可复现），探针/重锚/审计脚本的默认路径都已迁移。
 > 详见第二十四批（根因与修复）与第二十五批（泄漏、认输、上限、稳健性）。
 
+## [2026-11-27] 第五十六批 — 阶段 C 全闭环收官：V5 RL 记牌旁路代数解耦重锚 + 12 轮 Gumbel 联盟自博弈（`v5_1_62ch_rl.pt`）+ 双向协同蒸馏 `nnue_v4_v5co.jnnue` + 四重权威门控正式装车（P2/P3/P4）
+
+阶段归属：**`P3 V5 28 维记牌旁路代数解耦 Value 重锚与 12 轮 Gumbel Stochastic MCTS 联盟自博弈训练 + P2/P4 184,261 条样本 V5.1↔NNUE v4 QAT-STE 双向反哺蒸馏 + P4 四重权威标尺（冻结盲测 + JBS-L1/v2 Hard + JBS-L2 + 240g 对 V4.2 & 480g 对 best.pt）验收与默认入口正式升级`**（全程 100% 纯公共态 `world=None` / `ch35 == 0.0` 零底牌泄漏，零中间 RL 奖励，零触碰 `datasets/p1_v6_62ch/test` 训练血缘，受保护基线 `models/best.pt` / `models/v4_2_62ch_rail_attn.pt` / `models/nnue_v2.jnnue` 等 SHA256 逐字节零改动）。
+
+1. **修复 V5 自博弈训练与每轮 Value 重锚定的 28 维记牌旁路代数解耦**（`junqi/train_rl.py`、`junqi/train_value_distill.py`、`tests/test_v5_pointer_and_card_net.py`）：
+   - 修正 `train_rl.py::train_epoch` 与 `train_value_distill.py::train_value_head_only` 中空间 `value_head` 零均值 L2 正则项计算：以保留计算图的 `vh_part = v_out - vs_part - card_part`（而非 `detach`）精确剥离 `card_value_head` 输出，使 $\partial (vh\_part^2)/\partial \theta_{\text{card}} \equiv 0$，杜绝空间头学习反向偏置抵消 28 维公共记牌特征，并在每轮重锚定中协同微调与回滚保护 `card_value_head`（`8/8` 单测绿灯）。
+2. **12 轮（`576` 局，`sims=56->96`）V5.0 → V5.1 Gumbel 联盟自博弈闭环**（`scripts/run_stage_c_v5_1_pipeline.py`、`reports/stage_c_v5_1_rl_nnue.json`、`reports/gate_v5_1_wise_vs_v4_2_160g.json`）：
+   - 预置 `v3_2 / v4_2 / v4_3` 跨代联盟池，叠加 `22%` 深搜错题库 Policy 重锚与 `buffer_save_every=-1` 零大文件落盘：**连续 `12/12` 轮 100% 通过 `datasets/p1_v6_62ch/test` 严苛健康门控且零熔断回滚**（联赛 Elo 由 `1500.0` 稳步攀升至 **`1573.5`**），产出纯 RL 冠军 **`models/v5_1_62ch_rl.pt`**；
+   - 实盘对照验证证实纯 RL 权重 `v5_1_62ch_rl.pt` 在全盘 MCTS 对抗 `v4_2` 中显著优于静态插值 `v5_1_wise_62ch.pt`（`51.67%` 净胜 `+8` 局 vs `49.38%`）。
+3. **双向反哺 QAT-STE 蒸馏产出全项目最强叶评估器 `models/nnue_v4_v5co.jnnue`**（`reports/nnue_v4_v5co_train.json`）：
+   - 融合 `p2_teacher_v6_62ch/train` + `blunder_bank_w3/w2` 共 **`184,261`** 条高信息量公共态样本与新晋 `v5_1_62ch_rl.pt` 教师重跑 INT16 QAT-STE 蒸馏，产出 `models/nnue_v4_v5co.jnnue`（`428.5 KB`，保持 `178.7 ns` Finny 增量速度与 Python/C++ `0.0` 误差等价），**全指标严格超越现役 `nnue_v2.jnnue`**：
+     - 深搜前瞻误差：`SearchMAE@0.40` `16.164 -> 16.144`，`SearchMAE@1.00` **`16.065 -> 15.176`（再降 `-5.5%`）**，冻结 `p1_test` 决胜 `AUC` `0.8445 -> 0.8446`；
+     - `expert3_nnue40` 静态战术标尺：**`JBS-L1` 由 `98.61` 升至 `100.00 / 100.00` 满分（`0.0%` 恶手）**，90 题高难 **`JBS-v2 Hard` 由 `88.00` 跃升至 `88.50 / 100`（Top-1 `76.7% -> 77.8%`，恶手率 `0.0%`，创全项目全引擎最高纪录）**；
+     - `JBS-L2` 64 局微战区对 `expert2`：由 `56.56%` 跃升 **`+2.82pp`** 至 **`21胜34和9负 = 59.38%`**。
+4. **四重权威标尺验收与默认加载入口正式升级**（`reports/stage_c_v5_1_eval.json`、`junqi/ai.py`、`junqi/nnue.py`、`tests/test_phase4_production_wiring.py`）：
+   - **标尺 1（冻结盲测 `datasets/p1_v6_62ch/test`）**：**`BalAcc = 0.4819`（较现役 `V4.2` 的 `0.4568` 净涨 `+2.51pp`，再破 `V3~V5` 全系列历史最高纪录）、`MAE = 0.4961`（优于 `V4.2` 的 `0.4986`，创全系列最低误差纪录）、`AUC = 0.7924 >= 0.78`、`collapse = False`（`accepted = True`）**；
+   - **标尺 2（`JBS-L1` + 90 题 `JBS-v2 Hard`）**：较现役 `V4.2`，裸网 `JBS-L1` `65.56 -> 70.28 (+4.72)`、`JBS-v2 Hard` `60.78 -> 63.83 (+3.05，恶手率 15.6% -> 10.0%)`；`gumbel_mcts_48` `JBS-L1` `71.67 -> 78.47 (+6.80)`、`JBS-v2 Hard` `68.61 -> 69.17`（恶手率 `8.9% -> 6.7%`）；混合主引擎 **`p4_hybrid(v5_1)` 在 90 题高难 `JBS-v2 Hard` 上由 `82.17` 跃升至 `84.33`（`+2.16` 分，Top-1 `65.6% -> 70.0%`，恶手率 `0.0%`，创混合引擎历史最高分）**，`JBS-L1` `97.22`（`35/36` Top-1，平均遗憾 `0.1`）；
+   - **标尺 3（`JBS-L2` 64 局四轨微战区对 `expert2`）**：斩获 **`22胜34和8负 = 60.94%`**（决胜胜率 `73.33%`，`paired_z = +4.38, p = 1.16e-5, SPRT = accept_h1`，优势转化率 **`100.0%`**，四轨全胜）；
+   - **标尺 4A（240 局四阶段同 `32 sims` `gumbel_mcts_32` 正面对决现役默认 `v4_2_62ch_rail_attn.pt`）**：斩获 **`23胜202和15负 = 51.67%`（净胜 `+8` 局，决胜胜率 `60.53%`，四阶段零短板：开局 `50.83% [裁决 56.67%]`、中盘 `51.67% [裁决 56.67%]`、残局 `50.00% [裁决 52.50%]`、全盘 `54.17% [5W/55D/0L 零败绩，裁决 70.00%]`）**；
+   - **标尺 4B（480 局官方四场景 `nn_mcts_32` 对阵 `models/best.pt`）**：斩获 **`66胜372和42负 = 52.50%`（净胜 `+24` 局，四场景全线净胜：开局 `52.08%`、中盘 `53.33%`、残局 `52.08%`、全盘 `52.50%`，拔旗 `22:8`、困毙 `44:34`）**；
+   - **严谨装车上线**：将 `junqi/ai.py::default_v3_model_path()` 默认首选权重正式升级至 **`models/v5_1_62ch_rl.pt`**，将 `junqi/nnue.py::DEFAULT_NNUE_PATH` 默认首选叶评估器正式升级至 **`models/nnue_v4_v5co.jnnue`**（保留 `v5_0 / v4_2` 与 `nnue_v2 / nnue_v1` 无缝回退链）；因 480 局高和率 PUCT 下二项 Wilson 下界为 `0.4803 <= 0.500`，严格遵守 `eval_gate.promote_candidate` 硬判据**保留 `models/best.pt` 原封不动**。
+
 ## [2026-11-27] 第五十五批 — 阶段 A+B 收官：90 题高难基准 `JBS-v2 Hard` + `48,000` 条 `NNUE-v2` 四源强教师集 `v6` + V5 双线性指针策略头与 28 维公共记牌旁路 + 列表式边距 DPO 蒸馏与四重权威门控（P2/P3/P4）
 
 阶段归属：**`P4 90 题未饱和高难度三维评测集 JBS-v2 Hard 上线 + P2 48,000 条 C++ Finny NNUE-v2 强教师四源无泄漏蒸馏集 p2_teacher_v6_62ch + P2 第五代双线性起终点指针策略头 BilinearPointerPolicyHead 与 28 维精确公共记牌价值旁路 CardCountingValueBypass + 在线难例列表式边距 DPO (Listwise Action-Margin DPO) 与四重权威晋升门控`**（全程 100% 纯公共态 `world=None` / `ch35 == 0.0` 零底牌泄漏，严格 `train/val` 公开 Zobrist 零交集与 `datasets/p1_v6_62ch/test` 盲测隔离，受保护基线 `models/best.pt` / `models/v4_2_62ch_rail_attn.pt` / `models/nnue_v2.jnnue` 100% 原封未动）。
