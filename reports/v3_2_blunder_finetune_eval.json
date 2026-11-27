@@ -1,0 +1,173 @@
+{
+  "base_model": "models/v3_2_62ch_breakout_best.pt",
+  "out_path": "models/v3_2_1_62ch_surgical_cand.pt",
+  "selected_epoch": 6,
+  "blunder_val_before": {
+    "samples": 238,
+    "kl": 1.0226,
+    "teacher_top1": 0.0756,
+    "mean_regret": 41.88,
+    "blunder_rate": 0.6513
+  },
+  "blunder_val_after": {
+    "samples": 238,
+    "kl": 0.6643,
+    "teacher_top1": 0.0882,
+    "mean_regret": 41.02,
+    "blunder_rate": 0.5924
+  },
+  "normal_val_before": {
+    "samples": 4000,
+    "kl": 0.7564,
+    "teacher_top1": 0.2545,
+    "mean_regret": 22.1,
+    "blunder_rate": 0.3093
+  },
+  "normal_val_after": {
+    "samples": 4000,
+    "kl": 0.4375,
+    "teacher_top1": 0.2805,
+    "mean_regret": 20.5,
+    "blunder_rate": 0.2875
+  },
+  "p1_test_before": {
+    "balanced_acc": 0.4635,
+    "mae": 0.4999,
+    "auc": 0.7864,
+    "collapse": false
+  },
+  "p1_test_after": {
+    "balanced_acc": 0.4605,
+    "mae": 0.5002,
+    "auc": 0.785,
+    "collapse": false
+  },
+  "history": [
+    {
+      "epoch": 1,
+      "loss": 3.2315,
+      "blunder_val": {
+        "samples": 238,
+        "kl": 0.684,
+        "teacher_top1": 0.084,
+        "mean_regret": 39.78,
+        "blunder_rate": 0.5924
+      },
+      "normal_val": {
+        "samples": 4000,
+        "kl": 0.4778,
+        "teacher_top1": 0.2505,
+        "mean_regret": 22.27,
+        "blunder_rate": 0.305
+      },
+      "p1_val_auc": 0.8372,
+      "guard_ok": true,
+      "sel_metric": 21.709
+    },
+    {
+      "epoch": 2,
+      "loss": 3.1371,
+      "blunder_val": {
+        "samples": 238,
+        "kl": 0.6811,
+        "teacher_top1": 0.084,
+        "mean_regret": 41.38,
+        "blunder_rate": 0.5924
+      },
+      "normal_val": {
+        "samples": 4000,
+        "kl": 0.4584,
+        "teacher_top1": 0.2657,
+        "mean_regret": 21.4,
+        "blunder_rate": 0.2945
+      },
+      "p1_val_auc": 0.8364,
+      "guard_ok": true,
+      "sel_metric": 20.957
+    },
+    {
+      "epoch": 3,
+      "loss": 3.1114,
+      "blunder_val": {
+        "samples": 238,
+        "kl": 0.6732,
+        "teacher_top1": 0.084,
+        "mean_regret": 41.04,
+        "blunder_rate": 0.5924
+      },
+      "normal_val": {
+        "samples": 4000,
+        "kl": 0.4478,
+        "teacher_top1": 0.2762,
+        "mean_regret": 21.12,
+        "blunder_rate": 0.292
+      },
+      "p1_val_auc": 0.8365,
+      "guard_ok": true,
+      "sel_metric": 21.919
+    },
+    {
+      "epoch": 4,
+      "loss": 3.0966,
+      "blunder_val": {
+        "samples": 238,
+        "kl": 0.6682,
+        "teacher_top1": 0.0798,
+        "mean_regret": 41.29,
+        "blunder_rate": 0.5966
+      },
+      "normal_val": {
+        "samples": 4000,
+        "kl": 0.4418,
+        "teacher_top1": 0.279,
+        "mean_regret": 20.9,
+        "blunder_rate": 0.291
+      },
+      "p1_val_auc": 0.8366,
+      "guard_ok": true,
+      "sel_metric": 22.034
+    },
+    {
+      "epoch": 5,
+      "loss": 3.0881,
+      "blunder_val": {
+        "samples": 238,
+        "kl": 0.6656,
+        "teacher_top1": 0.084,
+        "mean_regret": 41.27,
+        "blunder_rate": 0.5966
+      },
+      "normal_val": {
+        "samples": 4000,
+        "kl": 0.439,
+        "teacher_top1": 0.279,
+        "mean_regret": 20.59,
+        "blunder_rate": 0.2893
+      },
+      "p1_val_auc": 0.8366,
+      "guard_ok": true,
+      "sel_metric": 22.231
+    },
+    {
+      "epoch": 6,
+      "loss": 3.0838,
+      "blunder_val": {
+        "samples": 238,
+        "kl": 0.6643,
+        "teacher_top1": 0.0882,
+        "mean_regret": 41.02,
+        "blunder_rate": 0.5924
+      },
+      "normal_val": {
+        "samples": 4000,
+        "kl": 0.4375,
+        "teacher_top1": 0.2805,
+        "mean_regret": 20.5,
+        "blunder_rate": 0.2875
+      },
+      "p1_val_auc": 0.8366,
+      "guard_ok": true,
+      "sel_metric": 22.573
+    }
+  ]
+}

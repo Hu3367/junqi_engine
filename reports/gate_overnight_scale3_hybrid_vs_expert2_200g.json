@@ -1,0 +1,131 @@
+{
+  "spec_a": "p4hybrid3_nnue40_lmr",
+  "spec_b": "expert2",
+  "model_a": "models/v4_2_62ch_rail_attn.pt",
+  "model_b": null,
+  "n_games": 200,
+  "totals": {
+    "wins": 43,
+    "draws": 146,
+    "losses": 11
+  },
+  "score_rate": 0.58,
+  "score_rate_wilson": [
+    0.5107,
+    0.6463
+  ],
+  "decisive_only_win_rate": 0.7963,
+  "sprt": {
+    "llr": 9.729520634720679,
+    "lower": -2.9444389791664403,
+    "upper": 2.9444389791664403,
+    "decision": "accept_h1",
+    "elo0": 0.0,
+    "elo1": 65.0
+  },
+  "promote": true,
+  "phases": {
+    "midgame_100g": {
+      "n_games": 100,
+      "totals": {
+        "wins": 23,
+        "draws": 71,
+        "losses": 6
+      },
+      "score_rate": 0.585,
+      "score_rate_wilson": [
+        0.487,
+        0.6767
+      ],
+      "adjudicated_score_rate": 0.68,
+      "paired_delta_mean": 380.574,
+      "paired_z": {
+        "n": 50,
+        "mean": 1.17,
+        "sd": 0.3131472888111855,
+        "se": 0.0442857142857143,
+        "z": 3.838709677419352,
+        "p_two_sided": 0.0001236825689202182
+      },
+      "reason_breakdown": {
+        "no_capture": {
+          "wins": 0,
+          "draws": 64,
+          "losses": 0
+        },
+        "flag": {
+          "wins": 13,
+          "draws": 0,
+          "losses": 4
+        },
+        "immobilized": {
+          "wins": 10,
+          "draws": 0,
+          "losses": 2
+        },
+        "dead_draw": {
+          "wins": 0,
+          "draws": 5,
+          "losses": 0
+        },
+        "repetition": {
+          "wins": 0,
+          "draws": 2,
+          "losses": 0
+        }
+      }
+    },
+    "full_board_100g": {
+      "n_games": 100,
+      "totals": {
+        "wins": 20,
+        "draws": 75,
+        "losses": 5
+      },
+      "score_rate": 0.575,
+      "score_rate_wilson": [
+        0.4771,
+        0.6673
+      ],
+      "adjudicated_score_rate": 0.7,
+      "paired_delta_mean": 295.459,
+      "paired_z": {
+        "n": 50,
+        "mean": 1.15,
+        "sd": 0.3535533905932738,
+        "se": 0.05,
+        "z": 2.9999999999999982,
+        "p_two_sided": 0.002699796063260208
+      },
+      "reason_breakdown": {
+        "no_capture": {
+          "wins": 0,
+          "draws": 70,
+          "losses": 0
+        },
+        "immobilized": {
+          "wins": 6,
+          "draws": 0,
+          "losses": 2
+        },
+        "dead_draw": {
+          "wins": 0,
+          "draws": 4,
+          "losses": 0
+        },
+        "flag": {
+          "wins": 14,
+          "draws": 0,
+          "losses": 3
+        },
+        "repetition": {
+          "wins": 0,
+          "draws": 1,
+          "losses": 0
+        }
+      }
+    }
+  },
+  "scale": "Scale 3 - 200-Game Full & Midgame Hybrid vs Expert2 Match",
+  "elapsed_sec": 788.93
+}

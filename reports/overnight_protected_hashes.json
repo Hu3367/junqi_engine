@@ -1,0 +1,9 @@
+{
+  "recorded_at": "2026-11-27 02:09:01",
+  "hashes": {
+    "models/best.pt": "9552b5b8019e859629e3f8bd0d4ae32c793bfbc83eb55ad91f4b0ccc66d5eee6",
+    "models/v3_2_62ch_breakout_best.pt": "8d8428cbc515d7c8ae0e0a88cc9a806a8a1a01ba6533c4f203926294bd8e03bd",
+    "models/v4_0_62ch_rail_attn.pt": "f3ec45688748c7942ab023fe7d68827f2a77bf3bdc53838d06484b502b6c71b9",
+    "models/nnue_v1.jnnue": "01ae1805f240e0e6c0f01483bb24c24682c2613e3f5e08a8300378fd04e89ceb"
+  }
+}

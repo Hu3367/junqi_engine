@@ -1,0 +1,51 @@
+{
+  "selected_recipe": "soup_head_split",
+  "out_path": "models/v4_2_swa_62ch_rail_attn.pt",
+  "candidates": [
+    {
+      "recipe": "soup_balanced",
+      "p1_val": {
+        "auc": 0.828,
+        "balanced_acc": 0.4574,
+        "mae": 0.5561,
+        "collapse": false
+      },
+      "blunder_val": {
+        "top1": 0.0837,
+        "mean_regret": 43414.835,
+        "blunder_rate": 0.4946
+      },
+      "val_score": -26024.683
+    },
+    {
+      "recipe": "soup_rl_heavy",
+      "p1_val": {
+        "auc": 0.8277,
+        "balanced_acc": 0.4596,
+        "mae": 0.5562,
+        "collapse": false
+      },
+      "blunder_val": {
+        "top1": 0.0853,
+        "mean_regret": 43415.118,
+        "blunder_rate": 0.493
+      },
+      "val_score": -26024.743
+    },
+    {
+      "recipe": "soup_head_split",
+      "p1_val": {
+        "auc": 0.8281,
+        "balanced_acc": 0.4566,
+        "mae": 0.5562,
+        "collapse": false
+      },
+      "blunder_val": {
+        "top1": 0.0853,
+        "mean_regret": 43414.687,
+        "blunder_rate": 0.4915
+      },
+      "val_score": -26024.491
+    }
+  ]
+}

@@ -1,0 +1,1108 @@
+{
+  "scale": "Scale 2 - JBS-L1 (36 Puzzles) & JBS-L2 (160-Game 4-Track Duplicate)",
+  "timestamp": "2026-11-27T07:22:00",
+  "selected_v4_best": "models/v4_2_62ch_rail_attn.pt",
+  "selected_v4_tag": "v4_2",
+  "selected_nnue_best": "models/nnue_v2.jnnue",
+  "jbs_l1": {
+    "expert2": {
+      "overall_score_100": 95.83,
+      "top1_rate": 0.9167,
+      "top3_rate": 0.9722,
+      "blunder_rate": 0.0,
+      "mean_ev_regret": 1.43,
+      "dimensions": {
+        "outstrike_capture": 80.83,
+        "bomb_discipline": 100.0,
+        "commander_evasion": 100.0,
+        "sapper_endgame": 94.17,
+        "camp_pivot_opening": 100.0,
+        "anti_loop_conversion": 100.0
+      },
+      "missed_ids": [
+        "OC_01_camp_jun_eats_tuan",
+        "OC_02_camp_si_eats_trapped_jun",
+        "SE_03_save_last_gong_to_preserve_win_con"
+      ]
+    },
+    "expert3": {
+      "overall_score_100": 100.0,
+      "top1_rate": 1.0,
+      "top3_rate": 1.0,
+      "blunder_rate": 0.0,
+      "mean_ev_regret": 0.0,
+      "dimensions": {
+        "outstrike_capture": 100.0,
+        "bomb_discipline": 100.0,
+        "commander_evasion": 100.0,
+        "sapper_endgame": 100.0,
+        "camp_pivot_opening": 100.0,
+        "anti_loop_conversion": 100.0
+      },
+      "missed_ids": []
+    },
+    "expert3_nnue40": {
+      "overall_score_100": 98.61,
+      "top1_rate": 0.9722,
+      "top3_rate": 0.9722,
+      "blunder_rate": 0.0,
+      "mean_ev_regret": 0.08,
+      "dimensions": {
+        "outstrike_capture": 100.0,
+        "bomb_discipline": 100.0,
+        "commander_evasion": 91.67,
+        "sapper_endgame": 100.0,
+        "camp_pivot_opening": 100.0,
+        "anti_loop_conversion": 100.0
+      },
+      "missed_ids": [
+        "CE_04_gong_never_leaves_camp_into_pai"
+      ]
+    },
+    "v3_2:nn_policy": {
+      "overall_score_100": 68.06,
+      "top1_rate": 0.5833,
+      "top3_rate": 0.8611,
+      "blunder_rate": 0.2222,
+      "mean_ev_regret": 21.8,
+      "dimensions": {
+        "outstrike_capture": 60.83,
+        "bomb_discipline": 47.5,
+        "commander_evasion": 66.67,
+        "sapper_endgame": 85.83,
+        "camp_pivot_opening": 60.83,
+        "anti_loop_conversion": 86.67
+      },
+      "missed_ids": [
+        "OC_01_camp_jun_eats_tuan",
+        "OC_05_gong_clears_rail_mine",
+        "OC_06_reject_poison_bait_for_si",
+        "BD_01_refuse_bomb_into_platoon",
+        "BD_03_bomb_snipes_exposed_si",
+        "BD_05_endgame_bomb_clears_last_lv",
+        "BD_06_bomb_enters_camp_from_threat",
+        "CE_02_lian_vacates_camp_to_save_si",
+        "CE_06_si_escapes_rail_pin_trap",
+        "SE_01_gong_rail_turn_instant_flag",
+        "SE_04_si_clears_rail_blocker_for_gong",
+        "CP_01_opening_side_camp_over_center_camp",
+        "CP_04_forbid_idle_camp_shuttle",
+        "CP_06_si_captures_enemy_center_camp",
+        "AL_02_winning_side_avoids_repetition_draw"
+      ]
+    },
+    "v3_2:nn_mcts_48": {
+      "overall_score_100": 78.19,
+      "top1_rate": 0.6389,
+      "top3_rate": 0.8333,
+      "blunder_rate": 0.0833,
+      "mean_ev_regret": 11.05,
+      "dimensions": {
+        "outstrike_capture": 83.33,
+        "bomb_discipline": 78.33,
+        "commander_evasion": 77.5,
+        "sapper_endgame": 85.83,
+        "camp_pivot_opening": 50.0,
+        "anti_loop_conversion": 94.17
+      },
+      "missed_ids": [
+        "OC_06_reject_poison_bait_for_si",
+        "BD_02_camp_bomb_never_hits_lian",
+        "BD_05_endgame_bomb_clears_last_lv",
+        "CE_03_jun_retreats_from_enemy_si",
+        "CE_06_si_escapes_rail_pin_trap",
+        "SE_01_gong_rail_turn_instant_flag",
+        "SE_03_save_last_gong_to_preserve_win_con",
+        "CP_01_opening_side_camp_over_center_camp",
+        "CP_03_jun_seizes_contested_front_camp",
+        "CP_04_forbid_idle_camp_shuttle",
+        "CP_05_lock_flip_over_leaky_flip",
+        "CP_06_si_captures_enemy_center_camp",
+        "AL_02_winning_side_avoids_repetition_draw"
+      ]
+    },
+    "v3_2:gumbel_mcts_48": {
+      "overall_score_100": 78.89,
+      "top1_rate": 0.7222,
+      "top3_rate": 0.8611,
+      "blunder_rate": 0.1111,
+      "mean_ev_regret": 10.86,
+      "dimensions": {
+        "outstrike_capture": 66.67,
+        "bomb_discipline": 86.67,
+        "commander_evasion": 83.33,
+        "sapper_endgame": 91.67,
+        "camp_pivot_opening": 50.83,
+        "anti_loop_conversion": 94.17
+      },
+      "missed_ids": [
+        "OC_01_camp_jun_eats_tuan",
+        "OC_06_reject_poison_bait_for_si",
+        "BD_05_endgame_bomb_clears_last_lv",
+        "CE_06_si_escapes_rail_pin_trap",
+        "SE_01_gong_rail_turn_instant_flag",
+        "CP_01_opening_side_camp_over_center_camp",
+        "CP_04_forbid_idle_camp_shuttle",
+        "CP_05_lock_flip_over_leaky_flip",
+        "CP_06_si_captures_enemy_center_camp",
+        "AL_02_winning_side_avoids_repetition_draw"
+      ]
+    },
+    "v3_2:p4_hybrid": {
+      "overall_score_100": 100.0,
+      "top1_rate": 1.0,
+      "top3_rate": 1.0,
+      "blunder_rate": 0.0,
+      "mean_ev_regret": 0.0,
+      "dimensions": {
+        "outstrike_capture": 100.0,
+        "bomb_discipline": 100.0,
+        "commander_evasion": 100.0,
+        "sapper_endgame": 100.0,
+        "camp_pivot_opening": 100.0,
+        "anti_loop_conversion": 100.0
+      },
+      "missed_ids": []
+    },
+    "v4_0:nn_policy": {
+      "overall_score_100": 68.33,
+      "top1_rate": 0.5556,
+      "top3_rate": 0.9167,
+      "blunder_rate": 0.2222,
+      "mean_ev_regret": 24.7,
+      "dimensions": {
+        "outstrike_capture": 44.17,
+        "bomb_discipline": 53.33,
+        "commander_evasion": 60.83,
+        "sapper_endgame": 85.83,
+        "camp_pivot_opening": 88.33,
+        "anti_loop_conversion": 77.5
+      },
+      "missed_ids": [
+        "OC_01_camp_jun_eats_tuan",
+        "OC_02_camp_si_eats_trapped_jun",
+        "OC_05_gong_clears_rail_mine",
+        "OC_06_reject_poison_bait_for_si",
+        "BD_01_refuse_bomb_into_platoon",
+        "BD_05_endgame_bomb_clears_last_lv",
+        "BD_06_bomb_enters_camp_from_threat",
+        "CE_02_lian_vacates_camp_to_save_si",
+        "CE_05_camp_pai_blocks_shi_never_abandons",
+        "CE_06_si_escapes_rail_pin_trap",
+        "SE_01_gong_rail_turn_instant_flag",
+        "SE_04_si_clears_rail_blocker_for_gong",
+        "CP_04_forbid_idle_camp_shuttle",
+        "CP_06_si_captures_enemy_center_camp",
+        "AL_02_winning_side_avoids_repetition_draw",
+        "AL_05_losing_side_claims_70ply_draw"
+      ]
+    },
+    "v4_0:nn_mcts_48": {
+      "overall_score_100": 77.08,
+      "top1_rate": 0.6667,
+      "top3_rate": 0.8333,
+      "blunder_rate": 0.0833,
+      "mean_ev_regret": 11.63,
+      "dimensions": {
+        "outstrike_capture": 86.67,
+        "bomb_discipline": 86.67,
+        "commander_evasion": 77.5,
+        "sapper_endgame": 78.33,
+        "camp_pivot_opening": 39.17,
+        "anti_loop_conversion": 94.17
+      },
+      "missed_ids": [
+        "OC_01_camp_jun_eats_tuan",
+        "BD_02_camp_bomb_never_hits_lian",
+        "CE_03_jun_retreats_from_enemy_si",
+        "CE_06_si_escapes_rail_pin_trap",
+        "SE_01_gong_rail_turn_instant_flag",
+        "SE_05_bomb_sacrifices_to_open_flag_for_gong",
+        "CP_01_opening_side_camp_over_center_camp",
+        "CP_03_jun_seizes_contested_front_camp",
+        "CP_04_forbid_idle_camp_shuttle",
+        "CP_05_lock_flip_over_leaky_flip",
+        "CP_06_si_captures_enemy_center_camp",
+        "AL_02_winning_side_avoids_repetition_draw"
+      ]
+    },
+    "v4_0:gumbel_mcts_48": {
+      "overall_score_100": 81.81,
+      "top1_rate": 0.7778,
+      "top3_rate": 0.8611,
+      "blunder_rate": 0.0833,
+      "mean_ev_regret": 7.22,
+      "dimensions": {
+        "outstrike_capture": 86.67,
+        "bomb_discipline": 86.67,
+        "commander_evasion": 83.33,
+        "sapper_endgame": 83.33,
+        "camp_pivot_opening": 64.17,
+        "anti_loop_conversion": 86.67
+      },
+      "missed_ids": [
+        "OC_01_camp_jun_eats_tuan",
+        "BD_02_camp_bomb_never_hits_lian",
+        "CE_06_si_escapes_rail_pin_trap",
+        "SE_01_gong_rail_turn_instant_flag",
+        "CP_01_opening_side_camp_over_center_camp",
+        "CP_04_forbid_idle_camp_shuttle",
+        "CP_06_si_captures_enemy_center_camp",
+        "AL_02_winning_side_avoids_repetition_draw"
+      ]
+    },
+    "v4_0:p4_hybrid": {
+      "overall_score_100": 99.03,
+      "top1_rate": 0.9722,
+      "top3_rate": 1.0,
+      "blunder_rate": 0.0,
+      "mean_ev_regret": 0.0,
+      "dimensions": {
+        "outstrike_capture": 100.0,
+        "bomb_discipline": 100.0,
+        "commander_evasion": 100.0,
+        "sapper_endgame": 100.0,
+        "camp_pivot_opening": 100.0,
+        "anti_loop_conversion": 94.17
+      },
+      "missed_ids": [
+        "AL_05_losing_side_claims_70ply_draw"
+      ]
+    },
+    "v4_1:nn_policy": {
+      "overall_score_100": 67.5,
+      "top1_rate": 0.5833,
+      "top3_rate": 0.8889,
+      "blunder_rate": 0.25,
+      "mean_ev_regret": 23.66,
+      "dimensions": {
+        "outstrike_capture": 60.83,
+        "bomb_discipline": 53.33,
+        "commander_evasion": 66.67,
+        "sapper_endgame": 85.83,
+        "camp_pivot_opening": 60.83,
+        "anti_loop_conversion": 77.5
+      },
+      "missed_ids": [
+        "OC_01_camp_jun_eats_tuan",
+        "OC_05_gong_clears_rail_mine",
+        "OC_06_reject_poison_bait_for_si",
+        "BD_01_refuse_bomb_into_platoon",
+        "BD_05_endgame_bomb_clears_last_lv",
+        "BD_06_bomb_enters_camp_from_threat",
+        "CE_02_lian_vacates_camp_to_save_si",
+        "CE_06_si_escapes_rail_pin_trap",
+        "SE_01_gong_rail_turn_instant_flag",
+        "SE_04_si_clears_rail_blocker_for_gong",
+        "CP_01_opening_side_camp_over_center_camp",
+        "CP_04_forbid_idle_camp_shuttle",
+        "CP_06_si_captures_enemy_center_camp",
+        "AL_02_winning_side_avoids_repetition_draw",
+        "AL_05_losing_side_claims_70ply_draw"
+      ]
+    },
+    "v4_1:nn_mcts_48": {
+      "overall_score_100": 75.28,
+      "top1_rate": 0.6111,
+      "top3_rate": 0.8333,
+      "blunder_rate": 0.1389,
+      "mean_ev_regret": 16.03,
+      "dimensions": {
+        "outstrike_capture": 77.5,
+        "bomb_discipline": 78.33,
+        "commander_evasion": 71.67,
+        "sapper_endgame": 77.5,
+        "camp_pivot_opening": 52.5,
+        "anti_loop_conversion": 94.17
+      },
+      "missed_ids": [
+        "OC_05_gong_clears_rail_mine",
+        "OC_06_reject_poison_bait_for_si",
+        "BD_02_camp_bomb_never_hits_lian",
+        "BD_05_endgame_bomb_clears_last_lv",
+        "CE_01_si_dodges_rail_bomb_into_camp",
+        "CE_03_jun_retreats_from_enemy_si",
+        "CE_06_si_escapes_rail_pin_trap",
+        "SE_01_gong_rail_turn_instant_flag",
+        "SE_03_save_last_gong_to_preserve_win_con",
+        "CP_01_opening_side_camp_over_center_camp",
+        "CP_03_jun_seizes_contested_front_camp",
+        "CP_04_forbid_idle_camp_shuttle",
+        "CP_06_si_captures_enemy_center_camp",
+        "AL_02_winning_side_avoids_repetition_draw"
+      ]
+    },
+    "v4_1:gumbel_mcts_48": {
+      "overall_score_100": 67.64,
+      "top1_rate": 0.6111,
+      "top3_rate": 0.7778,
+      "blunder_rate": 0.1667,
+      "mean_ev_regret": 15.92,
+      "dimensions": {
+        "outstrike_capture": 60.83,
+        "bomb_discipline": 60.0,
+        "commander_evasion": 66.67,
+        "sapper_endgame": 91.67,
+        "camp_pivot_opening": 40.0,
+        "anti_loop_conversion": 86.67
+      },
+      "missed_ids": [
+        "OC_01_camp_jun_eats_tuan",
+        "OC_05_gong_clears_rail_mine",
+        "OC_06_reject_poison_bait_for_si",
+        "BD_02_camp_bomb_never_hits_lian",
+        "BD_05_endgame_bomb_clears_last_lv",
+        "BD_06_bomb_enters_camp_from_threat",
+        "CE_02_lian_vacates_camp_to_save_si",
+        "CE_06_si_escapes_rail_pin_trap",
+        "SE_01_gong_rail_turn_instant_flag",
+        "CP_01_opening_side_camp_over_center_camp",
+        "CP_04_forbid_idle_camp_shuttle",
+        "CP_05_lock_flip_over_leaky_flip",
+        "CP_06_si_captures_enemy_center_camp",
+        "AL_02_winning_side_avoids_repetition_draw"
+      ]
+    },
+    "v4_1:p4_hybrid": {
+      "overall_score_100": 99.03,
+      "top1_rate": 0.9722,
+      "top3_rate": 1.0,
+      "blunder_rate": 0.0,
+      "mean_ev_regret": 0.0,
+      "dimensions": {
+        "outstrike_capture": 100.0,
+        "bomb_discipline": 100.0,
+        "commander_evasion": 100.0,
+        "sapper_endgame": 100.0,
+        "camp_pivot_opening": 100.0,
+        "anti_loop_conversion": 94.17
+      },
+      "missed_ids": [
+        "AL_05_losing_side_claims_70ply_draw"
+      ]
+    },
+    "v4_2:nn_policy": {
+      "overall_score_100": 65.56,
+      "top1_rate": 0.5278,
+      "top3_rate": 0.8611,
+      "blunder_rate": 0.25,
+      "mean_ev_regret": 24.64,
+      "dimensions": {
+        "outstrike_capture": 44.17,
+        "bomb_discipline": 53.33,
+        "commander_evasion": 60.83,
+        "sapper_endgame": 85.83,
+        "camp_pivot_opening": 71.67,
+        "anti_loop_conversion": 77.5
+      },
+      "missed_ids": [
+        "OC_01_camp_jun_eats_tuan",
+        "OC_02_camp_si_eats_trapped_jun",
+        "OC_05_gong_clears_rail_mine",
+        "OC_06_reject_poison_bait_for_si",
+        "BD_01_refuse_bomb_into_platoon",
+        "BD_05_endgame_bomb_clears_last_lv",
+        "BD_06_bomb_enters_camp_from_threat",
+        "CE_02_lian_vacates_camp_to_save_si",
+        "CE_04_gong_never_leaves_camp_into_pai",
+        "CE_06_si_escapes_rail_pin_trap",
+        "SE_01_gong_rail_turn_instant_flag",
+        "SE_04_si_clears_rail_blocker_for_gong",
+        "CP_01_opening_side_camp_over_center_camp",
+        "CP_04_forbid_idle_camp_shuttle",
+        "CP_06_si_captures_enemy_center_camp",
+        "AL_02_winning_side_avoids_repetition_draw",
+        "AL_05_losing_side_claims_70ply_draw"
+      ]
+    },
+    "v4_2:nn_mcts_48": {
+      "overall_score_100": 74.44,
+      "top1_rate": 0.5556,
+      "top3_rate": 0.8056,
+      "blunder_rate": 0.0833,
+      "mean_ev_regret": 18.7,
+      "dimensions": {
+        "outstrike_capture": 77.5,
+        "bomb_discipline": 60.0,
+        "commander_evasion": 65.83,
+        "sapper_endgame": 83.33,
+        "camp_pivot_opening": 71.67,
+        "anti_loop_conversion": 88.33
+      },
+      "missed_ids": [
+        "OC_05_gong_clears_rail_mine",
+        "OC_06_reject_poison_bait_for_si",
+        "BD_02_camp_bomb_never_hits_lian",
+        "BD_05_endgame_bomb_clears_last_lv",
+        "BD_06_bomb_enters_camp_from_threat",
+        "CE_01_si_dodges_rail_bomb_into_camp",
+        "CE_03_jun_retreats_from_enemy_si",
+        "CE_04_gong_never_leaves_camp_into_pai",
+        "CE_06_si_escapes_rail_pin_trap",
+        "SE_01_gong_rail_turn_instant_flag",
+        "CP_01_opening_side_camp_over_center_camp",
+        "CP_02_shi_advances_to_camp_relay",
+        "CP_04_forbid_idle_camp_shuttle",
+        "CP_06_si_captures_enemy_center_camp",
+        "AL_02_winning_side_avoids_repetition_draw",
+        "AL_05_losing_side_claims_70ply_draw"
+      ]
+    },
+    "v4_2:gumbel_mcts_48": {
+      "overall_score_100": 70.69,
+      "top1_rate": 0.6111,
+      "top3_rate": 0.8333,
+      "blunder_rate": 0.1389,
+      "mean_ev_regret": 15.76,
+      "dimensions": {
+        "outstrike_capture": 60.83,
+        "bomb_discipline": 73.33,
+        "commander_evasion": 66.67,
+        "sapper_endgame": 91.67,
+        "camp_pivot_opening": 43.33,
+        "anti_loop_conversion": 88.33
+      },
+      "missed_ids": [
+        "OC_01_camp_jun_eats_tuan",
+        "OC_05_gong_clears_rail_mine",
+        "OC_06_reject_poison_bait_for_si",
+        "BD_05_endgame_bomb_clears_last_lv",
+        "BD_06_bomb_enters_camp_from_threat",
+        "CE_02_lian_vacates_camp_to_save_si",
+        "CE_06_si_escapes_rail_pin_trap",
+        "SE_01_gong_rail_turn_instant_flag",
+        "CP_01_opening_side_camp_over_center_camp",
+        "CP_04_forbid_idle_camp_shuttle",
+        "CP_05_lock_flip_over_leaky_flip",
+        "CP_06_si_captures_enemy_center_camp",
+        "AL_02_winning_side_avoids_repetition_draw",
+        "AL_05_losing_side_claims_70ply_draw"
+      ]
+    },
+    "v4_2:p4_hybrid": {
+      "overall_score_100": 99.03,
+      "top1_rate": 0.9722,
+      "top3_rate": 1.0,
+      "blunder_rate": 0.0,
+      "mean_ev_regret": 0.0,
+      "dimensions": {
+        "outstrike_capture": 100.0,
+        "bomb_discipline": 100.0,
+        "commander_evasion": 100.0,
+        "sapper_endgame": 100.0,
+        "camp_pivot_opening": 100.0,
+        "anti_loop_conversion": 94.17
+      },
+      "missed_ids": [
+        "AL_05_losing_side_claims_70ply_draw"
+      ]
+    },
+    "v4_2_swa:nn_policy": {
+      "overall_score_100": 69.86,
+      "top1_rate": 0.6111,
+      "top3_rate": 0.8333,
+      "blunder_rate": 0.2222,
+      "mean_ev_regret": 16.51,
+      "dimensions": {
+        "outstrike_capture": 44.17,
+        "bomb_discipline": 53.33,
+        "commander_evasion": 83.33,
+        "sapper_endgame": 85.83,
+        "camp_pivot_opening": 60.83,
+        "anti_loop_conversion": 91.67
+      },
+      "missed_ids": [
+        "OC_01_camp_jun_eats_tuan",
+        "OC_02_camp_si_eats_trapped_jun",
+        "OC_05_gong_clears_rail_mine",
+        "OC_06_reject_poison_bait_for_si",
+        "BD_01_refuse_bomb_into_platoon",
+        "BD_05_endgame_bomb_clears_last_lv",
+        "BD_06_bomb_enters_camp_from_threat",
+        "CE_02_lian_vacates_camp_to_save_si",
+        "SE_01_gong_rail_turn_instant_flag",
+        "SE_04_si_clears_rail_blocker_for_gong",
+        "CP_01_opening_side_camp_over_center_camp",
+        "CP_04_forbid_idle_camp_shuttle",
+        "CP_06_si_captures_enemy_center_camp",
+        "AL_05_losing_side_claims_70ply_draw"
+      ]
+    },
+    "v4_2_swa:nn_mcts_48": {
+      "overall_score_100": 69.86,
+      "top1_rate": 0.5556,
+      "top3_rate": 0.7778,
+      "blunder_rate": 0.1667,
+      "mean_ev_regret": 15.25,
+      "dimensions": {
+        "outstrike_capture": 60.83,
+        "bomb_discipline": 65.0,
+        "commander_evasion": 66.67,
+        "sapper_endgame": 85.83,
+        "camp_pivot_opening": 52.5,
+        "anti_loop_conversion": 88.33
+      },
+      "missed_ids": [
+        "OC_01_camp_jun_eats_tuan",
+        "OC_05_gong_clears_rail_mine",
+        "OC_06_reject_poison_bait_for_si",
+        "BD_02_camp_bomb_never_hits_lian",
+        "BD_03_bomb_snipes_exposed_si",
+        "BD_05_endgame_bomb_clears_last_lv",
+        "CE_03_jun_retreats_from_enemy_si",
+        "CE_06_si_escapes_rail_pin_trap",
+        "SE_01_gong_rail_turn_instant_flag",
+        "SE_03_save_last_gong_to_preserve_win_con",
+        "CP_01_opening_side_camp_over_center_camp",
+        "CP_03_jun_seizes_contested_front_camp",
+        "CP_05_lock_flip_over_leaky_flip",
+        "CP_06_si_captures_enemy_center_camp",
+        "AL_02_winning_side_avoids_repetition_draw",
+        "AL_05_losing_side_claims_70ply_draw"
+      ]
+    },
+    "v4_2_swa:gumbel_mcts_48": {
+      "overall_score_100": 71.39,
+      "top1_rate": 0.6111,
+      "top3_rate": 0.7778,
+      "blunder_rate": 0.1667,
+      "mean_ev_regret": 14.13,
+      "dimensions": {
+        "outstrike_capture": 60.83,
+        "bomb_discipline": 65.0,
+        "commander_evasion": 66.67,
+        "sapper_endgame": 83.33,
+        "camp_pivot_opening": 64.17,
+        "anti_loop_conversion": 88.33
+      },
+      "missed_ids": [
+        "OC_01_camp_jun_eats_tuan",
+        "OC_05_gong_clears_rail_mine",
+        "OC_06_reject_poison_bait_for_si",
+        "BD_02_camp_bomb_never_hits_lian",
+        "BD_05_endgame_bomb_clears_last_lv",
+        "BD_06_bomb_enters_camp_from_threat",
+        "CE_02_lian_vacates_camp_to_save_si",
+        "CE_06_si_escapes_rail_pin_trap",
+        "SE_01_gong_rail_turn_instant_flag",
+        "CP_01_opening_side_camp_over_center_camp",
+        "CP_04_forbid_idle_camp_shuttle",
+        "CP_06_si_captures_enemy_center_camp",
+        "AL_02_winning_side_avoids_repetition_draw",
+        "AL_05_losing_side_claims_70ply_draw"
+      ]
+    },
+    "v4_2_swa:p4_hybrid": {
+      "overall_score_100": 99.03,
+      "top1_rate": 0.9722,
+      "top3_rate": 1.0,
+      "blunder_rate": 0.0,
+      "mean_ev_regret": 0.0,
+      "dimensions": {
+        "outstrike_capture": 100.0,
+        "bomb_discipline": 100.0,
+        "commander_evasion": 100.0,
+        "sapper_endgame": 100.0,
+        "camp_pivot_opening": 100.0,
+        "anti_loop_conversion": 94.17
+      },
+      "missed_ids": [
+        "AL_05_losing_side_claims_70ply_draw"
+      ]
+    }
+  },
+  "jbs_l2_160g_v4_best_vs_expert2": {
+    "agent_a": "p4_hybrid(v4_2_62ch_rail_attn.pt,250ms)",
+    "agent_b": "expert2",
+    "spec_a": "p4_hybrid",
+    "spec_b": "expert2",
+    "total_games": 160,
+    "boards_per_track": 20,
+    "elapsed_sec": 897.28,
+    "wins_a": 56,
+    "draws": 86,
+    "losses_a": 18,
+    "score_rate_a": 0.6188,
+    "decisive_win_rate_a": 0.7568,
+    "elo_diff_a": 84.1,
+    "wilson_95_ci": [
+      0.5415,
+      0.6904
+    ],
+    "paired_z": {
+      "n": 80,
+      "mean": 1.2375,
+      "sd": 0.2865663154743716,
+      "se": 0.03203908807311724,
+      "z": 7.412820223159756,
+      "p_two_sided": 1.2364144397534423e-13
+    },
+    "paired_delta": {
+      "n": 80,
+      "mean": 91.52535993037836,
+      "sd": 157.11864381452241,
+      "se": 17.56639840509245,
+      "t": 5.210251858106862,
+      "p_two_sided": 1.8858445177814176e-07,
+      "pos": 44,
+      "neg": 17,
+      "sign_p": 0.0008717127392684197
+    },
+    "sprt": {
+      "llr": 9.646122886252087,
+      "lower": -2.9444389791664403,
+      "upper": 2.9444389791664403,
+      "decision": "accept_h1",
+      "elo0": 0.0,
+      "elo1": 65.0
+    },
+    "end_reasons": {
+      "repetition": 8,
+      "no_capture": 67,
+      "flag": 66,
+      "immobilized": 8,
+      "micro_ply_cap": 11
+    },
+    "loop_or_limit_draw_rate": 0.5375,
+    "avg_plies": 72.6,
+    "quality_metrics": {
+      "adv_conversion_rate_a": 1.0,
+      "adv_conversion_rate_b": 0.35,
+      "fortress_hold_rate_a": 0.65,
+      "fortress_hold_rate_b": 0.0,
+      "ping_pong_per_100_moves_a": 10.74,
+      "ping_pong_per_100_moves_b": 43.3,
+      "avg_win_plies_a": 26.0,
+      "avg_win_plies_b": 47.9
+    },
+    "tracks": {
+      "half_board_brawl": {
+        "games": 40,
+        "wins_a": 18,
+        "draws": 16,
+        "losses_a": 6,
+        "score_rate_a": 0.65,
+        "avg_plies": 62.6
+      },
+      "fortress_breaker": {
+        "games": 40,
+        "wins_a": 20,
+        "draws": 13,
+        "losses_a": 7,
+        "score_rate_a": 0.6625,
+        "avg_plies": 72.3
+      },
+      "bomb_commander_duel": {
+        "games": 40,
+        "wins_a": 5,
+        "draws": 35,
+        "losses_a": 0,
+        "score_rate_a": 0.5625,
+        "avg_plies": 95.2
+      },
+      "open_endgame_sprint": {
+        "games": 40,
+        "wins_a": 13,
+        "draws": 22,
+        "losses_a": 5,
+        "score_rate_a": 0.6,
+        "avg_plies": 60.2
+      }
+    }
+  },
+  "jbs_l2_160g_expert3_nnue40_vs_expert3": {
+    "agent_a": "expert3_nnue40",
+    "agent_b": "expert3",
+    "spec_a": "expert3_nnue40",
+    "spec_b": "expert3",
+    "total_games": 160,
+    "boards_per_track": 20,
+    "elapsed_sec": 110.67,
+    "wins_a": 36,
+    "draws": 95,
+    "losses_a": 29,
+    "score_rate_a": 0.5219,
+    "decisive_win_rate_a": 0.5538,
+    "elo_diff_a": 15.2,
+    "wilson_95_ci": [
+      0.4449,
+      0.5979
+    ],
+    "paired_z": {
+      "n": 80,
+      "mean": 1.04375,
+      "sd": 0.24122249302094637,
+      "se": 0.026969494604840234,
+      "z": 1.622203183301333,
+      "p_two_sided": 0.10475985033254932
+    },
+    "paired_delta": {
+      "n": 80,
+      "mean": 34.170427353050584,
+      "sd": 128.19432406799257,
+      "se": 14.332561147283437,
+      "t": 2.384111744014933,
+      "p_two_sided": 0.017120402893128314,
+      "pos": 37,
+      "neg": 18,
+      "sign_p": 0.015219241743104713
+    },
+    "sprt": {
+      "llr": -4.108121960417263,
+      "lower": -2.9444389791664403,
+      "upper": 2.9444389791664403,
+      "decision": "accept_h0",
+      "elo0": 0.0,
+      "elo1": 65.0
+    },
+    "end_reasons": {
+      "micro_ply_cap": 7,
+      "no_capture": 85,
+      "flag": 54,
+      "immobilized": 11,
+      "repetition": 3
+    },
+    "loop_or_limit_draw_rate": 0.5938,
+    "avg_plies": 79.1,
+    "quality_metrics": {
+      "adv_conversion_rate_a": 0.8,
+      "adv_conversion_rate_b": 0.7,
+      "fortress_hold_rate_a": 0.3,
+      "fortress_hold_rate_b": 0.2,
+      "ping_pong_per_100_moves_a": 32.85,
+      "ping_pong_per_100_moves_b": 40.39,
+      "avg_win_plies_a": 41.3,
+      "avg_win_plies_b": 44.2
+    },
+    "tracks": {
+      "half_board_brawl": {
+        "games": 40,
+        "wins_a": 10,
+        "draws": 22,
+        "losses_a": 8,
+        "score_rate_a": 0.525,
+        "avg_plies": 79.0
+      },
+      "fortress_breaker": {
+        "games": 40,
+        "wins_a": 16,
+        "draws": 10,
+        "losses_a": 14,
+        "score_rate_a": 0.525,
+        "avg_plies": 76.6
+      },
+      "bomb_commander_duel": {
+        "games": 40,
+        "wins_a": 1,
+        "draws": 38,
+        "losses_a": 1,
+        "score_rate_a": 0.5,
+        "avg_plies": 90.7
+      },
+      "open_endgame_sprint": {
+        "games": 40,
+        "wins_a": 9,
+        "draws": 25,
+        "losses_a": 6,
+        "score_rate_a": 0.5375,
+        "avg_plies": 70.0
+      }
+    }
+  },
+  "jbs_l2_160g_expert3_nnue40_vs_expert2": {
+    "agent_a": "expert3_nnue40",
+    "agent_b": "expert2",
+    "spec_a": "expert3_nnue40",
+    "spec_b": "expert2",
+    "total_games": 160,
+    "boards_per_track": 20,
+    "elapsed_sec": 69.67,
+    "wins_a": 51,
+    "draws": 79,
+    "losses_a": 30,
+    "score_rate_a": 0.5656,
+    "decisive_win_rate_a": 0.6296,
+    "elo_diff_a": 45.9,
+    "wilson_95_ci": [
+      0.4882,
+      0.64
+    ],
+    "paired_z": {
+      "n": 80,
+      "mean": 1.13125,
+      "sd": 0.27263076063711084,
+      "se": 0.030481045677102685,
+      "z": 4.305954637855318,
+      "p_two_sided": 1.662671288354861e-05
+    },
+    "paired_delta": {
+      "n": 80,
+      "mean": 71.47757691857991,
+      "sd": 146.3549896646929,
+      "se": 16.362985286826625,
+      "t": 4.368247948992809,
+      "p_two_sided": 1.252472530811557e-05,
+      "pos": 38,
+      "neg": 12,
+      "sign_p": 0.0004069520174449599
+    },
+    "sprt": {
+      "llr": 2.242011437280633,
+      "lower": -2.9444389791664403,
+      "upper": 2.9444389791664403,
+      "decision": "continue",
+      "elo0": 0.0,
+      "elo1": 65.0
+    },
+    "end_reasons": {
+      "flag": 63,
+      "micro_ply_cap": 8,
+      "no_capture": 71,
+      "immobilized": 18
+    },
+    "loop_or_limit_draw_rate": 0.4938,
+    "avg_plies": 69.4,
+    "quality_metrics": {
+      "adv_conversion_rate_a": 0.9,
+      "adv_conversion_rate_b": 0.8,
+      "fortress_hold_rate_a": 0.2,
+      "fortress_hold_rate_b": 0.1,
+      "ping_pong_per_100_moves_a": 34.07,
+      "ping_pong_per_100_moves_b": 45.85,
+      "avg_win_plies_a": 37.1,
+      "avg_win_plies_b": 43.2
+    },
+    "tracks": {
+      "half_board_brawl": {
+        "games": 40,
+        "wins_a": 18,
+        "draws": 14,
+        "losses_a": 8,
+        "score_rate_a": 0.625,
+        "avg_plies": 57.0
+      },
+      "fortress_breaker": {
+        "games": 40,
+        "wins_a": 18,
+        "draws": 6,
+        "losses_a": 16,
+        "score_rate_a": 0.525,
+        "avg_plies": 62.4
+      },
+      "bomb_commander_duel": {
+        "games": 40,
+        "wins_a": 5,
+        "draws": 34,
+        "losses_a": 1,
+        "score_rate_a": 0.55,
+        "avg_plies": 96.9
+      },
+      "open_endgame_sprint": {
+        "games": 40,
+        "wins_a": 10,
+        "draws": 25,
+        "losses_a": 5,
+        "score_rate_a": 0.5625,
+        "avg_plies": 61.4
+      }
+    }
+  },
+  "jbs_l2_64g_v4_0_vs_expert2": {
+    "agent_a": "p4_hybrid(v4_0_62ch_rail_attn.pt,250ms)",
+    "agent_b": "expert2",
+    "spec_a": "p4_hybrid",
+    "spec_b": "expert2",
+    "total_games": 64,
+    "boards_per_track": 8,
+    "elapsed_sec": 344.66,
+    "wins_a": 24,
+    "draws": 32,
+    "losses_a": 8,
+    "score_rate_a": 0.625,
+    "decisive_win_rate_a": 0.75,
+    "elo_diff_a": 88.7,
+    "wilson_95_ci": [
+      0.5025,
+      0.7333
+    ],
+    "paired_z": {
+      "n": 32,
+      "mean": 1.25,
+      "sd": 0.3110855084191276,
+      "se": 0.05499266813300748,
+      "z": 4.546060565661952,
+      "p_two_sided": 5.465931371909689e-06
+    },
+    "paired_delta": {
+      "n": 32,
+      "mean": 100.98351561171343,
+      "sd": 174.95424163263945,
+      "se": 30.927832663947285,
+      "t": 3.265133923510598,
+      "p_two_sided": 0.0010941233212525593,
+      "pos": 19,
+      "neg": 5,
+      "sign_p": 0.007963489206549997
+    },
+    "sprt": {
+      "llr": 3.858522726755391,
+      "lower": -2.9444389791664403,
+      "upper": 2.9444389791664403,
+      "decision": "accept_h1",
+      "elo0": 0.0,
+      "elo1": 65.0
+    },
+    "end_reasons": {
+      "no_capture": 25,
+      "flag": 26,
+      "micro_ply_cap": 5,
+      "immobilized": 6,
+      "repetition": 2
+    },
+    "loop_or_limit_draw_rate": 0.5,
+    "avg_plies": 68.2,
+    "quality_metrics": {
+      "adv_conversion_rate_a": 1.0,
+      "adv_conversion_rate_b": 0.375,
+      "fortress_hold_rate_a": 0.625,
+      "fortress_hold_rate_b": 0.0,
+      "ping_pong_per_100_moves_a": 9.24,
+      "ping_pong_per_100_moves_b": 39.6,
+      "avg_win_plies_a": 23.8,
+      "avg_win_plies_b": 46.6
+    },
+    "tracks": {
+      "half_board_brawl": {
+        "games": 16,
+        "wins_a": 9,
+        "draws": 4,
+        "losses_a": 3,
+        "score_rate_a": 0.6875,
+        "avg_plies": 49.8
+      },
+      "fortress_breaker": {
+        "games": 16,
+        "wins_a": 8,
+        "draws": 5,
+        "losses_a": 3,
+        "score_rate_a": 0.6562,
+        "avg_plies": 67.0
+      },
+      "bomb_commander_duel": {
+        "games": 16,
+        "wins_a": 2,
+        "draws": 14,
+        "losses_a": 0,
+        "score_rate_a": 0.5625,
+        "avg_plies": 89.2
+      },
+      "open_endgame_sprint": {
+        "games": 16,
+        "wins_a": 5,
+        "draws": 9,
+        "losses_a": 2,
+        "score_rate_a": 0.5938,
+        "avg_plies": 66.7
+      }
+    }
+  },
+  "jbs_l2_64g_v3_2_vs_expert2": {
+    "agent_a": "p4_hybrid(v3_2_62ch_breakout_best.pt,250ms)",
+    "agent_b": "expert2",
+    "spec_a": "p4_hybrid",
+    "spec_b": "expert2",
+    "total_games": 64,
+    "boards_per_track": 8,
+    "elapsed_sec": 355.06,
+    "wins_a": 22,
+    "draws": 35,
+    "losses_a": 7,
+    "score_rate_a": 0.6172,
+    "decisive_win_rate_a": 0.7586,
+    "elo_diff_a": 83.0,
+    "wilson_95_ci": [
+      0.4947,
+      0.7264
+    ],
+    "paired_z": {
+      "n": 32,
+      "mean": 1.234375,
+      "sd": 0.3356355310115712,
+      "se": 0.05933253999635743,
+      "z": 3.9501932668715827,
+      "p_two_sided": 7.808811316603325e-05
+    },
+    "paired_delta": {
+      "n": 32,
+      "mean": 120.7198780160502,
+      "sd": 186.82071594725357,
+      "se": 33.02554877810719,
+      "t": 3.6553481314465253,
+      "p_two_sided": 0.00025683321396289947,
+      "pos": 21,
+      "neg": 3,
+      "sign_p": 0.0005202443475902301
+    },
+    "sprt": {
+      "llr": 3.8584868785913184,
+      "lower": -2.9444389791664403,
+      "upper": 2.9444389791664403,
+      "decision": "accept_h1",
+      "elo0": 0.0,
+      "elo1": 65.0
+    },
+    "end_reasons": {
+      "no_capture": 24,
+      "flag": 26,
+      "repetition": 7,
+      "immobilized": 3,
+      "micro_ply_cap": 4
+    },
+    "loop_or_limit_draw_rate": 0.5469,
+    "avg_plies": 70.5,
+    "quality_metrics": {
+      "adv_conversion_rate_a": 0.875,
+      "adv_conversion_rate_b": 0.375,
+      "fortress_hold_rate_a": 0.625,
+      "fortress_hold_rate_b": 0.125,
+      "ping_pong_per_100_moves_a": 10.09,
+      "ping_pong_per_100_moves_b": 41.98,
+      "avg_win_plies_a": 24.2,
+      "avg_win_plies_b": 51.7
+    },
+    "tracks": {
+      "half_board_brawl": {
+        "games": 16,
+        "wins_a": 9,
+        "draws": 4,
+        "losses_a": 3,
+        "score_rate_a": 0.6875,
+        "avg_plies": 40.9
+      },
+      "fortress_breaker": {
+        "games": 16,
+        "wins_a": 7,
+        "draws": 6,
+        "losses_a": 3,
+        "score_rate_a": 0.625,
+        "avg_plies": 77.1
+      },
+      "bomb_commander_duel": {
+        "games": 16,
+        "wins_a": 0,
+        "draws": 16,
+        "losses_a": 0,
+        "score_rate_a": 0.5,
+        "avg_plies": 105.8
+      },
+      "open_endgame_sprint": {
+        "games": 16,
+        "wins_a": 6,
+        "draws": 9,
+        "losses_a": 1,
+        "score_rate_a": 0.6562,
+        "avg_plies": 58.4
+      }
+    }
+  }
+}

@@ -1,0 +1,114 @@
+{
+  "timestamp": "2026-11-27T01:37:36",
+  "args": {
+    "mode": "l2",
+    "l1_engines": "search2,nn_policy,expert3,p4_hybrid",
+    "model_a": null,
+    "model_b": null,
+    "a": "expert3_nnue40",
+    "b": "expert3",
+    "boards_per_track": 6,
+    "time_ms": 250,
+    "device": "cuda",
+    "seed": 20261124,
+    "out": "reports/jbs_l2_expert3_nnue40_vs_expert3.json"
+  },
+  "l2": {
+    "agent_a": "expert3_nnue40",
+    "agent_b": "expert3",
+    "spec_a": "expert3_nnue40",
+    "spec_b": "expert3",
+    "total_games": 48,
+    "boards_per_track": 6,
+    "elapsed_sec": 30.21,
+    "wins_a": 12,
+    "draws": 26,
+    "losses_a": 10,
+    "score_rate_a": 0.5208,
+    "decisive_win_rate_a": 0.5455,
+    "elo_diff_a": 14.5,
+    "wilson_95_ci": [
+      0.3833,
+      0.6553
+    ],
+    "paired_z": {
+      "n": 24,
+      "mean": 1.0416666666666667,
+      "sd": 0.14116492564331992,
+      "se": 0.02881516978367185,
+      "z": 1.4459976109624453,
+      "p_two_sided": 0.14817787189628426
+    },
+    "paired_delta": {
+      "n": 24,
+      "mean": 29.797784323625283,
+      "sd": 85.58912106563919,
+      "se": 17.470806178675904,
+      "t": 1.7055758056543004,
+      "p_two_sided": 0.08808708720307976,
+      "pos": 9,
+      "neg": 5,
+      "sign_p": 0.4226780741706354
+    },
+    "sprt": {
+      "llr": -1.0990406670213737,
+      "lower": -2.9444389791664403,
+      "upper": 2.9444389791664403,
+      "decision": "continue",
+      "elo0": 0.0,
+      "elo1": 65.0
+    },
+    "end_reasons": {
+      "no_capture": 24,
+      "flag": 21,
+      "immobilized": 1,
+      "micro_ply_cap": 2
+    },
+    "loop_or_limit_draw_rate": 0.5417,
+    "avg_plies": 70.5,
+    "quality_metrics": {
+      "adv_conversion_rate_a": 1.0,
+      "adv_conversion_rate_b": 1.0,
+      "fortress_hold_rate_a": 0.0,
+      "fortress_hold_rate_b": 0.0,
+      "ping_pong_per_100_moves_a": 37.37,
+      "ping_pong_per_100_moves_b": 41.35,
+      "avg_win_plies_a": 30.9,
+      "avg_win_plies_b": 36.3
+    },
+    "tracks": {
+      "half_board_brawl": {
+        "games": 12,
+        "wins_a": 4,
+        "draws": 5,
+        "losses_a": 3,
+        "score_rate_a": 0.5417,
+        "avg_plies": 54.8
+      },
+      "fortress_breaker": {
+        "games": 12,
+        "wins_a": 6,
+        "draws": 0,
+        "losses_a": 6,
+        "score_rate_a": 0.5,
+        "avg_plies": 53.7
+      },
+      "bomb_commander_duel": {
+        "games": 12,
+        "wins_a": 1,
+        "draws": 11,
+        "losses_a": 0,
+        "score_rate_a": 0.5417,
+        "avg_plies": 72.9
+      },
+      "open_endgame_sprint": {
+        "games": 12,
+        "wins_a": 1,
+        "draws": 10,
+        "losses_a": 1,
+        "score_rate_a": 0.5,
+        "avg_plies": 100.5
+      }
+    }
+  }
+}

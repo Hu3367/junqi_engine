@@ -1,0 +1,156 @@
+{
+  "wave": 1,
+  "completed_at": "2026-11-27T05:12:34",
+  "elapsed_min": 13.38,
+  "step1_hetero_games": {
+    "games": 270,
+    "w_hyb": 38,
+    "draws": 196,
+    "l_hyb": 36,
+    "hyb_score_rate": 0.5037,
+    "total_plies": 46808,
+    "gpu_stats": {
+      "batches": 0,
+      "requests": 0,
+      "states": 0,
+      "avg_batch_states": 0.0,
+      "gpu_forward_sec": 0.0,
+      "states_per_wall_sec": 0.0,
+      "states_per_gpu_sec": 0.0
+    },
+    "elapsed_sec": 1.81
+  },
+  "step2_blunder_bank": {
+    "wave": 1,
+    "prev_bank_dir": "datasets/blunder_bank_242g_62ch",
+    "raw_mine_summary": {
+      "valid_games": 302,
+      "total_plies_scanned": 54210,
+      "unique_public_positions": 51929,
+      "deep_audited_candidates": 2600,
+      "ai_decision_blunders": 230,
+      "nn_latent_blunders": 636,
+      "human_blunders": 43,
+      "bad_flip_luck_filtered": 192,
+      "root_cause_counts": {
+        "camp_abandon_counter": 335,
+        "positional_tempo_or_camp_loss": 179,
+        "missed_tactical_kill_or_capture": 51,
+        "missed_forced_mate_or_save": 49,
+        "material_hang_or_bad_trade": 143,
+        "leaky_or_risky_flip": 103,
+        "bomb_discipline_or_exposure": 6
+      },
+      "phase_counts": {
+        "endgame": 659,
+        "midgame": 116,
+        "opening": 91
+      },
+      "exported_train_samples": 1028,
+      "exported_val_samples": 248,
+      "elapsed_sec": 243.96,
+      "out_json": "reports/blunder_mine_w1.json",
+      "out_md": "reports/blunder_mine_w1.md",
+      "out_dataset_dir": "datasets/blunder_bank_w1_62ch_raw_new"
+    },
+    "train_samples": 1853,
+    "val_samples": 483,
+    "total_samples": 2336,
+    "zero_overlap_verified": true
+  },
+  "step3_v4_evolution": {
+    "distill_summary": {
+      "blunder_val_before": {
+        "samples": 483,
+        "kl": 0.5324,
+        "teacher_top1": 0.087,
+        "mean_regret": 38.03,
+        "blunder_rate": 0.4928
+      },
+      "blunder_val_after": {
+        "samples": 483,
+        "kl": 0.522,
+        "teacher_top1": 0.0952,
+        "mean_regret": 34.82,
+        "blunder_rate": 0.4369
+      },
+      "normal_val_after": {
+        "samples": 4000,
+        "kl": 0.3629,
+        "teacher_top1": 0.327,
+        "mean_regret": 15.99,
+        "blunder_rate": 0.2055
+      }
+    },
+    "candidates_evaluated": [
+      {
+        "model_path": "models/v4_1_distill_cand.pt",
+        "value_healthy": false,
+        "p1_test": {
+          "balanced_acc": 0.4498,
+          "mae": 0.5066,
+          "auc": 0.7732,
+          "collapse": false
+        },
+        "jbs_l1_policy": 69.86,
+        "jbs_l1_gumbel48": 78.89,
+        "jbs_l2_32g_vs_expert2": 0.6406,
+        "composite_score": 116.712
+      },
+      {
+        "model_path": "models/rl_w1_v4_1\\best.pt",
+        "value_healthy": false,
+        "p1_test": {
+          "balanced_acc": 0.4498,
+          "mae": 0.5066,
+          "auc": 0.7732,
+          "collapse": false
+        },
+        "jbs_l1_policy": 69.86,
+        "jbs_l1_gumbel48": 78.89,
+        "jbs_l2_32g_vs_expert2": 0.625,
+        "composite_score": 115.152
+      },
+      {
+        "model_path": "models/rl_w1_v4_1\\v4_1_rl_final.pt",
+        "value_healthy": true,
+        "p1_test": {
+          "balanced_acc": 0.4584,
+          "mae": 0.499,
+          "auc": 0.7912,
+          "collapse": false
+        },
+        "jbs_l1_policy": 67.5,
+        "jbs_l1_gumbel48": 72.22,
+        "jbs_l2_32g_vs_expert2": 0.625,
+        "composite_score": 113.254
+      }
+    ],
+    "selected_v4_path": "models/v4_1_62ch_rail_attn.pt",
+    "selected_source": "models/rl_w1_v4_1\\v4_1_rl_final.pt",
+    "selected_metrics": {
+      "model_path": "models/rl_w1_v4_1\\v4_1_rl_final.pt",
+      "value_healthy": true,
+      "p1_test": {
+        "balanced_acc": 0.4584,
+        "mae": 0.499,
+        "auc": 0.7912,
+        "collapse": false
+      },
+      "jbs_l1_policy": 67.5,
+      "jbs_l1_gumbel48": 72.22,
+      "jbs_l2_32g_vs_expert2": 0.625,
+      "composite_score": 113.254
+    }
+  },
+  "step4_nnue_coevolution": {
+    "produced_nnue": "models/nnue_v2.jnnue",
+    "adopted_new": false,
+    "active_nnue": "models/nnue_v1.jnnue",
+    "active_nnue_report": "reports/nnue_v1_train_eval.json",
+    "new_search_mae": 16.039,
+    "prev_search_mae": 15.757,
+    "new_test_auc": 0.8445,
+    "prev_test_auc": 0.8432
+  }
+}

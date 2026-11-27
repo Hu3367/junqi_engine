@@ -1,0 +1,94 @@
+{
+  "timestamp": "2026-11-27T03:00:02",
+  "nnue_incremental_ns": {
+    "mean_ns": 178.7,
+    "per_track_ns": {
+      "bomb_commander_duel": 172.89,
+      "fortress_breaker": 184.0,
+      "half_board_brawl": 177.0,
+      "open_endgame_sprint": 180.93
+    },
+    "prev_baseline_ns": 594.9,
+    "speedup_x": 3.33
+  },
+  "jbs_l1": {
+    "expert3": {
+      "overall_score_100": 100.0,
+      "top1_rate": 1.0,
+      "top3_rate": 1.0,
+      "blunder_rate": 0.0,
+      "mean_ev_regret": 0.0,
+      "dimensions": {
+        "outstrike_capture": 100.0,
+        "bomb_discipline": 100.0,
+        "commander_evasion": 100.0,
+        "sapper_endgame": 100.0,
+        "camp_pivot_opening": 100.0,
+        "anti_loop_conversion": 100.0
+      },
+      "missed": []
+    },
+    "expert3_nnue40": {
+      "overall_score_100": 100.0,
+      "top1_rate": 1.0,
+      "top3_rate": 1.0,
+      "blunder_rate": 0.0,
+      "mean_ev_regret": 0.0,
+      "dimensions": {
+        "outstrike_capture": 100.0,
+        "bomb_discipline": 100.0,
+        "commander_evasion": 100.0,
+        "sapper_endgame": 100.0,
+        "camp_pivot_opening": 100.0,
+        "anti_loop_conversion": 100.0
+      },
+      "missed": []
+    }
+  },
+  "depth_penetration": {
+    "expert_nnue40_380ms_lmr_off": {
+      "mean_depth": 3.917,
+      "d_ge_4_rate": 0.5,
+      "d_ge_5_rate": 0.3333,
+      "d_ge_6_rate": 0.1667,
+      "mean_total_nodes": 56717,
+      "total_lmr_reductions": 0
+    },
+    "expert_nnue40_380ms_lmr_on": {
+      "mean_depth": 4.125,
+      "d_ge_4_rate": 0.5,
+      "d_ge_5_rate": 0.4167,
+      "d_ge_6_rate": 0.1667,
+      "mean_total_nodes": 61773,
+      "total_lmr_reductions": 9723
+    },
+    "expert_nnue40_1800ms_lmr_off": {
+      "mean_depth": 4.625,
+      "d_ge_4_rate": 0.5833,
+      "d_ge_5_rate": 0.5,
+      "d_ge_6_rate": 0.375,
+      "mean_total_nodes": 275132,
+      "total_lmr_reductions": 0
+    },
+    "expert_nnue40_1800ms_lmr_on": {
+      "mean_depth": 4.917,
+      "d_ge_4_rate": 0.6667,
+      "d_ge_5_rate": 0.5,
+      "d_ge_6_rate": 0.4583,
+      "mean_total_nodes": 264404,
+      "total_lmr_reductions": 33065
+    },
+    "p4_hybrid_v4_380ms": {
+      "mean_depth": 3.0,
+      "d_ge_4_rate": 0.25,
+      "d_ge_5_rate": 0.25,
+      "d_ge_6_rate": 0.0
+    },
+    "p4_hybrid_v4_1800ms": {
+      "mean_depth": 4.25,
+      "d_ge_4_rate": 0.625,
+      "d_ge_5_rate": 0.3125,
+      "d_ge_6_rate": 0.25
+    }
+  }
+}

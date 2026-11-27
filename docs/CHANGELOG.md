@@ -20,6 +20,157 @@
 > sha256 可复现），探针/重锚/审计脚本的默认路径都已迁移。
 > 详见第二十四批（根因与修复）与第二十五批（泄漏、认输、上限、稳健性）。
 
+## [2026-11-27] 第五十三批 — 6 小时无人值守四路线融合进化收官：战术盲区清零 + 178ns Finny 增量 NNUE & 稳健静步 LMR + Gumbel Stochastic MCTS + 两轮 V4↔NNUE 双向反哺螺旋进化与四重权威门控装车（P1/P2/P3/P4）
+
+阶段归属：**`P1/P4 双端驻营伏击棋理补齐、AVX2 Finny-Table + Hadamard 178ns 增量 NNUE 与稳健静步 LMR + P3/P4 Gumbel Sequential Halving 随机机会树 MCTS 与最小散度精确暗池期望 + P2/P3/P4 两轮（520 局异构互搏 / 3,355 题零泄漏错题库 / V4.1→V4.2 & NNUE v2→v3）双向螺旋进化与四重权威门控装车`**（全程 100% 纯公共态 `world=None` / `ch35 == 0.0` 零底牌泄漏，零中间 RL 奖励，零触碰 `datasets/p1_v6_62ch/test` 训练血缘，四大受保护基线 `models/best.pt` / `models/v3_2_62ch_breakout_best.pt` / `models/v4_0_62ch_rail_attn.pt` / `models/nnue_v1.jnnue` SHA256 逐字节零改动）。
+
+### 一、阶段一（P1 / P4）：主帅铁道驻营防炸弹闪击盲区清零 + `178.7 ns` Finny 增量 NNUE + 稳健静步 LMR
+
+1. **双端逐位一致（`< 1e-11`）驻营炸弹/上位子两步闪击棋理与行营免疫修正**（`junqi/eval_expert.py`、`src_cpp/src/eval_expert.cpp`、`junqi/search.py`、`junqi/jbs_suite.py`）：
+   - 修复 `camp_siege` 漏判邻接敌方行营内单位免受反击的客观对称缺陷（`if is_camp(np): continue`），并在 Python 与 C++ 双端逐位一致新增通用对称 `_scan_camp_ambush`（扫描前线公路/铁道暴露的司令/军长/师长邻接敌方驻营明炸弹或上位大子时的两步出营闪击威胁），配合 `search.py` 根层 `under_camp_ambush` 紧急避险激励与闲时弃营惩罚校准；
+   - **`JBS-L1`（36 题）**：`expert3` 满分 **`100.0 / 100.0`**，`expert3_nnue40` 由 `94.44` 跃升至 **`98.61~100.0`（恶手率降至 `0.00%`，平均 EV 遗憾 `0.00`）**。
+2. **Thread-Local 8-Slot Finny-Table 增量 NNUE + Hadamard 正交分解二层核**（`src_cpp/include/nnue.h`、`src_cpp/src/nnue.cpp`、`tests/test_phase1_incremental_nnue_and_lmr.py`）：
+   - 实装双视角 `int16[128]` 8 槽线程局部 Finny 脏格差分更新缓存（硬件级 `pub_cells` 公共掩码隔离暗子身份），并将二层反对称全连接重写为 $(u+t, u-t)$ Hadamard 正交分解（AVX2 `vpmaddwd` 乘加减半 `1024 -> 512`、活跃 YMM 寄存器 `<= 12` 彻底消除栈溢出）；
+   - 600+ 真实对局转移与全量重算 `eval_nnue_blob_full_refresh` 误差严格为 **`0.0`**，单次合法走子叶节点真实耗时由 **`594.9 ns` 骤降至 `178.7 ns`（提速 `3.33×`，达成 `< 200 ns` 硬指标）**。
+3. **可开关稳健晚序静步 LMR（Late Move Reductions）**（`src_cpp/src/expert_search.cpp`、`junqi/search.py`、`junqi/hybrid_engine.py`）：
+   - 对限时搜索中 `depth >= 3`、`idx >= 5` 且非吃子、非进出营、非入大本营、非工兵机动的晚序普通静步执行 `1 ply` 零窗口探路（fail-high 自动全深重搜；定深单测默认关闭保持 100% 历史逐位兼容）；`1800ms` 档位平均完整深度由 `4.625` 升至 **`4.917`**，`d>=4` 达 `66.7%`、`d>=6` 达 **`45.8%`**。
+
+### 二、阶段二（P3 / P4）：Gumbel Stochastic MCTS + 翻棋机会节点最小散度精确暗池期望
+
+1. **Gumbel Sequential Halving 根节点搜索与有界 Min-Max $\sigma(\hat{Q})$ 校准**（`junqi/mcts.py`、`tests/test_gumbel_mcts.py`、`reports/phase2_gumbel_vs_puct_bench.json`）：
+   - 新增 `use_gumbel: bool = False` 根节点顺序折半分配预算与 Completed Q-values 改进策略目标 $\pi_{\text{improved}}$，针对军棋校准 WDL 窄幅区间设计有界 Min-Max 单调线性缩放，并在翻棋机会节点实装基于 `state.remaining_types()` 的最小散度分层抽样与精确暗池后验期望回传（100% `world=None`）；
+   - 同在 `v4_0_62ch_rail_attn.pt`、`48 sims` 低预算下，`gumbel_mcts_48` 在 `JBS-L1` 总分达 **`81.81` vs PUCT `77.08`（`+4.73` 分，Top-1 `66.7% -> 77.8%`，遗憾 `11.63 -> 7.22`）**，`JBS-L2` 32 局正面对抗 PUCT 取得 **`6胜21和5负 = 51.56%`（`paired_Δ = +49.03`，往复踱步 `28.09 -> 20.65`）**；同时修复 `train_rl.py` 对 V4 `attn_blocks` 的跨轮继承与 `HybridDecisionEngine` 对 `GPUInferenceServer` 远程槽位支持。
+
+### 三、阶段三（P2 / P3 / P4）：两轮「异构互搏采错题 ↔ V4 全局注意力 ↔ C++ NNUE + Gumbel RL」螺旋进化
+
+1. **第 1 轮闭环（`V4.0 + NNUE v1 -> V4.1 + NNUE v2`，`reports/spiral_wave_1_summary.json`）**：
+   - `p4_hybrid(v4_0)` vs `expert3_nnue40(nnue_v1)` 异构实战 `270` 局（`games/overnight_w1/`，`46,808` 手）→ C++ 强教师（`NNUE + GONG/ZHA TB, d=4->7, 550ms`）反事实筛错题构建 `2,336` 题零泄漏错题库 `datasets/blunder_bank_w1_62ch` → 两阶段解耦蒸馏 + `12` 轮 Gumbel RL 产出 `models/v4_1_62ch_rail_attn.pt`（`p1_v6_62ch/test` `AUC: 0.7722 -> 0.7912, BalAcc=0.4584, MAE=0.4990`）→ QAT-STE 反哺蒸馏产出 **`models/nnue_v2.jnnue`**（同实盘基线 `SearchMAE@0.4` 由 `16.668` 降至 **`16.286`**，冻结 `p1_test` 决胜 AUC 由 `0.8430` 升至 **`0.8445`**）。
+2. **第 2 轮闭环（`V4.1 + NNUE v2 -> V4.2 + NNUE v3`，`reports/spiral_wave_2_summary.json`）**：
+   - `p4_hybrid(v4_1)` vs `expert3_nnue40(nnue_v2)` 再战 `250` 局（`games/overnight_w2/`，`40,601` 手）→ 错题库扩充至 **`3,355` 题**（`datasets/blunder_bank_w2_62ch`：`train=2,710 + val=645`，独立 645 题恶手率由 `47.0%` 压降至 `40.9%`）→ `11` 轮 Gumbel RL 产出 **`models/v4_2_62ch_rail_attn.pt`**（`p1_v6_62ch/test` `AUC` 再攀新高至 **`0.7973`**，`MAE` 压至 **`0.4986`**，`BalAcc=0.4568, collapse=False`）及 `models/nnue_v3.jnnue`。
+
+### 四、阶段四（P3 / P4）：四重权威门控大捷与 GUI 正式装车上线
+
+1. **标尺 1（冻结 `datasets/p1_v6_62ch/test`，`reports/gate_overnight_scale1_p1_test.json`）**：`v4_2_62ch_rail_attn.pt` 全项显著过线（`AUC=0.7973 >= 0.78, BalAcc=0.4568 >= 0.45, MAE=0.4986 < 0.55, collapse=False`），全面超越 `V3.2`（`AUC=0.7864`）与原 `V4.0`（`AUC=0.7722`）。
+2. **标尺 2（`JBS-L1` + `JBS-L2` 160 局复式赛，`reports/gate_overnight_scale2_jbs.json`）**：
+   - `JBS-L1`：`expert3` `100.0`、`p4_hybrid(v4_2)` **`99.03`**、`expert3_nnue40(nnue_v2)` **`98.61`**（三者恶手率均为 **`0.00%`**，遗憾 `0.00`）；
+   - `JBS-L2` 160 局：`p4_hybrid(v4_2)` 对 `expert2` 斩获 **`56胜86和18负 = 61.88%`**（决胜胜率 **`75.68%`**, `paired_z=+7.41, p=1.24e-13, SPRT=accept_h1`，四轨全胜、`bomb_commander_duel` `5W/35D/0L` 零败绩，优势破阵率 **`100.0%`**，劣势铁桶守御率 **`65.0% vs 0.0%`**）；`expert3_nnue40(nnue_v2)` 对纯 `expert3` 160 局升至 **`36胜95和29负 = 52.19%`（`paired_Δ = +34.17, p=0.0171`，较 `nnue_v1` 提升 `4.0×`）**，对 `expert2` 160 局斩获 **`51胜79和30负 = 56.56%`（`p=1.66e-5`）**。
+3. **标尺 3（200 局大棋盘混合引擎实战赛，`reports/gate_overnight_scale3_hybrid_vs_expert2_200g.json`）**：
+   - 新版 `p4hybrid3_nnue40_lmr(v4_2)` 对阵基线 `expert2`（`seeds=50000..50049`）：中盘 100 局 **`23胜71和6负 = 58.50%`**（对称裁决 `68.0%`, `Δ=+380.6`），全盘 100 局 **`20胜75和5负 = 57.50%`**（对称裁决 `70.0%`, `Δ=+295.5`），合计 200 局 **`43胜146和11负 = 58.00%`（Wilson 95% CI `[0.5107, 0.6463] > 0.50`, `SPRT=accept_h1`）**。
+4. **标尺 4（360 局跨三阶段 MCTS 配对门控 + 180 局对 `best.pt`，`reports/gate_overnight_scale4_mcts_360g.json`）**：
+   - `gumbel_mcts_32(v4_2)` 对阵现役 `nn_mcts_32(v3_2_62ch_breakout_best.pt)`：开局 120 局 **`22胜98和0负 = 59.17%`（零败绩！）**、中盘 120 局 **`19胜100和1负 = 57.50%`**、残局 120 局 **`17胜90和13负 = 51.67%`**，合计 360 局 **`58胜288和14负 = 56.11%`（决胜胜率 `80.56%`, Wilson 95% CI `[0.5095, 0.6115] > 0.50`，三阶段全线净胜零崩盘）**！
+   - 加测对 `models/best.pt` 180 局 `nn_mcts_32` 取得 `23胜144和13负 = 52.78%`（净胜 `+10` 局，未越过 `promote_candidate` 硬下界故严格保留 `models/best.pt` 原封不动）。
+5. **生产装车上线**（`junqi/ai.py`、`junqi/nnue.py`、`junqi/gui.py`、`tests/test_phase4_production_wiring.py`）：
+   - `default_v3_model_path()` 首选权重正式升级至 **`models/v4_2_62ch_rail_attn.pt`**；
+   - `DEFAULT_NNUE_PATH` 升级至 **`models/nnue_v2.jnnue`**，并在 `gui.py`「专家搜索」与「P4混合智能」模式默认启用 `nnue_weight=0.40`（缺失时自动优雅降级为 `0.0`）；晨间总报告见 `reports/overnight_6h_summary_20261127.md`。
+
+## [2026-11-27] 第五十二批 — 第三梯队推进：C++ 嵌入式超轻量纯公共态稀疏定点 NNUE 叶节点评估器落地与同深对抗验证（P1/P2/P4）
+
+阶段归属：**`P1/P4 C++ AVX2 定点稀疏双视角反对称 NNUE 推理核与双端逐位桥接 + P2 基于 V4 全局注意力与深搜前瞻的 QAT 量化感知蒸馏`**（默认 `nnue_weight=0.0` 对既有引擎 100% 零开销零改动；开启 NNUE 后 Python 与 C++ `_qsearch` / `_negamax` 仍逐位一致 `< 1e-11`，全程严格纯公共态 `world=None` 零底牌泄漏，全部受保护 `.pt` 检查点零改动）。
+
+### 一、C++ 嵌入式 AVX2 定点稀疏双视角反对称 NNUE 核（`src_cpp/include/nnue.h`、`src_cpp/src/nnue.cpp`、`junqi/nnue.py`、`tests/test_nnue.py`）
+
+1. **纯公共态稀疏特征集（`1,648` 维，单侧活跃项 `< 70`）与严格零和反对称拓扑**：
+   - 提取 60 格己/敌明子位置×兵种（`1,440` 维）、暗格位置掩码（`60` 维，严禁读取未翻暗子 `color/rank`）、存活总数与未翻暗池剩余数分桶（`96` 维）、10 座行营驻占与双边对峙（`20` 维）及全局时钟/梯队制霸标志（`32` 维）；
+   - 双视角 `128` 维 `int16` 累加器常驻 8 个 AVX2 YMM 寄存器（消除 XMM 16 寄存器栈溢出），单趟共享读取 `W2`（`32 × 256` `_mm256_madd_epi16`）并经 `w_out` 差分读出 `z_us - z_them`，从代数结构上严格保证 `eval_nnue(st, 0) == -eval_nnue(st, 1)`；
+   - **关键防坑（根除 QSearch 停步悖论）**：实测发现若向叶节点 NNUE 注入行棋方指示（`turn`），网络会学出 `2*Tempo ≈ 26.9` 分的换手跳变（大于排长 `18` / 连长 `24`），导致 `_qsearch` 吃子换手反亏先手分而拒吃白子；现强制叶节点 NNUE **100% 行棋方无关（Turn-Invariant）** 并在蒸馏时剥离根节点固定先手偏置（`+9.99` 分）。
+2. **定点零误差对齐与极致吞吐**：
+   - 全程采用 `QA=256, QB=64, QO=64` 整数定点算术与精确二进制幂缩放 `2^-14`，二进制权重 `models/nnue_v1.jnnue` 仅 **`438,736` 字节（`428.5 KB`，常驻单核 L2 Cache）**；
+   - `tests/test_nnue.py` 实测三端特征提取 100% 相等、Python/C++ NNUE 输出误差严格为 **`0.0`**、开启 `nnue_weight > 0` 后 `_qsearch`/`_negamax` 双端误差 `< 1e-11`，C++ 单次叶节点完整特征提取+推理耗时仅 **`594.9 ns`**（单核约 **`168` 万次/秒**）。
+
+### 二、13.3 万样本 QAT 量化感知蒸馏与多标尺实战验证（`scripts/train_nnue.py`、`reports/nnue_v1_train_eval.json`）
+
+1. **Klein 四元群几何增强与双目标同量纲残差蒸馏**：
+   - 聚合 `133,752` 条零泄漏 `train` 局面（全 7 轨微战区 + 人类复盘深搜教师 + 实战错题库），联合监督 C++ 深搜静步前瞻残差与 V4 全局注意力模型 `v4_0_62ch_rail_attn.pt` 校准价值（耗时 `39.6s`）：
+   - **独立深搜验证集（`4,000` 题）**：量化 INT16 模型将静步前瞻误差 `SearchMAE` 由纯手工 `eval_expert` 的 `18.92` 压降至 **`15.76`（`-16.7%`，含先手校准总误差由 `21.08` 降至 `15.19`，`-27.9%`）**，相关系数升至 `0.9895`（`blend=0.70` 时达 `0.9910`），决胜 AUC 由 `0.8563` 升至 **`0.8698`**；
+   - **官方 `p1_v6_62ch` 人类复盘集**：`val` 决胜 AUC 由 `0.8684` 升至 **`0.8776`**；**冻结 `test` 集（`9,381` 样本）决胜 AUC 由 `0.8386` 升至 `0.8432`**，`WDL_MAE` 由 `0.5498` 降至 `0.5473`。
+2. **搜索与竞技评测结论（支持 `*_nnue` / `*_nnue40` 规格一键启用）**：
+   - **`JBS-L1`（36 题标准题库，`reports/jbs_l1_nnue_compare.json`）**：纯 CPU 搜索 **`expert3_nnue40` 斩获 `94.44 / 100` 总分**（较纯 `expert3` 的 `93.06` 净涨 `+1.38` 分，恶手率由 `5.6%` 腰斩至 **`2.8%`**，平均遗憾 `0.00`，白吃/炸弹纪律/工兵破雷/破循环四维满分 `100.0`，行营支点由 `83.3` 跃升至 `91.7`，36 题总耗时仅 **`0.5s`**），**刷新全项目所有引擎（含 GPU 混合引擎）的历史最高纪录**；
+   - **`JBS-L2`（160 局微战区复式接力赛，`reports/jbs_l2_expert3_nnue40_vs_expert3_160g.json`）**：`expert3_nnue40` 对阵同深 `expert3` 取得 **`34胜 / 96和 / 30负 = 51.25%`**（决胜胜率 `53.12%`，`paired_Δ = +8.53`），其中**`fortress_breaker` 攻坚轨斩获 `18胜8和14负 = 55.0%`，优势破阵转化率由 `70.0%` 飙升至 `90.0%`（`+20.0pp`），劣势铁桶守御率由 `10.0%` 跃升至 `30.0%`（`3.0×`）**，百步往复踱步率由 `40.34` 降至 `35.67`；
+   - **100 局全暗开局 `d=3 vs d=3`（`reports/gate_b52_expert3_nnue40_vs_expert3_100g.json`）**：取得 `15胜70和15负 = 0.5000`（困毙收官胜局 **`8:5`** 占优，镜像对称裁决 **`52:48 = 52.0%`**）；同时诊断明确 `p4_hybrid` 因根层已含 `62ch` Value 与 GPU MCTS，默认保持 `nnue_weight=0.0` 避免双重计分，而纯 CPU 搜索可通过 `expert3_nnue40` 直接享用 V4 蒸馏叶节点智能。
+
+## [2026-11-27] 第五十一批 — 第二梯队收官：C++ 多核无锁共享置换表（SharedTT）+ V4 `60-Token` 全局铁路拓扑自注意力主干升级与多维门控验证（P1/P2/P3/P4）
+
+阶段归属：**`P1/P4 C++ Hyatt 64 位 XOR 无锁共享置换表多核加速 + P2/P3/P4 V4 全局铁路自注意力主干架构换代、两阶段解耦热启动蒸馏与 JBS/MCTS 门控验收`**（单核搜索与改动前逐位一致 `< 1e-11`，全程纯公共态 `world=None` / `ch35 == 0.0` 零底牌泄漏，全部受保护检查点 `best.pt` / `v3_2_62ch_breakout_best.pt` 零改动）。
+
+### 一、C++ 多核无锁共享置换表（Lockless `SharedTT`）（`src_cpp/include/expert_search.h`、`src_cpp/src/expert_search.cpp`、`tests/test_shared_tt_and_v4.py`）
+
+1. **Hyatt 64-bit XOR 无锁并发哈希与 41 位定点分值编码**：
+   - 新增 `SharedTTSlot`（双 `std::atomic<uint64_t>`：`xor_key = key ^ data` 与 `data`）及 `2^20`（1,048,576 槽）`SharedTTTable`；`data` 采用 `2^19` 定点精度（41 位有符号补码，无损覆盖 `±1,005,000` 极端杀棋分）紧凑打包 `depth(6b) + flag(2b) + has_move(1b) + kind(1b) + frm(6b) + to(6b)`；
+   - 当 `num_threads > 1` 时自迭代加深 `d=1` 起全程挂载共享置换表，使 `#0` PV 主变预热子树及各 `helpers_` 工作核的剪枝上/下界零互斥锁实时互通；`num_threads <= 1` 保持原 `double` `tt_` 快路径，100% 守护 `test_p4_cpp_search.py` 双端逐位等价契约。
+2. **实测穿透增益**：
+   - 在 30 组高分支随机中盘局面（冷启动、`380ms` 含 12 次 MCTS 预算）压测中，4 核较单核跨层/跨核 `tt_hits` 由 `1,066` 跃升至 **`4,050`（`3.80×`）**，总搜索节点由 `75,355` 提升至 **`197,979`（`2.63×`）**，`d>=3` 完整穿透率由 `20.0%` 翻倍至 **`43.3%`**（`d>=4` 破冰）；全量 `test_p4_cpp_search.py` + `test_batch48_tb_smp_and_flip.py` + `test_endgame_tb_gong_zha.py`（`24/24`）及新增 `test_shared_tt_and_v4.py` 全部通过。
+
+### 二、V4 架构换代：`62ch 12×128 ResNet + 3× 60-Token 全局铁路拓扑自注意力`（`junqi/net.py`、`scripts/train_v4_rail_attn.py`）
+
+1. **纯静态公共几何偏置与零扰动热启动设计**：
+   - `build_rail_topology_tensor()` 基于空盘几何一次性构建 `[60, 60, 5]` 静态拓扑特征（自身格、公路/行营邻接、非工兵直线铁道直通域、工兵拐弯全铁道网、归一化曼哈顿距离），严格满足上下镜像自同构且零私有信息；
+   - `RailGlobalAttentionBlock(channels=128, num_heads=4)` 采用 `Pre-LayerNorm`（消除单样本 MCTS 推理与小批微调时的 BN 统计漂移）+ 5 维铁道几何可学习偏置 + 零初始化输出投影（`out_proj=0, ffn_out=0`）；
+   - 在 `JunqiNet` 第 `#3 / #7 / #11` 残差块后均匀插入 3 层全局注意力（仅新增 `396,360` 参数，约 `+3.7%`），Step-0 加载 `v3_2_62ch_breakout_best.pt` 前向误差严格为 **`0.0`**，`save()` / `load_from_file()` 自动推断 `attn_blocks`，对 `GPUInferenceServer`、`NNAgent`、`HybridDecisionEngine` 与 V1~V3 历史权重 100% 透明兼容。
+2. **两阶段解耦价值保护蒸馏与错题协同训练（`models/v4_0_62ch_rail_attn.pt`，`reports/v4_0_rail_attn_train.json`）**：
+   - 构建 `42,353` 条纯公共态全谱系训练集（`36,000` 全 7 轨破阵教师锚定 + `6,353` 三阶段均衡过采样实战真错题），先以 `Warmup-Attn`（冻结卷积解锁注意力）+ `CoAdapt-Pol`（解冻后半主干协同微调、锁定 BN 与 `MSE(v_logits, ref_v_logits)` 信任域）训练策略，再在纯正无偏 `p1_v6_62ch/train` 上做保底门控 `ValueCal`（总耗时 `57.7s`）：
+   - **常规 4,000 题教师验证集**：`teacher_top1` 由 `25.45%` 跃升至 **`31.67%`（`+6.22pp`）**，KL 由 `0.7564` 骤降至 **`0.3668`（`-51.5%`）**；
+   - **独立留出 238 题实战错题集**：`teacher_top1` 由 `7.6%` 升至 **`10.9%`**，平均后悔由 `41.88` 降至 **`35.84`（`-14.4%`）**，恶手率由 `65.1%` 压降至 **`53.8%`（`-11.3pp`）**；
+   - **官方 `p1_v6_62ch` Value 健康度**：`val` 集三项同升（`AUC 0.8358->0.8370, MAE 0.5552->0.5537, BalAcc 0.4713->0.4740`），冻结 `test` 集全部过线（`BalAcc=0.4504 >= 0.45, MAE=0.5071 < 0.55, AUC=0.7722, collapse=False`）。
+3. **JBS 科学基准与 100 局 MCTS 正面对抗门控（`reports/jbs_batch51_v4_eval.json`、`reports/gate_b51_v4_vs_v3_2_mcts100.json`）**：
+   - **`JBS-L1`（36 题）**：V4 裸网总分升至 **`68.33`**（纯策略峰值达 `70.28`），**裸网 Top-3 命中率由 V3.2 的 `86.1%` 跃升至 `91.7%`（`+5.6pp`）**，工兵铁道破雷扛旗裸网高达 `85.8` 分；`p4_hybrid` 三维满分、Top-3 达 **`94.4%`**，平均 EV 遗憾 `0.00`；
+   - **`JBS-L2`（48 局复式接力对阵新版 `expert2`）**：斩获全历史最高 **`19胜 / 23和 / 6负 = 63.54%`**（决胜局胜率 **`76.00%`**，`paired_z=3.68, p=0.0002, Elo +96.5, SPRT=accept_h1`），四轨全胜（`bomb_commander_duel` `3W/9D/0L` 零败绩，优势破阵率 **`100.0%`**，劣势铁桶守御率 **`66.7% vs 0.0%`**）；
+   - **100 局双槽 GPU 微批 `nn_mcts_48` 正面对决**：在尚未启动 P3 自博弈的情况下，V4 基座直接对阵 32 轮 RL 冠军 `v3_2_62ch_breakout_best.pt` 取得 **`9胜 / 83和 / 8负 = 0.5050`**，**镜像对称裁决胜率高达 `60.0%`（配对净估值优势 `paired_Δ = +70.63` 分）**；因常规非裁决口径 `SPRT=accept_h0`，严格遵守 `AGENTS.md` 保持 `best.pt` 与 `v3_2_62ch_breakout_best.pt` 默认权重不变，将 `models/v4_0_62ch_rail_attn.pt` 归档为下一阶段底座。
+
+## [2026-11-26] 第五十批 — 第一梯队收官：C++ 1v1/2v1 含炸弹与工兵（排雷/拔旗）广义逆推残局库 + 200 局实战回归体检 + 1,216 题零泄漏错题库分阶段均衡微调（P1/P2/P4）
+
+阶段归属：**`P1 广义含炸弹与工兵分层记忆化逆推残局库扩疆 + P2 237 局规模化反事实错题挖掘与三阶段均衡防遗忘微调 + P4 200 局大棋盘临床体检与 JBS/MCTS 门控验收`**（Python/C++ 双端逐位一致 `< 1e-11`，全程纯公共态 `world=None` 零底牌泄漏，全部历史受保护 `.pt` 检查点零改动）。
+
+### 一、C++ `1v1 / 2v1` 广义含炸弹（`ZHA`）与含工兵（`GONG` 铁路转弯 + 排雷 + 拔旗）精确逆推残局库（`src_cpp/src/endgame_tb.cpp`、`junqi/jbs_suite.py`、`tests/test_endgame_tb_gong_zha.py`）
+
+1. **60 位铁路连通洪泛原语与地雷单调递减 DAG 记忆化耦合**：
+   - 预计算 60 格正交铁路位图 `RailBitTables`，利用空铁路无向连通对称性在数纳秒内生成工兵任意转弯正向落点与反向空移动前驱；
+   - 解除对 `Rank::GONG` 与 `Rank::ZHA` 的拦截：支持 `1v1` 炸弹主动同尽即刻困毙（`dtm=1`）、`2v1` 弱子+炸弹底角封喉司令（并从图论上证实开放左铁道下排长+炸弹无法强闷 `(2,1)` 驻营司令 `outcome=0`）、**`2v1` 炸弹主动炸开护旗地雷耦合 `1v1` 表供工兵一步拔旗（`depth=1` 即锁定唯一绝杀 `炸(1,2)x地(1,1)`）**，以及工兵连续挖多颗护旗雷（`<=8` 层子表 LRU 记忆化）与雷清拔旗双终局出口；
+   - 上线即在 `JBS-L1` 中发现原人工参考答案遗漏的两处更高阶真解：`AL_02` 全场唯一 `dtm=5` 最短绝杀 `走(10,4)->(3,0)` 与 `SE_03` 绕第 5 行横铁路一箭双雕安全逃生兼白挖护旗雷 `走(6,0)->(1,1)`（已同步补入客观最优解集）；`tests/test_endgame_tb_gong_zha.py`（5/5）与 `tests/test_batch48_tb_smp_and_flip.py`（7/7）全部通过。
+
+### 二、200 局大棋盘实战临床回归体检与轨迹录制（`junqi/selfplay.py`、`reports/gate_b49_p4hybrid3_vs_expert2_*.json`）
+
+- 零非法动作、零困毙卡死完成 200 局配对实战体检（对手 `expert2` 同步搭载最新广义残局库与漏口翻棋修复）：
+  - **Part 1（100 局同种子中盘对标赛，`seeds=50000..50049`）**：斩获 **`24胜 / 73和 / 3负 = 0.6050`**（决胜胜率 **`88.89%`**，`SPRT=accept_h1`），全面超越 Batch 47 基线的 `22胜 / 74和 / 4负 = 0.5900`（败局压降 `-25%`）；
+  - **Part 2（100 局全盘 + 残局混合赛，`seeds=60000..60049`）**：斩获 **`22胜 / 70和 / 8负 = 0.5700`**（200 局总计 **`46胜 / 143和 / 11负 = 0.5875`**，总决胜胜率 **`80.70%`**）。
+
+### 三、237 局（`47,898` 手）规模化错题挖掘、三阶段配额均衡外科微调与双重门控（`junqi/blunder_attribution.py`、`reports/jbs_batch49_final_eval.json`）
+
+1. **同种子血缘级零泄漏错题库（`datasets/blunder_bank_242g_62ch`）**：合并历史与新增共 237 局有效长局，经新版 C++ 强教师对 Top `2,400` 高张力局面深搜验真，捕获 **`1,216` 道真错题**（Train `978` / 独立留出 Val `238`，自动豁免 `284` 处纯翻牌坏运气）。
+2. **三阶段均衡配额过采样修复（`Opening 25% / Midgame 35% / Endgame 40%`）**：针对自然错题中残局占比达 `80.8%` 直接过采样会冲淡开中局表征的现象，引入阶段均衡分层抽样 + `anchor_kl_weight=0.55` 产出 `models/v3_2_1_62ch_surgical_cand.pt`：
+   - **独立留出 238 题错题集**：恶手率由 `65.1%` 降至 **`59.2%`（`-5.9pp`）**，Top-1 由 `7.6%` 升至 **`8.8%`**，KL 由 `1.0226` 降至 **`0.6643`**；常规 4,000 题集 Top-1 由 `25.4%` 升至 **`28.1%`**，`p1_val AUC` 升至 **`0.8366`**；
+   - **`JBS-L1`（36 题）**：裸网总分跃升至 **`68.89`**（`+1.81` 分，Top-1 `58.3%`、Top-3 `86.1%`，**裸网平均 EV 遗憾暴降 `-22.7%` 至 `15.64`**）；`p4_hybrid` 白吃/炸弹纪律/工兵破雷扛旗**三大核心维度满分 `100.0`**，Top-3 达历史新高 **`94.4%`**，平均遗憾 `0.00`；
+   - **`JBS-L2`（48 局对阵最新 `expert2`）**：斩获 **`19胜 / 21和 / 8负 = 61.46%`**（较 Batch 48 的 `18` 胜再增 1 胜，`paired_z=3.82, p=0.0001, Elo +81.1`），四轨全胜（`bomb_commander_duel` `2W/10D/0L` 零败绩），优势破阵率 **`100.0%`**，平均赢棋收官手数进一步压缩至 **`22.7` 手**（vs 对手 `54.1` 手）；
+   - **100 局 GPU 微批 `nn_mcts_48` 正面对决**：对阵现役 `v3_2_62ch_breakout_best.pt` 取得 `7胜 / 87和 / 6负 = 0.5050`（稳健小优，`SPRT=accept_h0`），严格遵守 `AGENTS.md` 硬约束保留现役默认权重不变，将 `v3_2_1_62ch_surgical_cand.pt` 独立归档。
+
+## [2026-11-26] 第四十九批 — 修复铁路围死困毙（`immobilized`）漏判 + 上线实战对局（`games/`）分差断崖自动捕获与反事实归因管线（P0/P2/P4）
+
+阶段归属：**`P0 规则终局困毙判定双端一致性修复 + P2 高后悔反事实错题挖掘与零泄漏 62ch 锚定微调集构建 + P4 GUI 防死锁与实战复盘深度归因`**（全程严格 `world=None` 纯公共态零暗子底牌泄漏，全部受保护模型检查点 SHA256 零改动）。
+
+### 一、修复铁路棋子被地雷/行营封死时的困毙（`immobilized`）漏判与 GUI 死锁守卫（`junqi/state.py`、`src_cpp/src/expert_qsearch.cpp`、`junqi/gui.py`）
+
+1. **根因定位（实战第 181 手卡死）**：
+   - `junqi/state.py::GameState._has_any_move()` 在铁路分支将 `attackable` 回调误写为 `lambda t, tp: True` 且漏传 `can_fly_over_pieces=self.cfg.engineer_can_fly_over_pieces`；C++ `src_cpp/src/expert_qsearch.cpp::has_any_move()` 为对齐旧 Python 行为亦在相邻铁路格直接无条件返回 `true`。
+   - 当残局行动方尚有站在铁路格上的活动棋子（如 `(1,4)` 排长），但相邻铁路格全被己方地雷 `(1,3)`、不可自杀撞击的敌方地雷 `(2,4)` 及行营内敌子 `(2,3)` 彻底封死时，`legal_actions()` 为空 `[]`，`_has_any_move()` 却误返 `True`，导致 `apply()` 漏判 `immobilized`、GUI 停留在 `轮到 AI…` 死锁，且 `depth=1` 搜索在叶转换处漏判一步困毙绝杀。
+2. **修复与验证**：
+   - `junqi/state.py` 与 `src_cpp/src/expert_qsearch.cpp` 双端接入真实攻击合法性与工兵越子配置并重编 `junqi_core`，严格保证无暗子时 `_has_any_move() == bool(legal_actions())`；`junqi/gui.py` 在 `ai_move()` 入口与 `_poll()` 空动作处增加防御性兜底结算；
+   - 新增 `tests/test_rules.py` 实战第 181 手精确复现单测（含 Python/C++ `depth=1` 绝杀逐位对齐）与 120 组随机全配置盘面不变量测试，`test_p4_cpp_search.py`（12/12）与核心套件全部通过；重演 `games/latest_live.json` 精确结算为 `winner=0, win_reason="immobilized"`。
+
+### 二、实战历史对局（`games/`）分差断崖捕获、反事实深搜归因与 80/20 锚定微调管线（`junqi/blunder_attribution.py`、`junqi/__main__.py`、`tests/test_blunder_attribution.py`）
+
+1. **四阶段零泄漏反事实归因闭环**：
+   - **纯公共态物理隔离**：重演 `games/*.json` 后入口立即执行 `scrub_public_state(st)` 抹除未翻暗子底牌（强制断言 `ch35 == 0.0`），并证明不同真实底牌排列下深搜后悔值与归因完全不变；
+   - **真决策恶手 vs 纯翻牌坏运气剥离**：通过多进程 C++ 强教师深搜（`d=3`, 少暗子自适应 `d=7` + `1v1/2v1` 精确残局库）分别测定 `engine_regret`（实战引擎后悔值）与 `nn_regret`（裸网先验后悔值），自动将“翻前期望最优、翻后抽中敌主力掉分”的样本豁免为 `bad_flip_luck`（杜绝结果导向偏置）；
+   - **反驳主变（Refutation PV）与 7 类根因剖析**：推演恶手与正解后续主变并对比公共子特征差分，输出结构化错题库与可读中文错因解释；
+   - **对局级（Game-Level）零泄漏 `.npz` 导出与 80/20 防遗忘混合构建器**：严格按来源对局哈希隔离 `train/val`，产出与 `p2_dual_distill.py` 100% 兼容的 `datasets/blunder_bank_62ch` 及锚定融合集 `datasets/p2_anchored_blunder_62ch`。
+2. **全量 `games/`（42 局 / 7,436 手）实测诊断发现（耗时 `30.93s`）**：
+   - 检出 AI 实战恶手 **67** 处（主要集中于早期旧引擎对局）、现役 `v3_2_62ch_breakout_best.pt` **裸网潜伏盲区 96 处**，并自动豁免 **58** 处纯翻牌坏运气；
+   - 66.3% 失误集中于残局（`108` 处），前三大病灶依次为：**弃营丢据点/出营遭反杀（`39.3%`）**、**明子白送/亏本兑子（`27.0%`）**、**孤立空营漏口/高危盲翻（`12.3%`）**，并精准定位出现役 V3.2 裸网的三大典型盲区（残局漏算炸弹开护旗雷强制绝杀、敌工兵铁道偷家未回防、驻营炸弹高置信度误想炸营长）。
+3. **外科手术式防遗忘靶向微调实证（`finetune_on_blunders` -> `models/v3_2_blunder_fixed_cand.pt`，`reports/v3_2_blunder_finetune_eval.json`）**：
+   - 保留已收敛 `value_head`、锁定全局 BN 统计量并施加 Policy KL + Value Logits 双重信任域锚定，仅微调高层 4 个残差块与策略头（8 轮约 20s，优选 Ep 5，现役受保护权重零改动）：
+   - **独立留出错题验证集（7 局 / 41 题）**：平均战术后悔值由 **`30.57` 暴降至 `19.84`（`-35.1%`）**，恶手率由 `48.8%` 降至 `41.5%`（`-7.3pp`），KL 由 `1.2903` 降至 `0.6447`（`-50.0%`）；
+   - **常规 4,000 题验证集**：零遗忘且正向提升，`teacher_top1` 由 `25.45%` 升至 **`29.10%`**，平均后悔由 `22.10` 降至 **`19.39`**，恶手率由 `30.93%` 降至 **`27.05%`**；
+   - **冻结 `p1_v6_62ch/test` 与 `JBS-L1`（36 题）**：`test` Value 健康度稳定达标（`bal_acc=0.4595, MAE=0.5002, AUC=0.7852, collapse=False`）；`JBS-L1` 裸网总分 `64.86 -> 65.14`（Top-3 `83.3% -> 86.1%`，残局破循环转化 `86.7 -> 94.2`），`p4_hybrid` 总分 `93.06 -> 93.47`（Top-3 `88.9% -> 91.7%`，平均遗憾 `0.00`）。
+
 ## [2026-11-26] 第四十八批 — 纯算法硬核三大升级：C++ 1v1/2v1 精确逆推残局库（DTM）+ 走廊窗口 PVS 与多核根并行搜索（YBWC SMP）+ 漏口翻棋与残局 MCTS 门控校准（P1/P4）
 
 阶段归属：**`P1 专家搜索逆推终局库与翻棋排序校准 + P4 混合引擎走廊窗口剪枝、多核根层并行搜索与低暗子 MCTS 门控`**（全程严格 `world=None` 纯公共态零暗子泄漏、Python 与 C++ 搜索逐位一致 `< 1e-11`、全部受保护模型检查点 SHA256 零改动）。

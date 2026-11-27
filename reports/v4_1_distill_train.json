@@ -1,0 +1,274 @@
+{
+  "stage": "P2/P3/P4 V4 Rail-Topology Global Self-Attention Warm-Start Distillation",
+  "base_model": "models/v4_0_62ch_rail_attn.pt",
+  "out_path": "models/v4_1_distill_cand.pt",
+  "arch": {
+    "in_channels": 62,
+    "num_blocks": 12,
+    "channels": 128,
+    "attn_blocks": 3,
+    "attn_heads": 4,
+    "total_params": 11171553,
+    "added_attn_params": 396360
+  },
+  "selected_epoch": 5,
+  "elapsed_sec": 54.07,
+  "normal_val_before": {
+    "samples": 4000,
+    "kl": 0.3668,
+    "teacher_top1": 0.3167,
+    "mean_regret": 17.23,
+    "blunder_rate": 0.2343
+  },
+  "normal_val_after": {
+    "samples": 4000,
+    "kl": 0.3629,
+    "teacher_top1": 0.327,
+    "mean_regret": 15.99,
+    "blunder_rate": 0.2055
+  },
+  "blunder_val_before": {
+    "samples": 483,
+    "kl": 0.5324,
+    "teacher_top1": 0.087,
+    "mean_regret": 38.03,
+    "blunder_rate": 0.4928
+  },
+  "blunder_val_after": {
+    "samples": 483,
+    "kl": 0.522,
+    "teacher_top1": 0.0952,
+    "mean_regret": 34.82,
+    "blunder_rate": 0.4369
+  },
+  "p1_test_before": {
+    "balanced_acc": 0.4504,
+    "mae": 0.5071,
+    "auc": 0.7722,
+    "collapse": false
+  },
+  "p1_test_after": {
+    "balanced_acc": 0.45,
+    "mae": 0.5066,
+    "auc": 0.7732,
+    "collapse": false
+  },
+  "history": [
+    {
+      "epoch": 1,
+      "stage": "Warmup-Attn",
+      "loss": 2.8297,
+      "blunder_val": {
+        "samples": 483,
+        "kl": 0.5094,
+        "teacher_top1": 0.087,
+        "mean_regret": 36.21,
+        "blunder_rate": 0.4555
+      },
+      "normal_val": {
+        "samples": 4000,
+        "kl": 0.3559,
+        "teacher_top1": 0.3257,
+        "mean_regret": 16.27,
+        "blunder_rate": 0.2062
+      },
+      "p1_val": {
+        "auc": 0.8363,
+        "mae": 0.5537,
+        "balanced_acc": 0.4722,
+        "collapse": false
+      },
+      "guard_ok": true,
+      "sel_metric": 3.241
+    },
+    {
+      "epoch": 2,
+      "stage": "Warmup-Attn",
+      "loss": 2.8089,
+      "blunder_val": {
+        "samples": 483,
+        "kl": 0.5128,
+        "teacher_top1": 0.0932,
+        "mean_regret": 36.37,
+        "blunder_rate": 0.4534
+      },
+      "normal_val": {
+        "samples": 4000,
+        "kl": 0.3577,
+        "teacher_top1": 0.3242,
+        "mean_regret": 16.05,
+        "blunder_rate": 0.2057
+      },
+      "p1_val": {
+        "auc": 0.8365,
+        "mae": 0.5534,
+        "balanced_acc": 0.4737,
+        "collapse": false
+      },
+      "guard_ok": true,
+      "sel_metric": 2.835
+    },
+    {
+      "epoch": 3,
+      "stage": "CoAdapt-Pol",
+      "loss": 2.7941,
+      "blunder_val": {
+        "samples": 483,
+        "kl": 0.5129,
+        "teacher_top1": 0.0994,
+        "mean_regret": 36.08,
+        "blunder_rate": 0.4431
+      },
+      "normal_val": {
+        "samples": 4000,
+        "kl": 0.3581,
+        "teacher_top1": 0.326,
+        "mean_regret": 16.24,
+        "blunder_rate": 0.2062
+      },
+      "p1_val": {
+        "auc": 0.8364,
+        "mae": 0.5533,
+        "balanced_acc": 0.4708,
+        "collapse": false
+      },
+      "guard_ok": true,
+      "sel_metric": 3.122
+    },
+    {
+      "epoch": 4,
+      "stage": "CoAdapt-Pol",
+      "loss": 2.783,
+      "blunder_val": {
+        "samples": 483,
+        "kl": 0.5191,
+        "teacher_top1": 0.0932,
+        "mean_regret": 35.78,
+        "blunder_rate": 0.4369
+      },
+      "normal_val": {
+        "samples": 4000,
+        "kl": 0.361,
+        "teacher_top1": 0.3217,
+        "mean_regret": 16.35,
+        "blunder_rate": 0.2075
+      },
+      "p1_val": {
+        "auc": 0.8358,
+        "mae": 0.5535,
+        "balanced_acc": 0.4717,
+        "collapse": false
+      },
+      "guard_ok": true,
+      "sel_metric": 2.685
+    },
+    {
+      "epoch": 5,
+      "stage": "CoAdapt-Pol",
+      "loss": 2.7746,
+      "blunder_val": {
+        "samples": 483,
+        "kl": 0.522,
+        "teacher_top1": 0.0952,
+        "mean_regret": 34.82,
+        "blunder_rate": 0.4369
+      },
+      "normal_val": {
+        "samples": 4000,
+        "kl": 0.3629,
+        "teacher_top1": 0.327,
+        "mean_regret": 15.99,
+        "blunder_rate": 0.2055
+      },
+      "p1_val": {
+        "auc": 0.8364,
+        "mae": 0.5532,
+        "balanced_acc": 0.472,
+        "collapse": false
+      },
+      "guard_ok": true,
+      "sel_metric": 3.625
+    },
+    {
+      "epoch": 6,
+      "stage": "CoAdapt-Pol",
+      "loss": 2.7683,
+      "blunder_val": {
+        "samples": 483,
+        "kl": 0.5263,
+        "teacher_top1": 0.0952,
+        "mean_regret": 34.71,
+        "blunder_rate": 0.4327
+      },
+      "normal_val": {
+        "samples": 4000,
+        "kl": 0.3641,
+        "teacher_top1": 0.3242,
+        "mean_regret": 15.89,
+        "blunder_rate": 0.2055
+      },
+      "p1_val": {
+        "auc": 0.8367,
+        "mae": 0.5531,
+        "balanced_acc": 0.4701,
+        "collapse": false
+      },
+      "guard_ok": true,
+      "sel_metric": 3.402
+    },
+    {
+      "epoch": 7,
+      "stage": "CoAdapt-Pol",
+      "loss": 2.7645,
+      "blunder_val": {
+        "samples": 483,
+        "kl": 0.5269,
+        "teacher_top1": 0.0911,
+        "mean_regret": 34.69,
+        "blunder_rate": 0.4265
+      },
+      "normal_val": {
+        "samples": 4000,
+        "kl": 0.3639,
+        "teacher_top1": 0.3265,
+        "mean_regret": 15.99,
+        "blunder_rate": 0.2055
+      },
+      "p1_val": {
+        "auc": 0.837,
+        "mae": 0.5531,
+        "balanced_acc": 0.4722,
+        "collapse": false
+      },
+      "guard_ok": true,
+      "sel_metric": 3.599
+    },
+    {
+      "epoch": 8,
+      "stage": "CoAdapt-Pol",
+      "loss": 2.7619,
+      "blunder_val": {
+        "samples": 483,
+        "kl": 0.5301,
+        "teacher_top1": 0.0932,
+        "mean_regret": 35.66,
+        "blunder_rate": 0.4327
+      },
+      "normal_val": {
+        "samples": 4000,
+        "kl": 0.3658,
+        "teacher_top1": 0.3252,
+        "mean_regret": 16.03,
+        "blunder_rate": 0.2047
+      },
+      "p1_val": {
+        "auc": 0.8366,
+        "mae": 0.5533,
+        "balanced_acc": 0.4726,
+        "collapse": false
+      },
+      "guard_ok": true,
+      "sel_metric": 2.484
+    }
+  ]
+}
