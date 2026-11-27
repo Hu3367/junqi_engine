@@ -362,14 +362,30 @@ _WORKER_BASE_DEPTH = 4
 _WORKER_ENDGAME_MAX_DEPTH = 4
 
 
-def _init_label_worker(depth: int, endgame_max_depth: int, time_limit_ms: int, base_seed: int) -> None:
+def _init_label_worker(
+    depth: int,
+    endgame_max_depth: int,
+    time_limit_ms: int,
+    base_seed: int,
+    nnue_weight: float = 0.0,
+    nnue_path: Optional[str] = None,
+) -> None:
     global _WORKER_AGENT, _WORKER_BASE_DEPTH, _WORKER_ENDGAME_MAX_DEPTH
     from .ai import ExpertAgent
+    from .config import EvalWeights
     _WORKER_BASE_DEPTH = int(depth)
     _WORKER_ENDGAME_MAX_DEPTH = max(int(depth), int(endgame_max_depth))
+    if nnue_weight > 0.0:
+        from .nnue import ensure_default_nnue_loaded, load_global_nnue_dual
+        if nnue_path and os.path.isfile(nnue_path):
+            load_global_nnue_dual(nnue_path)
+        else:
+            ensure_default_nnue_loaded()
     pid_seed = (base_seed + (os.getpid() * 1315423911)) & 0x7FFFFFFF
+    eng_w = EvalWeights(nnue_weight=float(nnue_weight)) if nnue_weight > 0.0 else None
     _WORKER_AGENT = ExpertAgent(
         SearchConfig(depth=_WORKER_BASE_DEPTH, time_limit_ms=time_limit_ms),
+        weights=eng_w,
         seed=pid_seed,
     )
 
@@ -387,14 +403,20 @@ def _adaptive_teacher_depth(st: GameState, base_depth: int, endgame_max_depth: i
     return base_depth
 
 
-def _label_one_position(state_json: str) -> Tuple[List[Tuple[int, float]], float, int, bool]:
+def _label_one_position(payload) -> Tuple[List[Tuple[int, float]], float, int, bool]:
     """在已脱敏的纯公共局面上运行冷 TT 精确根搜索，返回原始动作分表与统计。"""
     global _WORKER_AGENT, _WORKER_BASE_DEPTH, _WORKER_ENDGAME_MAX_DEPTH
+    if isinstance(payload, tuple):
+        state_json, avoid_list = payload
+        avoid_set = set(avoid_list) if avoid_list else None
+    else:
+        state_json = payload
+        avoid_set = None
     st = GameState.from_json(state_json)
     reset_cold_teacher(_WORKER_AGENT)
     _WORKER_AGENT.cfg.depth = _adaptive_teacher_depth(st, _WORKER_BASE_DEPTH, _WORKER_ENDGAME_MAX_DEPTH)
     acts = st.legal_actions()
-    scored, stats = _WORKER_AGENT.choose_actions(st, topn=len(acts), return_stats=True)
+    scored, stats = _WORKER_AGENT.choose_actions(st, topn=len(acts), avoid=avoid_set, return_stats=True)
     pairs: List[Tuple[int, float]] = []
     for a, s in scored:
         idx = action_to_index(a)
@@ -415,6 +437,8 @@ def label_and_save_split(
     seed: int = 2026,
     log_every: int = 500,
     in_channels: int = NUM_CHANNELS,
+    nnue_weight: float = 0.0,
+    nnue_path: Optional[str] = None,
 ) -> dict:
     """对提取的公共局面列表执行 C++ 教师精确打标并压缩保存为温度无关的 `.npz`。"""
     n = len(records)
@@ -425,16 +449,25 @@ def label_and_save_split(
     t0 = time.perf_counter()
     results: List[Tuple[List[Tuple[int, float]], float, int, bool]] = []
 
+    def _extract_avoid_list(rec: dict) -> list:
+        hc = rec.get("history_counts") or {}
+        st_cfg = rec["state"].cfg
+        rep_lim = getattr(st_cfg, "repetition_draw_count", 3)
+        if rep_lim <= 1 or not hc:
+            return []
+        return [k for k, cnt in hc.items() if cnt >= rep_lim - 1]
+
     if workers and workers > 1 and n >= 8:
         import multiprocessing as mp
-        payloads = [rec["state"].to_json() for rec in records]
+        payloads = [(rec["state"].to_json(), _extract_avoid_list(rec)) for rec in records]
         chunksize = max(1, min(16, n // (workers * 4) or 1))
         print(f"[P2-Label] 启动 {workers} 个并行 C++ 教师进程打标 {n} 个去重公共局面 "
-              f"(depth={depth}, eg_max_d={eg_depth}, budget={time_limit_ms}ms, in_ch={in_channels}) ...", flush=True)
+              f"(depth={depth}, eg_max_d={eg_depth}, budget={time_limit_ms}ms, "
+              f"nnue_w={nnue_weight:.2f}, in_ch={in_channels}) ...", flush=True)
         with mp.Pool(
             processes=workers,
             initializer=_init_label_worker,
-            initargs=(depth, eg_depth, time_limit_ms, seed),
+            initargs=(depth, eg_depth, time_limit_ms, seed, nnue_weight, nnue_path),
         ) as pool:
             for idx, res in enumerate(pool.imap(_label_one_position, payloads, chunksize=chunksize), 1):
                 results.append(res)
@@ -446,13 +479,24 @@ def label_and_save_split(
                           f"速率 {rate:.1f} 局/s | 预计剩余 {eta:.0f}s", flush=True)
     else:
         from .ai import ExpertAgent
-        agent = ExpertAgent(SearchConfig(depth=depth, time_limit_ms=time_limit_ms), seed=seed)
+        from .config import EvalWeights
+        if nnue_weight > 0.0:
+            from .nnue import ensure_default_nnue_loaded, load_global_nnue_dual
+            if nnue_path and os.path.isfile(nnue_path):
+                load_global_nnue_dual(nnue_path)
+            else:
+                ensure_default_nnue_loaded()
+        eng_w = EvalWeights(nnue_weight=float(nnue_weight)) if nnue_weight > 0.0 else None
+        agent = ExpertAgent(SearchConfig(depth=depth, time_limit_ms=time_limit_ms), weights=eng_w, seed=seed)
         for idx, rec in enumerate(records, 1):
             st = rec["state"]
+            av_lst = _extract_avoid_list(rec)
             reset_cold_teacher(agent)
             agent.cfg.depth = _adaptive_teacher_depth(st, depth, eg_depth)
             acts = st.legal_actions()
-            scored, stats = agent.choose_actions(st, topn=len(acts), return_stats=True)
+            scored, stats = agent.choose_actions(
+                st, topn=len(acts), avoid=set(av_lst) if av_lst else None, return_stats=True
+            )
             pairs = [(action_to_index(a), float(s)) for a, s in scored if action_to_index(a) >= 0]
             best_s = float(scored[0][1]) if scored else 0.0
             results.append((pairs, best_s, int(stats.max_depth), bool(stats.degraded)))
