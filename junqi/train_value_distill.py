@@ -587,43 +587,58 @@ def train_value_head_only(net: JunqiNet, train: dict, val: dict, *,
         for name, p in net.named_parameters():
             saved_flags[name] = p.requires_grad
             if freeze_scalar_skip:
-                # P3 防漂移模式：锁死已在 p1_v5 全量校准好的 17 维全局标量旁路，仅重锚空间残差头
-                p.requires_grad = name.startswith("value_head")
+                # P3/V5 防漂移模式：锁死 17 维 value_scalar，同步协同重锚空间残差头与 28 维公共记牌头
+                p.requires_grad = name.startswith(("value_head", "card_value_head"))
             else:
-                p.requires_grad = (name.startswith("value_head")
-                                   or name.startswith("value_scalar"))
-    trainable = [p for n, p in net.named_parameters() if p.requires_grad]
-    optimizer = torch.optim.AdamW(trainable, lr=lr, weight_decay=weight_decay)
+                p.requires_grad = name.startswith(("value_head", "value_scalar", "card_value_head"))
+    if getattr(net, "use_card_scalars", False) and not scalar_only:
+        vh_p = [p for n, p in net.named_parameters() if p.requires_grad and n.startswith("value_head")]
+        cd_p = [p for n, p in net.named_parameters() if p.requires_grad and not n.startswith("value_head")]
+        optimizer = torch.optim.AdamW([
+            {"params": vh_p, "lr": lr * 0.5, "weight_decay": max(weight_decay, 3e-3)},
+            {"params": cd_p, "lr": lr, "weight_decay": max(weight_decay, 3e-3)},
+        ])
+    else:
+        trainable = [p for n, p in net.named_parameters() if p.requires_grad]
+        optimizer = torch.optim.AdamW(trainable, lr=lr, weight_decay=weight_decay)
 
     x_tr, y_tr, v_tr = train["x"], train["y"], train["v"]
     x_va, y_va, v_va = val["x"], val["y"], val["v"]
     if len(y_tr) < 2:
         raise ValueError(f"训练样本数不足 ({len(y_tr)} < 2)，无法训练")
 
+    has_card = bool(getattr(net, "use_card_scalars", False))
     best = {"balanced_acc": -1.0, "mae": 9.9, "auc": -1.0, "score": -1e9, "state": None, "epoch": 0}
     init_collapsed = False
     if keep_init_if_better:
         init_m = evaluate_value_health(net, x_va, y_va, v_va, batch_size=512, device=device)
         init_auc = float(init_m.get("auc") or 0.0)
         init_collapsed = bool(init_m.get("collapse_warning", False))
+        init_sc = (
+            init_auc + (0.30 * float(init_m["balanced_acc"]) if has_card else 0.0) - 0.35 * float(init_m["mae"])
+        )
         best = {
             "balanced_acc": init_m["balanced_acc"],
             "mae": init_m["mae"],
             "auc": init_auc,
-            "score": init_auc - 0.35 * float(init_m["mae"]),
+            "score": init_sc,
             "state": {k: t.detach().clone() for k, t in net.value_head.state_dict().items()},
             "epoch": 0,
         }
         if getattr(net, "scalar_skip", False):
             best["scalar_state"] = {k: t.detach().clone() for k, t in net.value_scalar.state_dict().items()}
+        if has_card:
+            best["card_state"] = {k: t.detach().clone() for k, t in net.card_value_head.state_dict().items()}
     history = []
     stale = 0
     try:
         for epoch in range(1, epochs + 1):
-            # A1 修复：仅让 value_head 处于 train 模式，主干与策略头保持 eval 模式，
+            # A1 修复：仅让 value_head / card_value_head 处于 train 模式，主干与策略头保持 eval 模式，
             # 杜绝冻结模块的 BatchNorm running_mean / running_var 在前向时被篡改更新。
             net.eval()
             net.value_head.train()
+            if has_card and not scalar_only:
+                net.card_value_head.train()
             order = rng.permutation(len(y_tr))
             # 新增 2 修复：遍历全部批次，保留尾批（避开单样本批次防止 BatchNorm 出错）
             for b in range(0, len(y_tr), batch_size):
@@ -638,9 +653,15 @@ def train_value_head_only(net: JunqiNet, train: dict, val: dict, *,
                 loss = (F.cross_entropy(v_logits, ys, label_smoothing=float(label_smoothing))
                         + mse_weight * F.mse_loss(probs[:, 0] - probs[:, 2], vs))
                 if spatial_l2_weight > 0.0 and getattr(net, "scalar_skip", False) and not scalar_only:
+                    al_xs = net._align_channels(xs)
                     with torch.no_grad():
-                        vs_part = net.value_scalar(state_scalars(net._align_channels(xs)))
-                    vh_part = v_logits - vs_part
+                        vs_part = net.value_scalar(state_scalars(al_xs))
+                    if has_card:
+                        from .net import card_counting_scalars
+                        card_part = net.card_value_head(card_counting_scalars(al_xs)) + net.value_logit_adj
+                        vh_part = v_logits - vs_part - card_part
+                    else:
+                        vh_part = v_logits - vs_part
                     loss = loss + float(spatial_l2_weight) * (vh_part ** 2).mean()
                 optimizer.zero_grad()
                 loss.backward()
@@ -664,7 +685,7 @@ def train_value_head_only(net: JunqiNet, train: dict, val: dict, *,
                             "epoch": epoch}
             elif select_metric == "auc_mae":
                 cur_auc = float(m.get("auc") or 0.0)
-                cur_score = cur_auc - 0.35 * float(m["mae"])
+                cur_score = cur_auc + (0.30 * float(m["balanced_acc"]) if has_card else 0.0) - 0.35 * float(m["mae"])
                 no_collapse = (not m["collapse_warning"]) or init_collapsed
                 improved = no_collapse and (cur_score > best.get("score", -1e9) + 1e-6)
                 if improved:
@@ -686,6 +707,9 @@ def train_value_head_only(net: JunqiNet, train: dict, val: dict, *,
                 if getattr(net, "scalar_skip", False):
                     best["scalar_state"] = {k: t.detach().clone()
                                             for k, t in net.value_scalar.state_dict().items()}
+                if has_card:
+                    best["card_state"] = {k: t.detach().clone()
+                                          for k, t in net.card_value_head.state_dict().items()}
                 stale = 0
             else:
                 stale += 1
@@ -704,6 +728,8 @@ def train_value_head_only(net: JunqiNet, train: dict, val: dict, *,
         net.value_head.load_state_dict(best["state"])
         if best.get("scalar_state") is not None and getattr(net, "scalar_skip", False):
             net.value_scalar.load_state_dict(best["scalar_state"])
+        if best.get("card_state") is not None and has_card:
+            net.card_value_head.load_state_dict(best["card_state"])
     return {
         "best_epoch": best["epoch"],
         "val_balanced_acc": round(best["balanced_acc"], 4),

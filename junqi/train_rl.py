@@ -2013,9 +2013,15 @@ def train_epoch(net: JunqiNet, buffer: StratifiedReplayBuffer,
                     v_kl = (ref_v_probs * (torch.log(ref_v_probs.clamp_min(1e-9)) - v_log_probs)).sum(dim=-1).mean()
                     v_loss = v_loss + float(value_kl_weight) * v_kl
                 if spatial_l2_weight > 0.0:
+                    al_vs = net._align_channels(v_states)
                     with torch.no_grad():
-                        vs_part = net.value_scalar(state_scalars(net._align_channels(v_states)))
-                    vh_part = v_out - vs_part
+                        vs_part = net.value_scalar(state_scalars(al_vs))
+                    if getattr(net, "use_card_scalars", False):
+                        from .net import card_counting_scalars
+                        card_part = net.card_value_head(card_counting_scalars(al_vs)) + net.value_logit_adj
+                        vh_part = v_out - vs_part - card_part
+                    else:
+                        vh_part = v_out - vs_part
                     v_loss = v_loss + float(spatial_l2_weight) * (vh_part ** 2).mean()
             else:
                 v_loss = F.cross_entropy(v_out, v_targets)
@@ -2177,13 +2183,17 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
         ck_ch = int(ckpt_peek.get("channels", 128))
         ck_skip = infer_scalar_skip(ckpt_peek)
         ck_attn = infer_attn_blocks(ckpt_peek)
+        ck_ptr, ck_card, ck_pdim = infer_v5_flags(ckpt_peek)
         if (ck_in != net.in_channels or ck_blocks != len(net.blocks)
                 or ck_ch != net.in_conv[0].out_channels
                 or ck_skip != getattr(net, "scalar_skip", False)
-                or int(ck_attn) != int(getattr(net, "attn_blocks", 0))):
+                or int(ck_attn) != int(getattr(net, "attn_blocks", 0))
+                or bool(ck_ptr) != bool(getattr(net, "use_pointer_policy", False))
+                or bool(ck_card) != bool(getattr(net, "use_card_scalars", False))):
             net = JunqiNet(in_channels=ck_in, num_blocks=ck_blocks,
                            channels=ck_ch, scalar_skip=ck_skip,
-                           attn_blocks=ck_attn).to(device)
+                           attn_blocks=ck_attn, use_pointer_policy=ck_ptr,
+                           use_card_scalars=ck_card, ptr_dim=ck_pdim).to(device)
             optimizer = _build_rl_optimizer(net, lr=lr, weight_decay=1e-4, freeze_scalar_skip=True)
         del ckpt_peek
         try:
