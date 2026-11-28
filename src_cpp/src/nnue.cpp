@@ -6,10 +6,12 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <memory>
 #include <mutex>
+#include <new>
 
 #ifdef _MSC_VER
 #include <intrin.h>
@@ -32,7 +34,8 @@ namespace {
 static_assert(sizeof(bool) == 1, "ExpertState bool array must be 1 byte per element");
 
 constexpr uint32_t NNUE_MAGIC = 0x554E514AU;  // "JQNU" little-endian
-constexpr uint32_t NNUE_VERSION = 1U;
+constexpr uint32_t NNUE_VERSION_V1 = 1U;
+constexpr uint32_t NNUE_VERSION_V2 = 2U;
 constexpr int CAMP_INDICES[10] = {11, 13, 17, 21, 23, 36, 38, 42, 46, 48};
 
 std::mutex g_nnue_mtx;
@@ -382,11 +385,18 @@ inline void update_layer1_delta_and_crelu(const NNUEWeights& net,
 #endif
 }
 
-// Hadamard (u+t, u-t) 正交分解双视角 Layer 2：将 1024 次 madd 严格无损减半至 512 次，且控制 <=12 个 YMM 寄存器零栈溢出！
-inline int32_t forward_layer2_and_out_dual(const NNUEWeights& net,
+// Hadamard (u+t, u-t) 正交分解双视角 Layer 2（支持 Stockfish 风格 5 阶段分桶，零运行时额外指令开销）：
+// 将 1024 次 madd 严格无损减半至 512 次，且控制 <=12 个 YMM 寄存器零栈溢出！
+inline int32_t forward_layer2_and_out_dual(const NNUEWeights& net, int pb,
                                            const int16_t* a1_u, const int16_t* a1_t) {
+    const int b = (pb < 0) ? 0 : ((pb >= NNUE_NUM_BUCKETS) ? (NNUE_NUM_BUCKETS - 1) : pb);
+    const NNUEBucketHot& hot = net.buckets[b];
+    const int32_t* b2_ptr = hot.b2;
+    const int16_t* wo_ptr = hot.w_out;
 #if JUNQI_NNUE_SIMD == 2
     if (net.hadamard_ready) {
+        const int16_t* wp_base = hot.w2_plus;
+        const int16_t* wm_base = hot.w2_minus;
         alignas(32) int16_t sum_ut[NNUE_H1];
         alignas(32) int16_t dif_ut[NNUE_H1];
         for (int c = 0; c < NNUE_H1; c += 16) {
@@ -401,8 +411,8 @@ inline int32_t forward_layer2_and_out_dual(const NNUEWeights& net,
         __m128i v_total_diff = _mm_setzero_si128();
 
         for (int k = 0; k < NNUE_H2; k += 2) {
-            const int16_t* wp0 = net.w2_plus + static_cast<size_t>(k) * NNUE_H1;
-            const int16_t* wm0 = net.w2_minus + static_cast<size_t>(k) * NNUE_H1;
+            const int16_t* wp0 = wp_base + static_cast<size_t>(k) * NNUE_H1;
+            const int16_t* wm0 = wm_base + static_cast<size_t>(k) * NNUE_H1;
             const int16_t* wp1 = wp0 + NNUE_H1;
             const int16_t* wm1 = wm0 + NNUE_H1;
 
@@ -434,26 +444,27 @@ inline int32_t forward_layer2_and_out_dual(const NNUEWeights& net,
             __m128i dot_t = _mm_srai_epi32(_mm_sub_epi32(p_low, m_low), 1); // [(P0-M0)/2, (P1-M1)/2, ...]
             __m128i dots = _mm_unpacklo_epi64(dot_u, dot_t);                // [du0, du1, dt0, dt1]
 
-            __m128i b2_pair = _mm_set_epi32(net.b2[k + 1], net.b2[k], net.b2[k + 1], net.b2[k]);
+            __m128i b2_pair = _mm_set_epi32(b2_ptr[k + 1], b2_ptr[k], b2_ptr[k + 1], b2_ptr[k]);
             __m128i z = _mm_srai_epi32(_mm_add_epi32(dots, b2_pair), NNUE_QB_SHIFT);
             z = _mm_min_epi32(_mm_max_epi32(z, vz128), vqa128);
 
             __m128i z_hi = _mm_shuffle_epi32(z, _MM_SHUFFLE(1, 0, 3, 2));
             __m128i z_diff = _mm_sub_epi32(z, z_hi);
-            __m128i w_pair = _mm_set_epi32(0, 0, static_cast<int32_t>(net.w_out[k + 1]),
-                                           static_cast<int32_t>(net.w_out[k]));
+            __m128i w_pair = _mm_set_epi32(0, 0, static_cast<int32_t>(wo_ptr[k + 1]),
+                                           static_cast<int32_t>(wo_ptr[k]));
             v_total_diff = _mm_add_epi32(v_total_diff, _mm_mullo_epi32(z_diff, w_pair));
         }
         __m128i sum2 = _mm_add_epi32(v_total_diff, _mm_shuffle_epi32(v_total_diff, _MM_SHUFFLE(0, 0, 0, 1)));
         return _mm_cvtsi128_si32(sum2);
     }
 #endif
+    const int16_t* w2_base = net.w2[b];
     int32_t raw_diff = 0;
     for (int k = 0; k < NNUE_H2; ++k) {
-        const int16_t* w_self = net.w2 + static_cast<size_t>(k) * (NNUE_H1 * 2);
+        const int16_t* w_self = w2_base + static_cast<size_t>(k) * (NNUE_H1 * 2);
         const int16_t* w_opp = w_self + NNUE_H1;
-        int32_t du = net.b2[k];
-        int32_t dt = net.b2[k];
+        int32_t du = b2_ptr[k];
+        int32_t dt = b2_ptr[k];
         for (int j = 0; j < NNUE_H1; ++j) {
             int32_t ws = w_self[j];
             int32_t wo = w_opp[j];
@@ -462,7 +473,7 @@ inline int32_t forward_layer2_and_out_dual(const NNUEWeights& net,
         }
         int32_t zu = std::max(0, std::min(NNUE_QA, du >> NNUE_QB_SHIFT));
         int32_t zt = std::max(0, std::min(NNUE_QA, dt >> NNUE_QB_SHIFT));
-        raw_diff += static_cast<int32_t>(net.w_out[k]) * (zu - zt);
+        raw_diff += static_cast<int32_t>(wo_ptr[k]) * (zu - zt);
     }
     return raw_diff;
 }
@@ -730,7 +741,8 @@ double eval_with_weights_full_refresh(const NNUEWeights& net, const ExpertState&
     accumulate_layer1_raw_and_crelu(net, feats_us, n_us, nullptr, a1_us);
     accumulate_layer1_raw_and_crelu(net, feats_them, n_them, nullptr, a1_them);
 
-    int32_t raw_diff = forward_layer2_and_out_dual(net, a1_us, a1_them);
+    const int cur_pb = phase_bucket_from_hb(hidden_bucket(st.hidden_count));
+    int32_t raw_diff = forward_layer2_and_out_dual(net, cur_pb, a1_us, a1_them);
     double val = static_cast<double>(raw_diff) * NNUE_OUT_SCALE;
     if (val > NNUE_CLIP_ABS) val = NNUE_CLIP_ABS;
     else if (val < -NNUE_CLIP_ABS) val = -NNUE_CLIP_ABS;
@@ -749,6 +761,7 @@ double eval_with_weights_incremental(const NNUEWeights& net, uint64_t cur_epoch,
     uint64_t cur_cnt[3];
     pack_dead_rev_counts(st, cur_cnt);
     const int cur_hb = hidden_bucket(st.hidden_count);
+    const int cur_pb = phase_bucket_from_hb(cur_hb);
     const int cur_qb = quiet_bucket(st.quiet);
 
     // 按 MRU 逆序在 8 个线程局部 Finny 槽中寻找最近的父/兄弟状态，命中单步/兄弟跳变 (d<=4) 立即短路
@@ -890,9 +903,9 @@ double eval_with_weights_incremental(const NNUEWeights& net, uint64_t cur_epoch,
         std::memcpy(dst.meta_mask[1], nm1, 24);
         dst.hb = cur_hb;
         dst.qb = cur_qb;
-        dst.cached_raw_diff = (na0 == 0 && ns0 == 0 && na1 == 0 && ns1 == 0)
+        dst.cached_raw_diff = (na0 == 0 && ns0 == 0 && na1 == 0 && ns1 == 0 && cur_hb == src.hb)
                                   ? src.cached_raw_diff
-                                  : forward_layer2_and_out_dual(net, dst.crelu[0], dst.crelu[1]);
+                                  : forward_layer2_and_out_dual(net, cur_pb, dst.crelu[0], dst.crelu[1]);
         dst.epoch = cur_epoch;
         dst.valid = true;
     } else {
@@ -913,7 +926,7 @@ double eval_with_weights_incremental(const NNUEWeights& net, uint64_t cur_epoch,
         std::memcpy(dst.cnt_pack, cur_cnt, 24);
         dst.hb = cur_hb;
         dst.qb = cur_qb;
-        dst.cached_raw_diff = forward_layer2_and_out_dual(net, dst.crelu[0], dst.crelu[1]);
+        dst.cached_raw_diff = forward_layer2_and_out_dual(net, cur_pb, dst.crelu[0], dst.crelu[1]);
         dst.epoch = cur_epoch;
         dst.valid = true;
     }
@@ -941,33 +954,78 @@ bool load_global_nnue(const std::string& path) {
 
     uint32_t hdr[4]{};
     ifs.read(reinterpret_cast<char*>(hdr), sizeof(hdr));
-    if (!ifs || hdr[0] != NNUE_MAGIC || hdr[1] != NNUE_VERSION ||
-        hdr[2] != static_cast<uint32_t>(NNUE_INPUT_DIM) ||
-        hdr[3] != static_cast<uint32_t>((NNUE_H1 << 16) | NNUE_H2)) {
+    if (!ifs || hdr[0] != NNUE_MAGIC ||
+        hdr[2] != static_cast<uint32_t>(NNUE_INPUT_DIM)) {
         return false;
     }
 
-    auto w = std::make_shared<NNUEWeights>();
+    const uint32_t ver = hdr[1];
+    const uint32_t h_pack_v1 = static_cast<uint32_t>((NNUE_H1 << 16) | NNUE_H2);
+    const uint32_t h_pack_v2 = static_cast<uint32_t>((NNUE_NUM_BUCKETS << 24) | (NNUE_H1 << 16) | NNUE_H2);
+    if (!((ver == NNUE_VERSION_V1 && hdr[3] == h_pack_v1) ||
+          (ver == NNUE_VERSION_V2 && hdr[3] == h_pack_v2))) {
+        return false;
+    }
+
+    void* raw_mem =
+#ifdef _MSC_VER
+        _aligned_malloc(sizeof(NNUEWeights), 64);
+#else
+        std::aligned_alloc(64, (sizeof(NNUEWeights) + 63) & ~size_t{63});
+#endif
+    if (!raw_mem) return false;
+    NNUEWeights* raw_w = new (raw_mem) NNUEWeights();
+    std::shared_ptr<NNUEWeights> w(raw_w, [](NNUEWeights* p) {
+        if (p) {
+            p->~NNUEWeights();
+#ifdef _MSC_VER
+            _aligned_free(p);
+#else
+            std::free(p);
+#endif
+        }
+    });
     ifs.read(reinterpret_cast<char*>(w->w1), sizeof(w->w1));
     ifs.read(reinterpret_cast<char*>(w->b1), sizeof(w->b1));
-    ifs.read(reinterpret_cast<char*>(w->w2), sizeof(w->w2));
-    ifs.read(reinterpret_cast<char*>(w->b2), sizeof(w->b2));
-    ifs.read(reinterpret_cast<char*>(w->w_out), sizeof(w->w_out));
-    if (!ifs) return false;
+    if (ver == NNUE_VERSION_V1) {
+        ifs.read(reinterpret_cast<char*>(w->w2[0]), sizeof(w->w2[0]));
+        ifs.read(reinterpret_cast<char*>(w->buckets[0].b2), sizeof(w->buckets[0].b2));
+        ifs.read(reinterpret_cast<char*>(w->buckets[0].w_out), sizeof(w->buckets[0].w_out));
+        if (!ifs) return false;
+        for (int b = 1; b < NNUE_NUM_BUCKETS; ++b) {
+            std::memcpy(w->w2[b], w->w2[0], sizeof(w->w2[0]));
+            std::memcpy(w->buckets[b].b2, w->buckets[0].b2, sizeof(w->buckets[0].b2));
+            std::memcpy(w->buckets[b].w_out, w->buckets[0].w_out, sizeof(w->buckets[0].w_out));
+        }
+        w->num_buckets = 1;
+    } else {
+        ifs.read(reinterpret_cast<char*>(w->w2), sizeof(w->w2));
+        for (int b = 0; b < NNUE_NUM_BUCKETS; ++b) {
+            ifs.read(reinterpret_cast<char*>(w->buckets[b].b2), sizeof(w->buckets[b].b2));
+        }
+        for (int b = 0; b < NNUE_NUM_BUCKETS; ++b) {
+            ifs.read(reinterpret_cast<char*>(w->buckets[b].w_out), sizeof(w->buckets[b].w_out));
+        }
+        if (!ifs) return false;
+        w->num_buckets = NNUE_NUM_BUCKETS;
+    }
+
     w->hadamard_ready = true;
-    for (int k = 0; k < NNUE_H2; ++k) {
-        const int16_t* ws = w->w2 + static_cast<size_t>(k) * (NNUE_H1 * 2);
-        const int16_t* wo = ws + NNUE_H1;
-        int16_t* wp = w->w2_plus + static_cast<size_t>(k) * NNUE_H1;
-        int16_t* wm = w->w2_minus + static_cast<size_t>(k) * NNUE_H1;
-        for (int j = 0; j < NNUE_H1; ++j) {
-            int32_t sp = static_cast<int32_t>(ws[j]) + static_cast<int32_t>(wo[j]);
-            int32_t sm = static_cast<int32_t>(ws[j]) - static_cast<int32_t>(wo[j]);
-            if (sp < -32000 || sp > 32000 || sm < -32000 || sm > 32000) {
-                w->hadamard_ready = false;
-            } else {
-                wp[j] = static_cast<int16_t>(sp);
-                wm[j] = static_cast<int16_t>(sm);
+    for (int b = 0; b < NNUE_NUM_BUCKETS; ++b) {
+        for (int k = 0; k < NNUE_H2; ++k) {
+            const int16_t* ws = w->w2[b] + static_cast<size_t>(k) * (NNUE_H1 * 2);
+            const int16_t* wo = ws + NNUE_H1;
+            int16_t* wp = w->buckets[b].w2_plus + static_cast<size_t>(k) * NNUE_H1;
+            int16_t* wm = w->buckets[b].w2_minus + static_cast<size_t>(k) * NNUE_H1;
+            for (int j = 0; j < NNUE_H1; ++j) {
+                int32_t sp = static_cast<int32_t>(ws[j]) + static_cast<int32_t>(wo[j]);
+                int32_t sm = static_cast<int32_t>(ws[j]) - static_cast<int32_t>(wo[j]);
+                if (sp < -32000 || sp > 32000 || sm < -32000 || sm > 32000) {
+                    w->hadamard_ready = false;
+                } else {
+                    wp[j] = static_cast<int16_t>(sp);
+                    wm[j] = static_cast<int16_t>(sm);
+                }
             }
         }
     }
@@ -1069,15 +1127,23 @@ double bench_nnue_incremental_ns(const std::string& blob, int iterations) {
     const size_t m = ring.size();
     const uint64_t ep = g_nnue_epoch.load(std::memory_order_relaxed);
     volatile double sink = 0.0;
-    auto t0 = std::chrono::steady_clock::now();
-    for (int i = 0; i < iterations; ++i) {
-        const ExpertState& st = ring[static_cast<size_t>(i) % m];
-        sink += eval_with_weights_incremental(*raw, ep, st, i & 1);
+    const int n_trials = (iterations >= 50000) ? 5 : 1;
+    const int slice_iters = std::max(1, iterations / n_trials);
+    double best_ns = 1e18;
+    size_t cursor = 0;
+    for (int tr = 0; tr < n_trials; ++tr) {
+        auto t0 = std::chrono::steady_clock::now();
+        for (int i = 0; i < slice_iters; ++i) {
+            const ExpertState& st = ring[cursor % m];
+            sink += eval_with_weights_incremental(*raw, ep, st, static_cast<int>(cursor & 1U));
+            ++cursor;
+        }
+        auto t1 = std::chrono::steady_clock::now();
+        double ns = std::chrono::duration<double, std::nano>(t1 - t0).count() / static_cast<double>(slice_iters);
+        if (ns < best_ns) best_ns = ns;
     }
-    auto t1 = std::chrono::steady_clock::now();
     (void)sink;
-    double ns = std::chrono::duration<double, std::nano>(t1 - t0).count();
-    return ns / static_cast<double>(iterations);
+    return best_ns;
 }
 
 }  // namespace junqi

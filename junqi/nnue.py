@@ -27,9 +27,11 @@ from .state import GameState
 
 NNUE_MAGIC = 0x554E514A  # "JQNU"
 NNUE_VERSION = 1
+NNUE_VERSION_V2 = 2
 NNUE_INPUT_DIM = 1648
 NNUE_H1 = 128
 NNUE_H2 = 32
+NNUE_NUM_BUCKETS = 5
 NNUE_QA = 256
 NNUE_QB = 64
 NNUE_QB_SHIFT = 6
@@ -38,6 +40,7 @@ NNUE_OUT_SCALE = 1.0 / 16384.0  # 1 / (256 * 64)
 NNUE_CLIP_ABS = 80.0
 
 NNUE_CANDIDATE_PATHS: Tuple[str, ...] = (
+    "models/nnue_v5_mb.jnnue",
     "models/nnue_v4_v5co.jnnue",
     "models/nnue_v2.jnnue",
     "models/nnue_v1.jnnue",
@@ -82,6 +85,15 @@ def _hidden_bucket(h: int) -> int:
     if h <= 40:
         return 7
     return 8
+
+
+def _phase_bucket_from_hb(hb: int) -> int:
+    """5 阶段分桶凝聚映射（严格对齐 C++ `phase_bucket_from_hb`）：0->{0}, 1..2->{1}, 3..4->{2}, 5..6->{3}, 7..8->{4}。"""
+    if hb <= 0:
+        return 0
+    if hb >= 7:
+        return 4
+    return (hb + 1) >> 1
 
 
 def _quiet_bucket(q: int) -> int:
@@ -210,7 +222,7 @@ def extract_nnue_features_py(state: GameState, seat: int) -> Tuple[List[int], Li
 
 
 class QuantizedNNUE:
-    """与 C++ `NNUEWeights` 100% 定点逐位等价的 Python 推理器与 `.jnnue` 读写器。"""
+    """与 C++ `NNUEWeights` 100% 定点逐位等价的 Python 推理器与 `.jnnue` (v1 单头 / v2 五分桶) 读写器。"""
 
     def __init__(
         self,
@@ -222,20 +234,49 @@ class QuantizedNNUE:
     ):
         self.w1 = np.ascontiguousarray(w1, dtype=np.int16).reshape(NNUE_INPUT_DIM, NNUE_H1)
         self.b1 = np.ascontiguousarray(b1, dtype=np.int16).reshape(NNUE_H1)
-        self.w2 = np.ascontiguousarray(w2, dtype=np.int16).reshape(NNUE_H2, NNUE_H1 * 2)
-        self.b2 = np.ascontiguousarray(b2, dtype=np.int32).reshape(NNUE_H2)
-        self.w_out = np.ascontiguousarray(w_out, dtype=np.int16).reshape(NNUE_H2)
+        w2_arr = np.ascontiguousarray(w2, dtype=np.int16)
+        b2_arr = np.ascontiguousarray(b2, dtype=np.int32)
+        wo_arr = np.ascontiguousarray(w_out, dtype=np.int16)
+
+        if w2_arr.size == NNUE_H2 * NNUE_H1 * 2:
+            self.num_buckets = 1
+            self.w2_buckets = w2_arr.reshape(1, NNUE_H2, NNUE_H1 * 2)
+            self.b2_buckets = b2_arr.reshape(1, NNUE_H2)
+            self.w_out_buckets = wo_arr.reshape(1, NNUE_H2)
+            self.w2 = self.w2_buckets[0]
+            self.b2 = self.b2_buckets[0]
+            self.w_out = self.w_out_buckets[0]
+        elif w2_arr.size == NNUE_NUM_BUCKETS * NNUE_H2 * NNUE_H1 * 2:
+            self.num_buckets = NNUE_NUM_BUCKETS
+            self.w2_buckets = w2_arr.reshape(NNUE_NUM_BUCKETS, NNUE_H2, NNUE_H1 * 2)
+            self.b2_buckets = b2_arr.reshape(NNUE_NUM_BUCKETS, NNUE_H2)
+            self.w_out_buckets = wo_arr.reshape(NNUE_NUM_BUCKETS, NNUE_H2)
+            self.w2 = self.w2_buckets
+            self.b2 = self.b2_buckets
+            self.w_out = self.w_out_buckets
+        else:
+            raise ValueError(f"不支持的 NNUE w2 形状: {w2_arr.shape}")
 
     def save(self, path: str) -> None:
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-        hdr = struct.pack("<4I", NNUE_MAGIC, NNUE_VERSION, NNUE_INPUT_DIM, (NNUE_H1 << 16) | NNUE_H2)
+        if self.num_buckets == 1:
+            hdr = struct.pack("<4I", NNUE_MAGIC, NNUE_VERSION, NNUE_INPUT_DIM, (NNUE_H1 << 16) | NNUE_H2)
+            w2_b = self.w2_buckets[0].tobytes()
+            b2_b = self.b2_buckets[0].tobytes()
+            wo_b = self.w_out_buckets[0].tobytes()
+        else:
+            h_pack = (NNUE_NUM_BUCKETS << 24) | (NNUE_H1 << 16) | NNUE_H2
+            hdr = struct.pack("<4I", NNUE_MAGIC, NNUE_VERSION_V2, NNUE_INPUT_DIM, h_pack)
+            w2_b = self.w2_buckets.tobytes()
+            b2_b = self.b2_buckets.tobytes()
+            wo_b = self.w_out_buckets.tobytes()
         with open(path, "wb") as f:
             f.write(hdr)
             f.write(self.w1.tobytes())
             f.write(self.b1.tobytes())
-            f.write(self.w2.tobytes())
-            f.write(self.b2.tobytes())
-            f.write(self.w_out.tobytes())
+            f.write(w2_b)
+            f.write(b2_b)
+            f.write(wo_b)
 
     @classmethod
     def load(cls, path: str) -> "QuantizedNNUE":
@@ -244,13 +285,19 @@ class QuantizedNNUE:
             if len(hdr_bytes) != 16:
                 raise ValueError(f"无效 .jnnue 文件头: {path}")
             magic, ver, in_dim, h_pack = struct.unpack("<4I", hdr_bytes)
-            if magic != NNUE_MAGIC or ver != NNUE_VERSION or in_dim != NNUE_INPUT_DIM or h_pack != ((NNUE_H1 << 16) | NNUE_H2):
-                raise ValueError(f".jnnue 头校验失败: {path}")
+            h_pack_v1 = (NNUE_H1 << 16) | NNUE_H2
+            h_pack_v2 = (NNUE_NUM_BUCKETS << 24) | (NNUE_H1 << 16) | NNUE_H2
+            if magic != NNUE_MAGIC or in_dim != NNUE_INPUT_DIM or not (
+                (ver == NNUE_VERSION and h_pack == h_pack_v1)
+                or (ver == NNUE_VERSION_V2 and h_pack == h_pack_v2)
+            ):
+                raise ValueError(f".jnnue 头校验失败: {path} (ver={ver}, h_pack={h_pack:#x})")
+            nb = 1 if ver == NNUE_VERSION else NNUE_NUM_BUCKETS
             w1 = np.frombuffer(f.read(NNUE_INPUT_DIM * NNUE_H1 * 2), dtype=np.int16).copy()
             b1 = np.frombuffer(f.read(NNUE_H1 * 2), dtype=np.int16).copy()
-            w2 = np.frombuffer(f.read(NNUE_H2 * NNUE_H1 * 2 * 2), dtype=np.int16).copy()
-            b2 = np.frombuffer(f.read(NNUE_H2 * 4), dtype=np.int32).copy()
-            w_out = np.frombuffer(f.read(NNUE_H2 * 2), dtype=np.int16).copy()
+            w2 = np.frombuffer(f.read(nb * NNUE_H2 * NNUE_H1 * 2 * 2), dtype=np.int16).copy()
+            b2 = np.frombuffer(f.read(nb * NNUE_H2 * 4), dtype=np.int32).copy()
+            w_out = np.frombuffer(f.read(nb * NNUE_H2 * 2), dtype=np.int16).copy()
         return cls(w1, b1, w2, b2, w_out)
 
     def eval_features(self, feats_us: List[int], feats_them: List[int]) -> float:
@@ -261,20 +308,64 @@ class QuantizedNNUE:
         a1_u = np.clip(acc_u, 0, NNUE_QA).astype(np.int32)
         a1_t = np.clip(acc_t, 0, NNUE_QA).astype(np.int32)
 
-        w2_i32 = self.w2.astype(np.int32)
+        pb = 0
+        if self.num_buckets > 1:
+            for f in feats_us:
+                if 1616 <= f <= 1624:
+                    pb = _phase_bucket_from_hb(f - 1616)
+                    break
+
+        w2_i32 = self.w2_buckets[pb].astype(np.int32)
+        b2_i32 = self.b2_buckets[pb]
+        wo_i32 = self.w_out_buckets[pb].astype(np.int32)
         cat_ut = np.concatenate([a1_u, a1_t], axis=0)
         cat_tu = np.concatenate([a1_t, a1_u], axis=0)
 
-        z_u = np.clip(np.right_shift(self.b2 + w2_i32 @ cat_ut, NNUE_QB_SHIFT), 0, NNUE_QA)
-        z_t = np.clip(np.right_shift(self.b2 + w2_i32 @ cat_tu, NNUE_QB_SHIFT), 0, NNUE_QA)
+        z_u = np.clip(np.right_shift(b2_i32 + w2_i32 @ cat_ut, NNUE_QB_SHIFT), 0, NNUE_QA)
+        z_t = np.clip(np.right_shift(b2_i32 + w2_i32 @ cat_tu, NNUE_QB_SHIFT), 0, NNUE_QA)
 
-        raw_diff = int((self.w_out.astype(np.int32) * (z_u - z_t)).sum())
+        raw_diff = int((wo_i32 * (z_u - z_t)).sum())
         val = float(raw_diff) * NNUE_OUT_SCALE
         if val > NNUE_CLIP_ABS:
             return NNUE_CLIP_ABS
         if val < -NNUE_CLIP_ABS:
             return -NNUE_CLIP_ABS
         return val
+
+    def eval_dense_batch(self, xu_np: np.ndarray, xt_np: np.ndarray) -> np.ndarray:
+        """精确 INT32 批量定点推理（支持 v1 单头与 v2 五分桶，与 C++ 逐位零误差对齐）。"""
+        n = len(xu_np)
+        if n == 0:
+            return np.zeros(0, dtype=np.float32)
+        acc_u = self.b1.astype(np.int32)[None, :] + xu_np.astype(np.int32) @ self.w1.astype(np.int32)
+        acc_t = self.b1.astype(np.int32)[None, :] + xt_np.astype(np.int32) @ self.w1.astype(np.int32)
+        a1_u = np.clip(acc_u, 0, NNUE_QA)
+        a1_t = np.clip(acc_t, 0, NNUE_QA)
+        cat_ut = np.concatenate([a1_u, a1_t], axis=1)
+        cat_tu = np.concatenate([a1_t, a1_u], axis=1)
+
+        if self.num_buckets == 1:
+            w2_t = self.w2_buckets[0].astype(np.int32).T
+            b2_0 = self.b2_buckets[0][None, :]
+            z_u = np.clip(np.right_shift(b2_0 + cat_ut @ w2_t, NNUE_QB_SHIFT), 0, NNUE_QA)
+            z_t = np.clip(np.right_shift(b2_0 + cat_tu @ w2_t, NNUE_QB_SHIFT), 0, NNUE_QA)
+            raw = (z_u - z_t) @ self.w_out_buckets[0].astype(np.int32)
+            return np.clip(raw.astype(np.float64) * NNUE_OUT_SCALE, -NNUE_CLIP_ABS, NNUE_CLIP_ABS).astype(np.float32)
+
+        hb_arr = xu_np[:, 1616:1625].argmax(axis=1)
+        pb_arr = np.clip((hb_arr + 1) >> 1, 0, self.num_buckets - 1)
+        out = np.zeros(n, dtype=np.float32)
+        for b in range(self.num_buckets):
+            m = pb_arr == b
+            if not m.any():
+                continue
+            w2_t = self.w2_buckets[b].astype(np.int32).T
+            b2_b = self.b2_buckets[b][None, :]
+            z_u = np.clip(np.right_shift(b2_b + cat_ut[m] @ w2_t, NNUE_QB_SHIFT), 0, NNUE_QA)
+            z_t = np.clip(np.right_shift(b2_b + cat_tu[m] @ w2_t, NNUE_QB_SHIFT), 0, NNUE_QA)
+            raw = (z_u - z_t) @ self.w_out_buckets[b].astype(np.int32)
+            out[m] = np.clip(raw.astype(np.float64) * NNUE_OUT_SCALE, -NNUE_CLIP_ABS, NNUE_CLIP_ABS).astype(np.float32)
+        return out
 
     def evaluate(self, state: GameState, seat: int) -> float:
         if seat not in (0, 1) or state.seat_color.get(seat) is None:
@@ -542,13 +633,22 @@ class _FloorSTE(torch.autograd.Function):
 
 
 class TorchDualPerspectiveNNUE(nn.Module):
-    """带直通量化感知（QAT-STE）的双视角反对称 PyTorch NNUE 训练模型。"""
+    """带直通量化感知（QAT-STE）的双视角反对称 PyTorch NNUE 训练模型（支持 v1 单头与 v2 五阶段分桶共享+残差头）。"""
 
-    def __init__(self, input_dim: int = NNUE_INPUT_DIM, h1: int = NNUE_H1, h2: int = NNUE_H2):
+    def __init__(
+        self,
+        input_dim: int = NNUE_INPUT_DIM,
+        h1: int = NNUE_H1,
+        h2: int = NNUE_H2,
+        num_buckets: int = 1,
+    ):
         super().__init__()
+        if num_buckets not in (1, NNUE_NUM_BUCKETS):
+            raise ValueError(f"num_buckets 仅支持 1 或 {NNUE_NUM_BUCKETS}，收到: {num_buckets}")
         self.input_dim = input_dim
         self.h1 = h1
         self.h2 = h2
+        self.num_buckets = int(num_buckets)
 
         self.w1 = nn.Parameter(torch.empty(input_dim, h1))
         self.b1 = nn.Parameter(torch.zeros(h1))
@@ -562,6 +662,25 @@ class TorchDualPerspectiveNNUE(nn.Module):
         self.w2.data.mul_(0.35)
         nn.init.normal_(self.w_out, mean=0.0, std=1.5)
 
+        if self.num_buckets > 1:
+            self.w2_delta = nn.Parameter(torch.empty(self.num_buckets, h2, h1 * 2))
+            self.b2_delta = nn.Parameter(torch.zeros(self.num_buckets, h2))
+            self.w_out_delta = nn.Parameter(torch.zeros(self.num_buckets, h2))
+            nn.init.normal_(self.w2_delta, mean=0.0, std=0.012)
+        else:
+            self.register_parameter("w2_delta", None)
+            self.register_parameter("b2_delta", None)
+            self.register_parameter("w_out_delta", None)
+
+    def _effective_heads(self) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        if self.num_buckets == 1:
+            return self.w2.unsqueeze(0), self.b2.unsqueeze(0), self.w_out.unsqueeze(0)
+        return (
+            self.w2.unsqueeze(0) + self.w2_delta,
+            self.b2.unsqueeze(0) + self.b2_delta,
+            self.w_out.unsqueeze(0) + self.w_out_delta,
+        )
+
     def forward(
         self,
         x_us: torch.Tensor,
@@ -569,24 +688,38 @@ class TorchDualPerspectiveNNUE(nn.Module):
         qat: bool = True,
         dropout_p: float = 0.0,
     ) -> torch.Tensor:
+        w2_eff, b2_eff, wo_eff = self._effective_heads()
         if qat:
             w1_q = _RoundSTE.apply(self.w1.clamp(-255.0 / NNUE_QA, 255.0 / NNUE_QA) * NNUE_QA) / NNUE_QA
             b1_q = _RoundSTE.apply(self.b1.clamp(-255.0 / NNUE_QA, 255.0 / NNUE_QA) * NNUE_QA) / NNUE_QA
-            w2_q = _RoundSTE.apply(self.w2.clamp(-511.0 / NNUE_QB, 511.0 / NNUE_QB) * NNUE_QB) / NNUE_QB
-            b2_q = _RoundSTE.apply(self.b2.clamp(-8.0, 8.0) * (NNUE_QA * NNUE_QB)) / (NNUE_QA * NNUE_QB)
-            wo_q = _RoundSTE.apply(self.w_out.clamp(-250.0, 250.0) * NNUE_QO) / NNUE_QO
+            w2_q = _RoundSTE.apply(w2_eff.clamp(-511.0 / NNUE_QB, 511.0 / NNUE_QB) * NNUE_QB) / NNUE_QB
+            b2_q = _RoundSTE.apply(b2_eff.clamp(-8.0, 8.0) * (NNUE_QA * NNUE_QB)) / (NNUE_QA * NNUE_QB)
+            wo_q = _RoundSTE.apply(wo_eff.clamp(-250.0, 250.0) * NNUE_QO) / NNUE_QO
         else:
-            w1_q, b1_q, w2_q, b2_q, wo_q = self.w1, self.b1, self.w2, self.b2, self.w_out
+            w1_q, b1_q, w2_q, b2_q, wo_q = self.w1, self.b1, w2_eff, b2_eff, wo_eff
 
         a1_u = (F.linear(x_us, w1_q.t(), b1_q)).clamp(0.0, 1.0)
         a1_t = (F.linear(x_them, w1_q.t(), b1_q)).clamp(0.0, 1.0)
         if self.training and dropout_p > 0.0:
-            # 使用相同对称掩码或独立丢弃防神经元共适应（eval 时恒为 0）
+            # 训练态独立丢弃强力抑制 w_self / w_opp 共适应过拟合（eval 与 INT16 导出时恒关闭，严格保持零和反对称）
             a1_u = F.dropout(a1_u, p=dropout_p, training=True)
             a1_t = F.dropout(a1_t, p=dropout_p, training=True)
 
-        h2_u = F.linear(torch.cat([a1_u, a1_t], dim=-1), w2_q, b2_q)
-        h2_t = F.linear(torch.cat([a1_t, a1_u], dim=-1), w2_q, b2_q)
+        if self.num_buckets == 1:
+            h2_u = F.linear(torch.cat([a1_u, a1_t], dim=-1), w2_q[0], b2_q[0])
+            h2_t = F.linear(torch.cat([a1_t, a1_u], dim=-1), w2_q[0], b2_q[0])
+            wo_sel = wo_q[0]
+        else:
+            hb_idx = x_us[:, 1616:1625].argmax(dim=-1)
+            pb_idx = torch.clamp((hb_idx + 1) >> 1, 0, self.num_buckets - 1)
+            w2_b = w2_q[pb_idx]   # [B, H2, 2*H1]
+            b2_b = b2_q[pb_idx]   # [B, H2]
+            wo_sel = wo_q[pb_idx]  # [B, H2]
+            cat_ut = torch.cat([a1_u, a1_t], dim=-1).unsqueeze(-1)
+            cat_tu = torch.cat([a1_t, a1_u], dim=-1).unsqueeze(-1)
+            h2_u = torch.bmm(w2_b, cat_ut).squeeze(-1) + b2_b
+            h2_t = torch.bmm(w2_b, cat_tu).squeeze(-1) + b2_b
+
         if qat:
             # 模拟 C++ `(b2 + dot) >> 6` 整数右移截断语义
             z_u = (_FloorSTE.apply(h2_u * NNUE_QA) / NNUE_QA).clamp(0.0, 1.0)
@@ -595,14 +728,47 @@ class TorchDualPerspectiveNNUE(nn.Module):
             z_u = h2_u.clamp(0.0, 1.0)
             z_t = h2_t.clamp(0.0, 1.0)
 
-        delta = torch.matmul(z_u - z_t, wo_q)
+        if self.num_buckets == 1:
+            delta = torch.matmul(z_u - z_t, wo_sel)
+        else:
+            delta = ((z_u - z_t) * wo_sel).sum(dim=-1)
         return delta.clamp(-NNUE_CLIP_ABS, NNUE_CLIP_ABS)
 
     @torch.no_grad()
+    def load_from_quantized(self, q_net: QuantizedNNUE) -> None:
+        """从已有 `.jnnue` 定点权重无损反量化热启动（v1 单头自动广播至共享主干，v2 五分桶分解为主干均值+各桶残差）。"""
+        self.w1.copy_(torch.from_numpy(q_net.w1.astype(np.float32) / NNUE_QA))
+        self.b1.copy_(torch.from_numpy(q_net.b1.astype(np.float32) / NNUE_QA))
+        w2_f = torch.from_numpy(q_net.w2_buckets.astype(np.float32) / NNUE_QB)
+        b2_f = torch.from_numpy(q_net.b2_buckets.astype(np.float32) / (NNUE_QA * NNUE_QB))
+        wo_f = torch.from_numpy(q_net.w_out_buckets.astype(np.float32) / NNUE_QO)
+        if self.num_buckets == 1 or q_net.num_buckets == 1:
+            self.w2.copy_(w2_f[0])
+            self.b2.copy_(b2_f[0])
+            self.w_out.copy_(wo_f[0])
+            if self.num_buckets > 1 and self.w2_delta is not None:
+                self.w2_delta.zero_()
+                self.b2_delta.zero_()
+                self.w_out_delta.zero_()
+        else:
+            w2_mean = w2_f.mean(dim=0)
+            b2_mean = b2_f.mean(dim=0)
+            wo_mean = wo_f.mean(dim=0)
+            self.w2.copy_(w2_mean)
+            self.b2.copy_(b2_mean)
+            self.w_out.copy_(wo_mean)
+            self.w2_delta.copy_(w2_f - w2_mean.unsqueeze(0))
+            self.b2_delta.copy_(b2_f - b2_mean.unsqueeze(0))
+            self.w_out_delta.copy_(wo_f - wo_mean.unsqueeze(0))
+
+    @torch.no_grad()
     def export_quantized(self) -> QuantizedNNUE:
+        w2_eff, b2_eff, wo_eff = self._effective_heads()
         w1_i16 = torch.round(self.w1.detach().cpu().clamp(-255.0 / NNUE_QA, 255.0 / NNUE_QA) * NNUE_QA).to(torch.int16).numpy()
         b1_i16 = torch.round(self.b1.detach().cpu().clamp(-255.0 / NNUE_QA, 255.0 / NNUE_QA) * NNUE_QA).to(torch.int16).numpy()
-        w2_i16 = torch.round(self.w2.detach().cpu().clamp(-511.0 / NNUE_QB, 511.0 / NNUE_QB) * NNUE_QB).to(torch.int16).numpy()
-        b2_i32 = torch.round(self.b2.detach().cpu().clamp(-8.0, 8.0) * (NNUE_QA * NNUE_QB)).to(torch.int32).numpy()
-        wo_i16 = torch.round(self.w_out.detach().cpu().clamp(-250.0, 250.0) * NNUE_QO).to(torch.int16).numpy()
+        w2_i16 = torch.round(w2_eff.detach().cpu().clamp(-511.0 / NNUE_QB, 511.0 / NNUE_QB) * NNUE_QB).to(torch.int16).numpy()
+        b2_i32 = torch.round(b2_eff.detach().cpu().clamp(-8.0, 8.0) * (NNUE_QA * NNUE_QB)).to(torch.int32).numpy()
+        wo_i16 = torch.round(wo_eff.detach().cpu().clamp(-250.0, 250.0) * NNUE_QO).to(torch.int16).numpy()
+        if self.num_buckets == 1:
+            return QuantizedNNUE(w1_i16, b1_i16, w2_i16[0], b2_i32[0], wo_i16[0])
         return QuantizedNNUE(w1_i16, b1_i16, w2_i16, b2_i32, wo_i16)

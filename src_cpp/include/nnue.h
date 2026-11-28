@@ -21,20 +21,41 @@ namespace junqi {
 constexpr int NNUE_INPUT_DIM = 1648;
 constexpr int NNUE_H1 = 128;
 constexpr int NNUE_H2 = 32;
+constexpr int NNUE_NUM_BUCKETS = 5;
 constexpr int NNUE_QA = 256;
 constexpr int NNUE_QB_SHIFT = 6;   // QB = 64 = 2^6
 constexpr int NNUE_QO_SHIFT = 6;   // QO = 64 = 2^6
 constexpr double NNUE_OUT_SCALE = 1.0 / 16384.0;  // 1 / (QA * QO) = 2^-14（IEEE754 精确幂）
 constexpr double NNUE_CLIP_ABS = 80.0;
 
-struct alignas(32) NNUEWeights {
-    alignas(32) int16_t w1[NNUE_INPUT_DIM * NNUE_H1]{};
-    alignas(32) int16_t b1[NNUE_H1]{};
-    alignas(32) int16_t w2[NNUE_H2 * (NNUE_H1 * 2)]{};
+// 严格基于 hidden_bucket (0..8) 的 5 阶段分桶凝聚映射（纯公共、零和对称、行棋方无关）：
+//   pb=0: hb==0   (h==0，纯明残局)
+//   pb=1: hb=1..2 (1<=h<=5，少暗尾盘)
+//   pb=2: hb=3..4 (6<=h<=16，中残过渡)
+//   pb=3: hb=5..6 (17<=h<=32，中盘争营)
+//   pb=4: hb=7..8 (h>=33，开局拓荒)
+inline int phase_bucket_from_hb(int hb) noexcept {
+    if (hb <= 0) return 0;
+    if (hb >= 7) return 4;
+    return (hb + 1) >> 1;
+}
+
+// 单桶紧凑 L1D Cache 驻留热区（16.6 KB < 32 KB L1D，插入 64B 偏移垫片彻底消除 wp/wm 4KB 同组相联冲突！）
+struct alignas(64) NNUEBucketHot {
     alignas(32) int16_t w2_plus[NNUE_H2 * NNUE_H1]{};
+    alignas(32) int16_t l1d_anti_alias_pad[32]{};
     alignas(32) int16_t w2_minus[NNUE_H2 * NNUE_H1]{};
     alignas(32) int32_t b2[NNUE_H2]{};
     alignas(32) int16_t w_out[NNUE_H2]{};
+};
+
+struct alignas(64) NNUEWeights {
+    alignas(64) int16_t w1[NNUE_INPUT_DIM * NNUE_H1]{};
+    alignas(64) int16_t b1[NNUE_H1]{};
+    alignas(64) NNUEBucketHot buckets[NNUE_NUM_BUCKETS]{};
+    // 标量回退路径冷数据置于末尾，绝不污染 L1/L2 热区缓存行
+    alignas(32) int16_t w2[NNUE_NUM_BUCKETS][NNUE_H2 * (NNUE_H1 * 2)]{};
+    int num_buckets{1};
     bool hadamard_ready{false};
     bool loaded{false};
 };

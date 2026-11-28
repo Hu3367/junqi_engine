@@ -41,6 +41,8 @@ if str(ROOT) not in sys.path:
 from junqi.net import JunqiNet
 from junqi.nnue import (
     DEFAULT_NNUE_PATH,
+    NNUE_NUM_BUCKETS,
+    QuantizedNNUE,
     TorchDualPerspectiveNNUE,
     eval_expert_from_62ch_batch,
     extract_nnue_dense_from_62ch,
@@ -168,22 +170,29 @@ def _eval_split_metrics(
 
 
 def train_nnue_pipeline(
-    out_path: str = DEFAULT_NNUE_PATH,
-    v4_teacher_path: str = "models/v4_0_62ch_rail_attn.pt",
-    report_path: str = "reports/nnue_v1_train_eval.json",
+    out_path: str = "models/nnue_v5_mb.jnnue",
+    v4_teacher_path: str = "models/v5_1_62ch_rl.pt",
+    report_path: str = "reports/nnue_v5_mb_train.json",
     *,
+    warmstart_nnue_path: str | None = "models/nnue_v4_v5co.jnnue",
+    num_buckets: int = NNUE_NUM_BUCKETS,
     extra_teacher_npzs: List[str] | None = None,
-    epochs: int = 18,
+    epochs: int = 16,
     batch_size: int = 512,
-    lr: float = 2.5e-3,
+    lr: float = 8.0e-4,
+    dropout_p: float = 0.15,
     p1_sample_limit: int = 28000,
     val_scale: float = 150.0,
-    seed: int = 2026,
+    seed: int = 202658,
     device: str | None = None,
 ) -> Dict[str, Any]:
-    protected_nnue = {os.path.abspath("models/nnue_v1.jnnue")}
+    protected_nnue = {
+        os.path.abspath("models/nnue_v1.jnnue"),
+        os.path.abspath("models/nnue_v2.jnnue"),
+        os.path.abspath("models/nnue_v4_v5co.jnnue"),
+    }
     if os.path.abspath(out_path) in protected_nnue:
-        raise ValueError(f"硬约束拦截：禁止覆盖受保护 NNUE 权重 {out_path}！")
+        raise ValueError(f"硬约束拦截：禁止覆盖受保护或历史基线 NNUE 权重 {out_path}！")
     t0 = time.perf_counter()
     if device is None:
         device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -191,9 +200,17 @@ def train_nnue_pipeline(
     np.random.seed(seed)
     rng = np.random.RandomState(seed)
 
-    v4_path = v4_teacher_path if os.path.isfile(v4_teacher_path) else "models/v3_2_62ch_breakout_best.pt"
+    v4_path = v4_teacher_path
+    if not os.path.isfile(v4_path):
+        for fb in ("models/v5_1_62ch_rl.pt", "models/v4_0_62ch_rail_attn.pt", "models/v3_2_62ch_breakout_best.pt"):
+            if os.path.isfile(fb):
+                v4_path = fb
+                break
     v4_net = JunqiNet.load_from_file(v4_path, device=device)
-    print(f"[NNUE-Train] 加载深度价值教师: {v4_path} (attn_blocks={v4_net.attn_blocks})", flush=True)
+    print(
+        f"[NNUE-Train] 加载深度价值教师: {v4_path} (attn_blocks={v4_net.attn_blocks}, num_buckets={num_buckets})",
+        flush=True,
+    )
 
     # ---------------- 1. 组装严格零泄漏训练集 ----------------
     states_parts: List[np.ndarray] = []
@@ -203,10 +220,13 @@ def train_nnue_pipeline(
     search_s_parts: List[np.ndarray] = []
 
     teacher_sources = [
+        "datasets/p2_teacher_v6_62ch/train.npz",
         "datasets/p2_teacher_v5_breakout_62ch/train.npz",
         "datasets/p2_teacher_v4_micro_62ch/train.npz",
         "datasets/p2_teacher_v3_62ch/train.npz",
         "datasets/blunder_bank_242g_62ch/train.npz",
+        "datasets/blunder_bank_w3_apk_clock_62ch/train.npz",
+        "datasets/blunder_bank_w2_62ch/train.npz",
     ]
     if extra_teacher_npzs:
         for epz in extra_teacher_npzs:
@@ -262,10 +282,20 @@ def train_nnue_pipeline(
     tr_qdamp = _compute_quiet_damp(tr_states)
     tr_v4 = _batch_v4_values(v4_net, tr_states, device=device)
 
-    # 过滤一步悬子大跳变（|S_deep - E_expert| <= 85），并剥离根节点固定先手权常数偏置（Turn-Invariant 对齐）
+    # 按 5 个阶段桶分别剥离根节点先手权常数偏置（消除开局翻棋先手与残局明子先手的跨阶段偏置混叠）
     tr_has_s = tr_has_s_raw & (np.abs(tr_search_s - tr_exp) <= 85.0)
     tempo_offset = float(np.median(tr_search_s[tr_has_s] - tr_exp[tr_has_s])) if tr_has_s.any() else 0.0
-    print(f"[NNUE-Train] 剥离根节点恒定先手权偏置 tempo_offset = {tempo_offset:+.2f} 分（保持叶估值严格 Turn-Invariant）", flush=True)
+    tr_hb_all = tr_xu[:, 1616:1625].argmax(axis=1)
+    tr_pb_all = np.clip((tr_hb_all + 1) >> 1, 0, NNUE_NUM_BUCKETS - 1)
+    pb_tempo_offsets = np.full(NNUE_NUM_BUCKETS, tempo_offset, dtype=np.float32)
+    for pb in range(NNUE_NUM_BUCKETS):
+        m_pb_s = tr_has_s & (tr_pb_all == pb)
+        if m_pb_s.sum() >= 100:
+            pb_tempo_offsets[pb] = float(np.median(tr_search_s[m_pb_s] - tr_exp[m_pb_s]))
+    print(
+        f"[NNUE-Train] 剥离根节点先手权偏置 global={tempo_offset:+.2f} (各桶诊断均值={np.round(pb_tempo_offsets, 2).tolist()})",
+        flush=True,
+    )
     tr_search_s = (tr_search_s - tempo_offset).astype(np.float32)
 
     v4_tempo = float(np.median(tr_v4))
@@ -298,25 +328,52 @@ def train_nnue_pipeline(
         }
 
     va_t = _prep_eval_set("datasets/p2_teacher_v5_breakout_62ch/val.npz", is_teacher_npz=True)
+    va_t_v6 = (
+        _prep_eval_set("datasets/p2_teacher_v6_62ch/val.npz", is_teacher_npz=True)
+        if os.path.isfile("datasets/p2_teacher_v6_62ch/val.npz")
+        else None
+    )
     va_p1 = _prep_eval_set("datasets/p1_v6_62ch/val.npz", is_teacher_npz=False)
     te_p1 = _prep_eval_set("datasets/p1_v6_62ch/test.npz", is_teacher_npz=False)
     del v4_net
     if device.startswith("cuda"):
         torch.cuda.empty_cache()
 
-    # ---------------- 3. QAT-STE 训练循环 ----------------
-    model = TorchDualPerspectiveNNUE().to(device)
-    with torch.no_grad():
-        model.w_out.mul_(0.05)
+    # ---------------- 3. QAT-STE 训练循环（v4_v5co 热启动 + 五分桶相位特化 + 固定分阶段温度 + 验证集幅度校准） ----------------
+    model = TorchDualPerspectiveNNUE(num_buckets=num_buckets).to(device)
+    did_warmstart = bool(warmstart_nnue_path and os.path.isfile(warmstart_nnue_path))
+    if did_warmstart:
+        q_ws = QuantizedNNUE.load(warmstart_nnue_path)  # type: ignore[arg-type]
+        model.load_from_quantized(q_ws)
+        print(f"[NNUE-Train] 已从现役基线无损反量化热启动: {warmstart_nnue_path} (src_buckets={q_ws.num_buckets})", flush=True)
+    else:
+        with torch.no_grad():
+            model.w_out.mul_(0.05)
 
-    opt = torch.optim.AdamW(
-        [
-            {"params": [model.w1], "lr": lr, "weight_decay": 4e-3},
-            {"params": [model.b1, model.w2, model.b2, model.w_out], "lr": lr, "weight_decay": 5e-4},
-        ]
-    )
-    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(1, epochs), eta_min=lr * 0.08)
+    # 固定分阶段 WDL 校准温度（吸收中盘 V_RL 锐度与百元搜索分的天然比例差，严防温度漂移拉爆中盘 delta）：
+    # pb0(纯明残局)=150, pb1(少暗尾盘)=125, pb2(中残过渡)=88, pb3(中盘争营)=92, pb4(开局)=110
+    pb_scales_t = torch.tensor([150.0, 125.0, 88.0, 92.0, 110.0], dtype=torch.float32, device=device)
+
+    head_params = [model.b1, model.w2, model.b2, model.w_out]
+    w1_lr = lr * 0.30 if did_warmstart else lr
+    sh_lr = lr * 0.50 if did_warmstart else lr
+    param_groups = [
+        {"params": [model.w1], "lr": w1_lr, "weight_decay": 4.0e-3},
+        {"params": head_params, "lr": sh_lr, "weight_decay": 5e-4},
+    ]
+    if model.num_buckets > 1 and model.w2_delta is not None:
+        param_groups.append(
+            {
+                "params": [model.w2_delta, model.b2_delta, model.w_out_delta],
+                "lr": lr,
+                "weight_decay": 2.0e-3,
+            }
+        )
+    opt = torch.optim.AdamW(param_groups)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(1, epochs), eta_min=lr * 0.05)
     perms_gpu = [torch.from_numpy(p).long().to(device) for p in _build_klein_perm_tables()]
+    ema_sd = {k: v.detach().clone() for k, v in model.state_dict().items()}
+    ema_decay = 0.996
 
     @torch.no_grad()
     def _predict_deltas(xu_np: np.ndarray, xt_np: np.ndarray) -> np.ndarray:
@@ -342,6 +399,46 @@ def train_nnue_pipeline(
         f"WDL_MAE={init_va_p1['wdl_mae_base']:.4f}",
         flush=True,
     )
+
+    def _compute_val_sel_score(d_vt: np.ndarray, d_vt6: np.ndarray | None, d_vp1: np.ndarray) -> Tuple[float, Dict[str, float], Dict[str, float] | None, Dict[str, float]]:
+        m_vt = _eval_split_metrics(
+            va_t["exp"], d_vt, va_t["qd"],
+            has_val=va_t["hv"], val_z=va_t["vz"], has_search=va_t["hs"], search_sc=va_t["tb"], scale=val_scale,
+        )
+        m_vt6 = (
+            _eval_split_metrics(
+                va_t_v6["exp"], d_vt6, va_t_v6["qd"],
+                has_val=va_t_v6["hv"], val_z=va_t_v6["vz"], has_search=va_t_v6["hs"], search_sc=va_t_v6["tb"], scale=val_scale,
+            )
+            if (va_t_v6 is not None and d_vt6 is not None)
+            else None
+        )
+        m_vp1 = _eval_split_metrics(
+            va_p1["exp"], d_vp1, va_p1["qd"],
+            has_val=va_p1["hv"], val_z=va_p1["vz"], has_search=va_p1["hs"], search_sc=va_p1["tb"], scale=val_scale,
+        )
+        m_vt_40 = _eval_split_metrics(
+            va_t["exp"], d_vt, va_t["qd"],
+            has_val=va_t["hv"], val_z=va_t["vz"], has_search=va_t["hs"], search_sc=va_t["tb"],
+            scale=val_scale, blend=0.40,
+        )
+        mae_gain_100 = m_vt["search_mae_base"] - m_vt["search_mae_nnue"]
+        mae_gain_040 = m_vt_40["search_mae_base"] - m_vt_40["search_mae_nnue"]
+        if m_vt6 is not None and d_vt6 is not None:
+            m_vt6_40 = _eval_split_metrics(
+                va_t_v6["exp"], d_vt6, va_t_v6["qd"],
+                has_val=va_t_v6["hv"], val_z=va_t_v6["vz"], has_search=va_t_v6["hs"], search_sc=va_t_v6["tb"],
+                scale=val_scale, blend=0.40,
+            )
+            mae_gain_100 = 0.5 * mae_gain_100 + 0.5 * (m_vt6["search_mae_base"] - m_vt6["search_mae_nnue"])
+            mae_gain_040 = 0.5 * mae_gain_040 + 0.5 * (m_vt6_40["search_mae_base"] - m_vt6_40["search_mae_nnue"])
+        sel = (
+            mae_gain_100 * 1.2
+            + mae_gain_040 * 1.2
+            + (m_vp1["decisive_auc_nnue"] - m_vp1["decisive_auc_base"]) * 220.0
+            + (m_vp1["wdl_mae_base"] - m_vp1["wdl_mae_nnue"]) * 120.0
+        )
+        return sel, m_vt, m_vt6, m_vp1
 
     best_metric = -1e9
     best_sd = {k: v.detach().clone() for k, v in model.state_dict().items()}
@@ -372,58 +469,68 @@ def train_nnue_pipeline(
             xu_aug = xu_b[:, perm]
             xt_aug = xt_b[:, perm]
 
-            delta = model(xu_aug, xt_aug, qat=True, dropout_p=0.20)
+            delta = model(xu_aug, xt_aug, qat=True, dropout_p=dropout_p)
             tot_pred = exp_b + qd_b * delta
-            u_pred = torch.tanh(tot_pred / val_scale)
+            if model.num_buckets > 1:
+                hb_b = xu_aug[:, 1616:1625].argmax(dim=-1)
+                pb_b = torch.clamp((hb_b + 1) >> 1, 0, model.num_buckets - 1)
+                s_cal_b = pb_scales_t[pb_b]
+            else:
+                s_cal_b = val_scale
+            u_pred = torch.tanh(tot_pred / s_cal_b)
 
             wdl_loss = F.mse_loss(u_pred, tu_b)
             if hs_b.any():
-                # 量纲对齐：SmoothL1(tot_pred, S_deep) / 25.0 与 wdl_loss 同阶，主导同分制深搜前瞻学习
-                s_loss = F.smooth_l1_loss(tot_pred[hs_b], ts_b[hs_b], beta=15.0) / 25.0
+                # 量纲对齐：SmoothL1(tot_pred, S_deep) / 22.0 主导同分制深搜前瞻学习
+                s_loss = F.smooth_l1_loss(tot_pred[hs_b], ts_b[hs_b], beta=15.0) / 22.0
             else:
                 s_loss = wdl_loss.new_tensor(0.0)
 
-            reg_loss = (delta / 35.0).pow(2).mean() * 0.02
-            loss = 1.0 * s_loss + 2.5 * wdl_loss + reg_loss
+            reg_loss = (delta / 35.0).pow(2).mean() * 0.020
+            if model.num_buckets > 1 and model.w2_delta is not None:
+                reg_loss = reg_loss + (
+                    model.w2_delta.pow(2).mean() * 0.010
+                    + (model.w_out_delta / 20.0).pow(2).mean() * 0.010
+                )
+            loss = 1.85 * s_loss + 2.0 * wdl_loss + reg_loss
 
             opt.zero_grad()
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=2.0)
             opt.step()
 
+            with torch.no_grad():
+                for k, v in model.state_dict().items():
+                    ema_sd[k].mul_(ema_decay).add_(v.detach(), alpha=1.0 - ema_decay)
+
             ep_loss += float(loss.item())
             steps += 1
 
         sched.step()
         d_vt = _predict_deltas(va_t["xu"], va_t["xt"])
+        d_vt6 = _predict_deltas(va_t_v6["xu"], va_t_v6["xt"]) if va_t_v6 is not None else None
         d_vp1 = _predict_deltas(va_p1["xu"], va_p1["xt"])
-        m_vt = _eval_split_metrics(
-            va_t["exp"], d_vt, va_t["qd"],
-            has_val=va_t["hv"], val_z=va_t["vz"], has_search=va_t["hs"], search_sc=va_t["tb"], scale=val_scale,
-        )
-        m_vp1 = _eval_split_metrics(
-            va_p1["exp"], d_vp1, va_p1["qd"],
-            has_val=va_p1["hv"], val_z=va_p1["vz"], has_search=va_p1["hs"], search_sc=va_p1["tb"], scale=val_scale,
-        )
+        sel, m_vt, m_vt6, m_vp1 = _compute_val_sel_score(d_vt, d_vt6, d_vp1)
 
-        # 选型分：同时提升深搜前瞻 MAE/相关系数与 p1_val 胜负校准 AUC/MAE
-        sel = (
-            (m_vt["search_mae_base"] - m_vt["search_mae_nnue"]) * 1.5
-            + (m_vp1["decisive_auc_nnue"] - m_vp1["decisive_auc_base"]) * 200.0
-            + (m_vp1["wdl_mae_base"] - m_vp1["wdl_mae_nnue"]) * 100.0
-        )
-        row = {
+        row: Dict[str, Any] = {
             "epoch": ep,
             "loss": round(ep_loss / max(1, steps), 5),
             "teacher_val": m_vt,
             "p1_val": m_vp1,
             "sel_score": round(sel, 3),
         }
+        if m_vt6 is not None:
+            row["teacher_v6_val"] = m_vt6
         history.append(row)
+        v6_str = (
+            f" | V6MAE:{m_vt6['search_mae_base']:.2f}->{m_vt6['search_mae_nnue']:.2f}"
+            if m_vt6 is not None
+            else ""
+        )
         print(
             f"[NNUE-Train] Ep {ep:02d}/{epochs} | loss={row['loss']:.5f} | "
             f"SearchMAE: {m_vt['search_mae_base']:.2f}->{m_vt['search_mae_nnue']:.2f} "
-            f"(Corr {m_vt['search_corr_base']:.4f}->{m_vt['search_corr_nnue']:.4f}) | "
+            f"(Corr {m_vt['search_corr_base']:.4f}->{m_vt['search_corr_nnue']:.4f}){v6_str} | "
             f"p1_val AUC: {m_vp1['decisive_auc_base']:.4f}->{m_vp1['decisive_auc_nnue']:.4f} "
             f"MAE: {m_vp1['wdl_mae_base']:.4f}->{m_vp1['wdl_mae_nnue']:.4f} | sel={sel:+.2f}",
             flush=True,
@@ -433,30 +540,81 @@ def train_nnue_pipeline(
             best_sd = {k: v.detach().clone() for k, v in model.state_dict().items()}
             best_ep = ep
 
-    model.load_state_dict(best_sd)
+    # 严格仅在验证集 (va_t / va_t_v6 / va_p1) 上对比最佳单轮快照与 EMA 平滑快照，择优导出
+    model.load_state_dict(ema_sd)
+    ema_d_vt = _predict_deltas(va_t["xu"], va_t["xt"])
+    ema_d_vt6 = _predict_deltas(va_t_v6["xu"], va_t_v6["xt"]) if va_t_v6 is not None else None
+    ema_d_vp1 = _predict_deltas(va_p1["xu"], va_p1["xt"])
+    ema_sel, _, _, _ = _compute_val_sel_score(ema_d_vt, ema_d_vt6, ema_d_vp1)
+    selected_tag = f"ep_{best_ep}"
+    if ema_sel > best_metric:
+        print(f"[NNUE-Train] 验证集 EMA 平滑权重优于最佳单轮 ({ema_sel:+.3f} > {best_metric:+.3f})，采用 EMA 导出。", flush=True)
+        best_metric = ema_sel
+        selected_tag = f"ema_ep_{epochs}"
+    else:
+        model.load_state_dict(best_sd)
+        print(f"[NNUE-Train] 采用最佳验证集单轮权重 Ep={best_ep} (sel={best_metric:+.3f} >= EMA {ema_sel:+.3f})。", flush=True)
+
+    # 严格仅在验证集 (va_t / va_t_v6 / va_p1) 上对 5 个阶段桶的输出读出层做独立幅度微调校准（严禁触碰 te_p1！）
+    pb_gammas = [1.0] * max(1, model.num_buckets)
+    if model.num_buckets > 1 and model.w_out_delta is not None:
+        raw_d_vt = _predict_deltas(va_t["xu"], va_t["xt"])
+        raw_d_vt6 = _predict_deltas(va_t_v6["xu"], va_t_v6["xt"]) if va_t_v6 is not None else None
+        raw_d_vp1 = _predict_deltas(va_p1["xu"], va_p1["xt"])
+        pb_vt = np.clip((va_t["xu"][:, 1616:1625].argmax(axis=1) + 1) >> 1, 0, model.num_buckets - 1)
+        pb_vt6 = (
+            np.clip((va_t_v6["xu"][:, 1616:1625].argmax(axis=1) + 1) >> 1, 0, model.num_buckets - 1)
+            if va_t_v6 is not None
+            else None
+        )
+        pb_vp1 = np.clip((va_p1["xu"][:, 1616:1625].argmax(axis=1) + 1) >> 1, 0, model.num_buckets - 1)
+
+        cur_vt = raw_d_vt.copy()
+        cur_vt6 = raw_d_vt6.copy() if raw_d_vt6 is not None else None
+        cur_vp1 = raw_d_vp1.copy()
+        for pb in range(model.num_buckets):
+            best_g = 1.0
+            best_g_sc = _compute_val_sel_score(cur_vt, cur_vt6, cur_vp1)[0]
+            for g in np.linspace(0.60, 1.30, 29):
+                cand_vt = cur_vt.copy()
+                cand_vt[pb_vt == pb] = np.clip(raw_d_vt[pb_vt == pb] * g, -80.0, 80.0)
+                cand_vt6 = None
+                if cur_vt6 is not None and raw_d_vt6 is not None and pb_vt6 is not None:
+                    cand_vt6 = cur_vt6.copy()
+                    cand_vt6[pb_vt6 == pb] = np.clip(raw_d_vt6[pb_vt6 == pb] * g, -80.0, 80.0)
+                cand_vp1 = cur_vp1.copy()
+                cand_vp1[pb_vp1 == pb] = np.clip(raw_d_vp1[pb_vp1 == pb] * g, -80.0, 80.0)
+                sc_g = _compute_val_sel_score(cand_vt, cand_vt6, cand_vp1)[0]
+                if sc_g > best_g_sc + 1e-4:
+                    best_g_sc = sc_g
+                    best_g = float(g)
+            pb_gammas[pb] = round(best_g, 3)
+            cur_vt[pb_vt == pb] = np.clip(raw_d_vt[pb_vt == pb] * best_g, -80.0, 80.0)
+            if cur_vt6 is not None and raw_d_vt6 is not None and pb_vt6 is not None:
+                cur_vt6[pb_vt6 == pb] = np.clip(raw_d_vt6[pb_vt6 == pb] * best_g, -80.0, 80.0)
+            cur_vp1[pb_vp1 == pb] = np.clip(raw_d_vp1[pb_vp1 == pb] * best_g, -80.0, 80.0)
+        with torch.no_grad():
+            wo_eff = model.w_out.unsqueeze(0) + model.w_out_delta
+            g_t = torch.tensor(pb_gammas, dtype=wo_eff.dtype, device=wo_eff.device).unsqueeze(-1)
+            wo_cal = wo_eff * g_t
+            wo_mean = wo_cal.mean(dim=0)
+            model.w_out.copy_(wo_mean)
+            model.w_out_delta.copy_(wo_cal - wo_mean.unsqueeze(0))
+        print(f"[NNUE-Train] 验证集五分桶读出幅度校准系数 pb_gammas = {pb_gammas}", flush=True)
+
     q_nnue = model.export_quantized()
     q_nnue.save(out_path)
     load_global_nnue_dual(out_path)
 
     # ---------------- 4. 用真实 INT16 导出模型在冻结 p1_v6_62ch/test 上评测 ----------------
-    # 用 QuantizedNNUE 精确整数矩阵算法验证零量化退化
-    def _quantized_batch_deltas(xu_np: np.ndarray, xt_np: np.ndarray) -> np.ndarray:
-        acc_u = q_nnue.b1.astype(np.int32)[None, :] + xu_np.astype(np.int32) @ q_nnue.w1.astype(np.int32)
-        acc_t = q_nnue.b1.astype(np.int32)[None, :] + xt_np.astype(np.int32) @ q_nnue.w1.astype(np.int32)
-        a1_u = np.clip(acc_u, 0, 256)
-        a1_t = np.clip(acc_t, 0, 256)
-        w2_t = q_nnue.w2.astype(np.int32).T
-        z_u = np.clip(np.right_shift(q_nnue.b2[None, :] + np.concatenate([a1_u, a1_t], axis=1) @ w2_t, 6), 0, 256)
-        z_t = np.clip(np.right_shift(q_nnue.b2[None, :] + np.concatenate([a1_t, a1_u], axis=1) @ w2_t, 6), 0, 256)
-        raw = (z_u - z_t) @ q_nnue.w_out.astype(np.int32)
-        return np.clip(raw.astype(np.float64) / 16384.0, -80.0, 80.0).astype(np.float32)
-
-    q_d_vt = _quantized_batch_deltas(va_t["xu"], va_t["xt"])
-    q_d_test = _quantized_batch_deltas(te_p1["xu"], te_p1["xt"])
+    # 用 QuantizedNNUE.eval_dense_batch 精确整数矩阵算法验证零量化退化
+    q_d_vt = q_nnue.eval_dense_batch(va_t["xu"], va_t["xt"])
+    q_d_vt6 = q_nnue.eval_dense_batch(va_t_v6["xu"], va_t_v6["xt"]) if va_t_v6 is not None else None
+    q_d_test = q_nnue.eval_dense_batch(te_p1["xu"], te_p1["xt"])
 
     blend_sweep: Dict[str, Any] = {}
-    for bw in (0.35, 0.50, 0.70, 1.00):
-        blend_sweep[f"{bw:.2f}"] = {
+    for bw in (0.25, 0.35, 0.40, 0.50, 0.70, 1.00):
+        entry: Dict[str, Any] = {
             "teacher_val": _eval_split_metrics(
                 va_t["exp"], q_d_vt, va_t["qd"],
                 has_val=va_t["hv"], val_z=va_t["vz"], has_search=va_t["hs"], search_sc=va_t["tb"],
@@ -468,19 +626,81 @@ def train_nnue_pipeline(
                 scale=val_scale, blend=bw,
             ),
         }
+        if va_t_v6 is not None and q_d_vt6 is not None:
+            entry["teacher_v6_val"] = _eval_split_metrics(
+                va_t_v6["exp"], q_d_vt6, va_t_v6["qd"],
+                has_val=va_t_v6["hv"], val_z=va_t_v6["vz"], has_search=va_t_v6["hs"], search_sc=va_t_v6["tb"],
+                scale=val_scale, blend=bw,
+            )
+        blend_sweep[f"{bw:.2f}"] = entry
+
+    # 按 5 个阶段桶统计量化深搜 MAE 增益明细
+    bucket_val_breakdown: Dict[str, Any] = {}
+    va_hb = va_t["xu"][:, 1616:1625].argmax(axis=1)
+    va_pb = np.clip((va_hb + 1) >> 1, 0, NNUE_NUM_BUCKETS - 1)
+    for pb in range(NNUE_NUM_BUCKETS):
+        m_pb = (va_pb == pb) & va_t["hs"]
+        if m_pb.any():
+            b_base = float(np.abs(va_t["exp"][m_pb] - va_t["tb"][m_pb]).mean())
+            b_nnue = float(np.abs((va_t["exp"][m_pb] + va_t["qd"][m_pb] * q_d_vt[m_pb]) - va_t["tb"][m_pb]).mean())
+            bucket_val_breakdown[f"pb_{pb}"] = {
+                "count": int(m_pb.sum()),
+                "search_mae_base": round(b_base, 3),
+                "search_mae_nnue": round(b_nnue, 3),
+                "gain": round(b_base - b_nnue, 3),
+            }
 
     final_vt = blend_sweep["1.00"]["teacher_val"]
     final_test = blend_sweep["1.00"]["p1_test"]
+
+    # 同口径横评现役单头基线 nnue_v4_v5co.jnnue（基于同一 Stage-A eval_expert 基线分）
+    prev_v4_comparison: Dict[str, Any] = {}
+    if os.path.isfile("models/nnue_v4_v5co.jnnue"):
+        q_prev = QuantizedNNUE.load("models/nnue_v4_v5co.jnnue")
+        p_d_vt = q_prev.eval_dense_batch(va_t["xu"], va_t["xt"])
+        p_d_vt6 = q_prev.eval_dense_batch(va_t_v6["xu"], va_t_v6["xt"]) if va_t_v6 is not None else None
+        p_d_te = q_prev.eval_dense_batch(te_p1["xu"], te_p1["xt"])
+        for bw in (0.40, 1.00):
+            prev_v4_comparison[f"{bw:.2f}"] = {
+                "teacher_val": _eval_split_metrics(
+                    va_t["exp"], p_d_vt, va_t["qd"],
+                    has_val=va_t["hv"], val_z=va_t["vz"], has_search=va_t["hs"], search_sc=va_t["tb"],
+                    scale=val_scale, blend=bw,
+                ),
+                "teacher_v6_val": (
+                    _eval_split_metrics(
+                        va_t_v6["exp"], p_d_vt6, va_t_v6["qd"],
+                        has_val=va_t_v6["hv"], val_z=va_t_v6["vz"], has_search=va_t_v6["hs"], search_sc=va_t_v6["tb"],
+                        scale=val_scale, blend=bw,
+                    )
+                    if (va_t_v6 is not None and p_d_vt6 is not None)
+                    else None
+                ),
+                "p1_test": _eval_split_metrics(
+                    te_p1["exp"], p_d_te, te_p1["qd"],
+                    has_val=te_p1["hv"], val_z=te_p1["vz"], has_search=te_p1["hs"], search_sc=te_p1["tb"],
+                    scale=val_scale, blend=bw,
+                ),
+            }
+
+    learned_scales = pb_gammas
     summary = {
-        "stage": "P1/P2/P4 Embedded Pure-Public INT16 NNUE Distillation",
+        "stage": "P1/P2/P4 Embedded Multi-Bucket Pure-Public INT16 NNUE v5 Distillation",
         "out_path": out_path,
+        "warmstart_nnue": warmstart_nnue_path if did_warmstart else None,
+        "num_buckets": int(num_buckets),
         "file_bytes": os.path.getsize(out_path),
         "v4_teacher_used": v4_path,
         "train_samples": int(n_tr),
         "selected_epoch": best_ep,
+        "selected_checkpoint": selected_tag,
+        "pb_val_gammas": learned_scales,
         "elapsed_sec": round(time.perf_counter() - t0, 2),
         "quantized_teacher_val": final_vt,
+        "quantized_teacher_v6_val": blend_sweep["1.00"].get("teacher_v6_val"),
         "quantized_p1_test": final_test,
+        "bucket_val_breakdown": bucket_val_breakdown,
+        "prev_nnue_v4_same_baseline": prev_v4_comparison,
         "blend_sweep": blend_sweep,
         "history": history,
     }
@@ -489,26 +709,35 @@ def train_nnue_pipeline(
         json.dump(summary, f, ensure_ascii=False, indent=2)
 
     print(
-        f"\n[NNUE-Train] 完成 (耗时 {summary['elapsed_sec']:.1f}s, Ep={best_ep}, 体积={summary['file_bytes']/1024:.1f} KB) -> {out_path}\n"
+        f"\n[NNUE-Train] 完成 (耗时 {summary['elapsed_sec']:.1f}s, 选型={selected_tag}, 桶数={num_buckets}, 体积={summary['file_bytes']/1024:.1f} KB) -> {out_path}\n"
         f"  量化 INT16 Teacher-Val : SearchMAE {final_vt['search_mae_base']:.2f} -> {final_vt['search_mae_nnue']:.2f} | "
         f"Corr {final_vt['search_corr_base']:.4f} -> {final_vt['search_corr_nnue']:.4f}\n"
         f"  量化 INT16 冻结 p1_test: DecisiveAUC {final_test['decisive_auc_base']:.4f} -> {final_test['decisive_auc_nnue']:.4f} | "
-        f"WDL_MAE {final_test['wdl_mae_base']:.4f} -> {final_test['wdl_mae_nnue']:.4f}",
+        f"WDL_MAE {final_test['wdl_mae_base']:.4f} -> {final_test['wdl_mae_nnue']:.4f}\n"
+        f"  五分桶 MAE 明细: {bucket_val_breakdown}",
         flush=True,
     )
     return summary
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Train quantized C++ embedded NNUE leaf evaluator")
-    ap.add_argument("--out-path", default=DEFAULT_NNUE_PATH)
-    ap.add_argument("--epochs", type=int, default=18)
+    ap = argparse.ArgumentParser(description="Train quantized C++ embedded Multi-Bucket NNUE leaf evaluator")
+    ap.add_argument("--out-path", default="models/nnue_v5_mb.jnnue")
+    ap.add_argument("--warmstart", default="models/nnue_v4_v5co.jnnue")
+    ap.add_argument("--teacher", default="models/v5_1_62ch_rl.pt")
+    ap.add_argument("--report-path", default="reports/nnue_v5_mb_train.json")
+    ap.add_argument("--num-buckets", type=int, default=NNUE_NUM_BUCKETS)
+    ap.add_argument("--epochs", type=int, default=16)
     ap.add_argument("--batch-size", type=int, default=512)
-    ap.add_argument("--lr", type=float, default=2.5e-3)
-    ap.add_argument("--seed", type=int, default=2026)
+    ap.add_argument("--lr", type=float, default=8.0e-4)
+    ap.add_argument("--seed", type=int, default=202658)
     args = ap.parse_args()
     train_nnue_pipeline(
         out_path=args.out_path,
+        warmstart_nnue_path=args.warmstart if args.warmstart else None,
+        v4_teacher_path=args.teacher,
+        report_path=args.report_path,
+        num_buckets=args.num_buckets,
         epochs=args.epochs,
         batch_size=args.batch_size,
         lr=args.lr,

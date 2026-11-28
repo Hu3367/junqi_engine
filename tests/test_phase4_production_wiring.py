@@ -37,7 +37,7 @@ def test_default_v3_model_points_to_v5_1():
 
 
 def test_gui_expert_nnue_wiring_and_missing_file_fallback():
-    assert DEFAULT_NNUE_PATH == "models/nnue_v4_v5co.jnnue"
+    assert DEFAULT_NNUE_PATH == "models/nnue_v5_mb.jnnue"
     w_ok = resolve_gui_expert_weights(EvalWeights())
     assert abs(w_ok.nnue_weight - 0.40) < 1e-9
 
