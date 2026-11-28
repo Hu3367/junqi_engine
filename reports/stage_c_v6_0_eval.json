@@ -1,0 +1,517 @@
+{
+  "stage": "V6-Roadmap Stage C (74ch Explicit Tactical Planes + Active Disagreement DPO Evaluation)",
+  "candidate": "models/v6_0_distill.pt",
+  "baseline_v5_1": "models/v5_1_62ch_rl.pt",
+  "default_nnue": "models/nnue_v5_mb.jnnue",
+  "device": "cuda",
+  "scale1_p1_test_value": {
+    "v4_2": {
+      "n": 9381,
+      "mae": 0.49859359860420227,
+      "auc": 0.797288830183567,
+      "class_acc": 0.5300074618910564,
+      "balanced_acc": 0.4568128894630899,
+      "per_class_recall": {
+        "0": 0.352,
+        "1": 0.6837,
+        "2": 0.3348
+      },
+      "pred_counts": {
+        "Win": 1782,
+        "Draw": 5938,
+        "Loss": 1661
+      },
+      "true_counts": {
+        "Win": 2128,
+        "Draw": 5144,
+        "Loss": 2109
+      },
+      "max_pred_prop": 0.633,
+      "collapse_warning": false,
+      "resign": {
+        "fired": 1,
+        "correct": 0,
+        "wrong": 1,
+        "precision": 0.0,
+        "cut_share": 0.0001,
+        "threshold": -0.95
+      },
+      "in_channels": 62,
+      "accepted": true,
+      "accept_detail": "平衡acc=0.457 (线 0.45)，MAE=0.499 (线 0.55)，AUC=0.797 (线 0.7)，塌缩=False"
+    },
+    "v5_0": {
+      "n": 9381,
+      "mae": 0.5018749833106995,
+      "auc": 0.7849985917852954,
+      "class_acc": 0.5262765163628611,
+      "balanced_acc": 0.4723096235537915,
+      "per_class_recall": {
+        "0": 0.3985,
+        "1": 0.6396,
+        "2": 0.3789
+      },
+      "pred_counts": {
+        "Win": 2052,
+        "Draw": 5444,
+        "Loss": 1885
+      },
+      "true_counts": {
+        "Win": 2128,
+        "Draw": 5144,
+        "Loss": 2109
+      },
+      "max_pred_prop": 0.5803,
+      "collapse_warning": false,
+      "resign": {
+        "fired": 0,
+        "correct": 0,
+        "wrong": 0,
+        "precision": null,
+        "cut_share": 0.0,
+        "threshold": -0.95
+      },
+      "in_channels": 62,
+      "accepted": true,
+      "accept_detail": "平衡acc=0.472 (线 0.45)，MAE=0.502 (线 0.55)，AUC=0.785 (线 0.7)，塌缩=False"
+    },
+    "v5_1": {
+      "n": 9381,
+      "mae": 0.49607208371162415,
+      "auc": 0.7924206854262256,
+      "class_acc": 0.5310734463276836,
+      "balanced_acc": 0.4819200566110609,
+      "per_class_recall": {
+        "0": 0.4051,
+        "1": 0.6343,
+        "2": 0.4064
+      },
+      "pred_counts": {
+        "Win": 2010,
+        "Draw": 5309,
+        "Loss": 2062
+      },
+      "true_counts": {
+        "Win": 2128,
+        "Draw": 5144,
+        "Loss": 2109
+      },
+      "max_pred_prop": 0.5659,
+      "collapse_warning": false,
+      "resign": {
+        "fired": 0,
+        "correct": 0,
+        "wrong": 0,
+        "precision": null,
+        "cut_share": 0.0,
+        "threshold": -0.95
+      },
+      "in_channels": 62,
+      "accepted": true,
+      "accept_detail": "平衡acc=0.482 (线 0.45)，MAE=0.496 (线 0.55)，AUC=0.792 (线 0.7)，塌缩=False"
+    },
+    "v6_0": {
+      "n": 9381,
+      "mae": 0.5032035708427429,
+      "auc": 0.7978211442546622,
+      "class_acc": 0.5092207653768255,
+      "balanced_acc": 0.49237875049244456,
+      "per_class_recall": {
+        "0": 0.4483,
+        "1": 0.5447,
+        "2": 0.4841
+      },
+      "pred_counts": {
+        "Win": 2395,
+        "Draw": 4505,
+        "Loss": 2481
+      },
+      "true_counts": {
+        "Win": 2128,
+        "Draw": 5144,
+        "Loss": 2109
+      },
+      "max_pred_prop": 0.4802,
+      "collapse_warning": false,
+      "resign": {
+        "fired": 0,
+        "correct": 0,
+        "wrong": 0,
+        "precision": null,
+        "cut_share": 0.0,
+        "threshold": -0.95
+      },
+      "in_channels": 74,
+      "accepted": true,
+      "accept_detail": "平衡acc=0.492 (线 0.45)，MAE=0.503 (线 0.55)，AUC=0.798 (线 0.7)，塌缩=False"
+    }
+  },
+  "scale2_jbs": {
+    "jbs_l1_36": {
+      "v5_1_bare": {
+        "score_100": 70.28,
+        "top1_rate": 0.6111,
+        "blunder_rate": 0.2222,
+        "mean_ev_regret": 19.39,
+        "dimensions": {
+          "outstrike_capture": 50.0,
+          "bomb_discipline": 53.33,
+          "commander_evasion": 60.83,
+          "sapper_endgame": 85.83,
+          "camp_pivot_opening": 77.5,
+          "anti_loop_conversion": 94.17
+        }
+      },
+      "v6_0_bare": {
+        "score_100": 73.61,
+        "top1_rate": 0.6389,
+        "blunder_rate": 0.1667,
+        "mean_ev_regret": 17.64,
+        "dimensions": {
+          "outstrike_capture": 50.0,
+          "bomb_discipline": 64.17,
+          "commander_evasion": 71.67,
+          "sapper_endgame": 78.33,
+          "camp_pivot_opening": 77.5,
+          "anti_loop_conversion": 100.0
+        }
+      },
+      "v5_1_gumbel48": {
+        "score_100": 78.47,
+        "top1_rate": 0.6944,
+        "blunder_rate": 0.1667,
+        "mean_ev_regret": 12.94,
+        "dimensions": {
+          "outstrike_capture": 60.83,
+          "bomb_discipline": 100.0,
+          "commander_evasion": 77.5,
+          "sapper_endgame": 77.5,
+          "camp_pivot_opening": 60.83,
+          "anti_loop_conversion": 94.17
+        }
+      },
+      "v6_0_gumbel48": {
+        "score_100": 78.61,
+        "top1_rate": 0.6944,
+        "blunder_rate": 0.1389,
+        "mean_ev_regret": 11.55,
+        "dimensions": {
+          "outstrike_capture": 66.67,
+          "bomb_discipline": 86.67,
+          "commander_evasion": 83.33,
+          "sapper_endgame": 85.83,
+          "camp_pivot_opening": 55.0,
+          "anti_loop_conversion": 94.17
+        }
+      },
+      "p4_hybrid_v5_1": {
+        "score_100": 100.0,
+        "top1_rate": 1.0,
+        "blunder_rate": 0.0,
+        "mean_ev_regret": 0.0,
+        "dimensions": {
+          "outstrike_capture": 100.0,
+          "bomb_discipline": 100.0,
+          "commander_evasion": 100.0,
+          "sapper_endgame": 100.0,
+          "camp_pivot_opening": 100.0,
+          "anti_loop_conversion": 100.0
+        }
+      },
+      "p4_hybrid_v6_0": {
+        "score_100": 99.03,
+        "top1_rate": 0.9722,
+        "blunder_rate": 0.0,
+        "mean_ev_regret": 0.21,
+        "dimensions": {
+          "outstrike_capture": 100.0,
+          "bomb_discipline": 100.0,
+          "commander_evasion": 94.17,
+          "sapper_endgame": 100.0,
+          "camp_pivot_opening": 100.0,
+          "anti_loop_conversion": 100.0
+        }
+      }
+    },
+    "jbs_v2_hard_90": {
+      "v5_1_bare": {
+        "score_100": 63.83,
+        "top1_rate": 0.4889,
+        "blunder_rate": 0.1,
+        "mean_ev_regret": 33.29,
+        "dimensions": {
+          "multi_step_sacrifice": 38.33,
+          "imperfect_info_risk_flip": 80.5,
+          "clock_and_repetition_edge": 72.67
+        }
+      },
+      "v6_0_bare": {
+        "score_100": 65.39,
+        "top1_rate": 0.5111,
+        "blunder_rate": 0.0778,
+        "mean_ev_regret": 28.14,
+        "dimensions": {
+          "multi_step_sacrifice": 37.67,
+          "imperfect_info_risk_flip": 80.0,
+          "clock_and_repetition_edge": 78.5
+        }
+      },
+      "v5_1_gumbel48": {
+        "score_100": 69.17,
+        "top1_rate": 0.5667,
+        "blunder_rate": 0.0667,
+        "mean_ev_regret": 25.61,
+        "dimensions": {
+          "multi_step_sacrifice": 51.5,
+          "imperfect_info_risk_flip": 82.0,
+          "clock_and_repetition_edge": 74.0
+        }
+      },
+      "v6_0_gumbel48": {
+        "score_100": 71.83,
+        "top1_rate": 0.5889,
+        "blunder_rate": 0.0667,
+        "mean_ev_regret": 23.46,
+        "dimensions": {
+          "multi_step_sacrifice": 46.83,
+          "imperfect_info_risk_flip": 86.67,
+          "clock_and_repetition_edge": 82.0
+        }
+      },
+      "p4_hybrid_v5_1": {
+        "score_100": 84.67,
+        "top1_rate": 0.7,
+        "blunder_rate": 0.0,
+        "mean_ev_regret": 0.0,
+        "dimensions": {
+          "multi_step_sacrifice": 85.5,
+          "imperfect_info_risk_flip": 82.0,
+          "clock_and_repetition_edge": 86.5
+        }
+      },
+      "p4_hybrid_v6_0": {
+        "score_100": 84.5,
+        "top1_rate": 0.7,
+        "blunder_rate": 0.0,
+        "mean_ev_regret": 0.0,
+        "dimensions": {
+          "multi_step_sacrifice": 85.0,
+          "imperfect_info_risk_flip": 82.0,
+          "clock_and_repetition_edge": 86.5
+        }
+      }
+    }
+  },
+  "scale3_jbs_l2_64g": {
+    "agent_a": "p4_hybrid(v6_0_distill.pt,260ms)",
+    "agent_b": "expert2",
+    "spec_a": "p4_hybrid",
+    "spec_b": "expert2",
+    "total_games": 64,
+    "boards_per_track": 8,
+    "elapsed_sec": 388.52,
+    "wins_a": 18,
+    "draws": 39,
+    "losses_a": 7,
+    "score_rate_a": 0.5859,
+    "decisive_win_rate_a": 0.72,
+    "elo_diff_a": 60.3,
+    "wilson_95_ci": [
+      0.4638,
+      0.6984
+    ],
+    "paired_z": {
+      "n": 32,
+      "mean": 1.171875,
+      "sd": 0.32650087684513984,
+      "se": 0.057717746020138044,
+      "z": 2.977853638637099,
+      "p_two_sided": 0.002902745626971225
+    },
+    "paired_delta": {
+      "n": 32,
+      "mean": 78.16659475313563,
+      "sd": 166.83074314413275,
+      "se": 29.491787446901846,
+      "t": 2.650452940292947,
+      "p_two_sided": 0.008038392489292768,
+      "pos": 19,
+      "neg": 7,
+      "sign_p": 0.030984050098456638
+    },
+    "sprt": {
+      "llr": 2.48708039392669,
+      "lower": -2.9444389791664403,
+      "upper": 2.9444389791664403,
+      "decision": "continue",
+      "elo0": 0.0,
+      "elo1": 65.0
+    },
+    "end_reasons": {
+      "flag": 18,
+      "repetition": 4,
+      "no_capture": 32,
+      "immobilized": 7,
+      "micro_ply_cap": 3
+    },
+    "loop_or_limit_draw_rate": 0.6094,
+    "avg_plies": 74.7,
+    "quality_metrics": {
+      "adv_conversion_rate_a": 1.0,
+      "adv_conversion_rate_b": 0.375,
+      "fortress_hold_rate_a": 0.625,
+      "fortress_hold_rate_b": 0.0,
+      "ping_pong_per_100_moves_a": 8.81,
+      "ping_pong_per_100_moves_b": 46.03,
+      "avg_win_plies_a": 25.9,
+      "avg_win_plies_b": 50.6
+    },
+    "tracks": {
+      "half_board_brawl": {
+        "games": 16,
+        "wins_a": 7,
+        "draws": 6,
+        "losses_a": 3,
+        "score_rate_a": 0.625,
+        "avg_plies": 57.3
+      },
+      "fortress_breaker": {
+        "games": 16,
+        "wins_a": 8,
+        "draws": 5,
+        "losses_a": 3,
+        "score_rate_a": 0.6562,
+        "avg_plies": 61.1
+      },
+      "bomb_commander_duel": {
+        "games": 16,
+        "wins_a": 0,
+        "draws": 16,
+        "losses_a": 0,
+        "score_rate_a": 0.5,
+        "avg_plies": 104.4
+      },
+      "open_endgame_sprint": {
+        "games": 16,
+        "wins_a": 3,
+        "draws": 12,
+        "losses_a": 1,
+        "score_rate_a": 0.5625,
+        "avg_plies": 76.1
+      }
+    }
+  },
+  "scale4_vs_v5_1_mcts": {
+    "spec": "gumbel_mcts_32",
+    "model_a": "models/v6_0_distill.pt",
+    "model_b": "models/v5_1_62ch_rl.pt",
+    "n_games": 160,
+    "totals": {
+      "wins": 11,
+      "draws": 132,
+      "losses": 17
+    },
+    "score_rate": 0.4813,
+    "score_rate_wilson": [
+      0.4052,
+      0.5582
+    ],
+    "sprt": {
+      "llr": -186.3144,
+      "decision": "accept_h0",
+      "lower": -2.9444,
+      "upper": 2.9444
+    },
+    "reason_breakdown": {
+      "immobilized": {
+        "wins": 9,
+        "draws": 0,
+        "losses": 14
+      },
+      "no_capture": {
+        "wins": 0,
+        "draws": 124,
+        "losses": 0
+      },
+      "dead_draw": {
+        "wins": 0,
+        "draws": 8,
+        "losses": 0
+      },
+      "flag": {
+        "wins": 2,
+        "draws": 0,
+        "losses": 3
+      }
+    },
+    "stages": {
+      "opening": {
+        "wins": 1,
+        "draws": 36,
+        "losses": 3,
+        "games": 40,
+        "score_rate": 0.475,
+        "wilson_95": [
+          0.3294,
+          0.625
+        ],
+        "adjudicated_score_rate": 0.525,
+        "elapsed_sec": 291.4
+      },
+      "midgame": {
+        "wins": 0,
+        "draws": 38,
+        "losses": 2,
+        "games": 40,
+        "score_rate": 0.475,
+        "wilson_95": [
+          0.3294,
+          0.625
+        ],
+        "adjudicated_score_rate": 0.375,
+        "elapsed_sec": 284.01
+      },
+      "endgame": {
+        "wins": 7,
+        "draws": 22,
+        "losses": 11,
+        "games": 40,
+        "score_rate": 0.45,
+        "wilson_95": [
+          0.3071,
+          0.6017
+        ],
+        "adjudicated_score_rate": 0.525,
+        "elapsed_sec": 78.33
+      },
+      "random": {
+        "wins": 3,
+        "draws": 36,
+        "losses": 1,
+        "games": 40,
+        "score_rate": 0.525,
+        "wilson_95": [
+          0.375,
+          0.6706
+        ],
+        "adjudicated_score_rate": 0.6,
+        "elapsed_sec": 310.31
+      },
+      "overall": {
+        "wins": 11,
+        "draws": 132,
+        "losses": 17,
+        "games": 160,
+        "reasons": {
+          "immobilized": 23,
+          "no_capture": 124,
+          "dead_draw": 8,
+          "flag": 5
+        }
+      }
+    },
+    "decide_promotion": false,
+    "decide_detail": "整体退化风险（得分=0.481，不败 Wilson 下界=0.836）"
+  },
+  "total_elapsed_sec": 1423.24
+}

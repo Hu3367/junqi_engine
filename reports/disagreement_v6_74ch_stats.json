@@ -1,0 +1,23 @@
+{
+  "stage": "V6-Roadmap Stage C Active Disagreement Mining (74ch, ch35==0.0)",
+  "v5_bare_student": "models/v5_1_62ch_rl.pt",
+  "nnue_teacher": "models/nnue_v5_mb.jnnue",
+  "zero_key_overlap": true,
+  "elapsed_sec": 264.03,
+  "train": {
+    "candidates_screened": 5911,
+    "disagreements_mined": 1015,
+    "hit_rate": 0.1717,
+    "mean_ev_gap": 246.15,
+    "median_ev_gap": 39.25,
+    "out_npz": "datasets/disagreement_v6_74ch\\train.npz"
+  },
+  "val": {
+    "candidates_screened": 1306,
+    "disagreements_mined": 187,
+    "hit_rate": 0.1432,
+    "mean_ev_gap": 246.57,
+    "median_ev_gap": 37.03,
+    "out_npz": "datasets/disagreement_v6_74ch\\val.npz"
+  }
+}
