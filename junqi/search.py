@@ -514,6 +514,8 @@ class ExpertSearchEngine:
         self.killers: list[list[Action]] = [[] for _ in range(MAX_SEARCH_DEPTH)]
         # history_table[(frm, to)] = score
         self.history: dict[tuple[tuple[int, int], tuple[int, int]], int] = {}
+        self.countermoves: dict[tuple[tuple[int, int], tuple[int, int]], Action] = {}
+        self._prev_move_stack: list[Optional[Action]] = [None] * MAX_SEARCH_DEPTH
 
         # 搜索状态与统计
         self.stats = SearchStats()
@@ -524,6 +526,8 @@ class ExpertSearchEngine:
         """清空杀手着法与历史表（含 QSearch 置换表）。"""
         self.killers = [[] for _ in range(MAX_SEARCH_DEPTH)]
         self.history.clear()
+        self.countermoves.clear()
+        self._prev_move_stack = [None] * MAX_SEARCH_DEPTH
         self.qtt.clear()
         if self._cpp_search is not None:
             self._cpp_search.clear_heuristics()
@@ -743,6 +747,14 @@ class ExpertSearchEngine:
             # 4. 杀手着法 (Killer Moves)
             if ply_depth < len(self.killers) and act in self.killers[ply_depth]:
                 return 50_000.0
+
+            # 4.5 反击启发 (Countermove Heuristic，仅限时模式启用以保持定深单测逐位兼容)
+            if self._active_lmr and ply_depth > 0 and ply_depth - 1 < len(self._prev_move_stack):
+                pm = self._prev_move_stack[ply_depth - 1]
+                if pm is not None and pm.kind == "move":
+                    cm = self.countermoves.get((pm.frm, pm.to))
+                    if cm == act:
+                        return 42_000.0
 
             # 5. 历史启发 (History Heuristic)
             h_score = self.history.get((act.frm, act.to), 0)
@@ -1380,10 +1392,13 @@ class ExpertSearchEngine:
                 break
 
             if a.kind == "flip":
+                if ply_depth < len(self._prev_move_stack):
+                    self._prev_move_stack[ply_depth] = None
                 score = self._evaluate_chance_flip(state, a, depth, ply_depth, alpha, beta, path_history)
             else:
                 mover_pc = state.board.get(a.frm)
                 dst_pc = state.board.get(a.to)
+                rem_hid = state.remaining_hidden_count()
                 tac_ext = (
                     1
                     if (
@@ -1392,22 +1407,31 @@ class ExpertSearchEngine:
                         and ply_depth <= 4
                         and dst_pc is not None
                         and (
-                            state.remaining_hidden_count() == 0
+                            rem_hid == 0
                             or (mover_pc is not None and mover_pc.rank == Rank.GONG and dst_pc.rank == Rank.LEI)
                         )
                     )
                     else 0
                 )
                 next_d = depth - 1 + tac_ext
+                is_cm_hit = False
+                if self._active_lmr and ply_depth > 0 and ply_depth - 1 < len(self._prev_move_stack):
+                    pm = self._prev_move_stack[ply_depth - 1]
+                    if pm is not None and pm.kind == "move":
+                        is_cm_hit = (self.countermoves.get((pm.frm, pm.to)) == a)
+                if ply_depth < len(self._prev_move_stack):
+                    self._prev_move_stack[ply_depth] = a
                 child = state.apply(a)
                 if i == 0:
                     # 主变例走法 (PV move): 全窗口搜索
                     score = -self._negamax(child, next_d, ply_depth + 1, -beta, -alpha, path_history)
                 else:
+                    h_sc = self.history.get((a.frm, a.to), 0)
                     is_lmr_quiet = (
                         self._active_lmr
                         and depth >= 3
                         and i >= 5
+                        and not is_cm_hit
                         and dst_pc is None
                         and not is_camp(a.frm)
                         and not is_camp(a.to)
@@ -1417,7 +1441,9 @@ class ExpertSearchEngine:
                     )
                     if is_lmr_quiet:
                         self.stats.lmr_reductions += 1
-                        score = -self._negamax(child, depth - 2, ply_depth + 1, -alpha - 0.05, -alpha, path_history)
+                        red = 2 if (depth >= 5 and i >= 10 and h_sc == 0) else 1
+                        red_d = max(1, depth - 1 - red)
+                        score = -self._negamax(child, red_d, ply_depth + 1, -alpha - 0.05, -alpha, path_history)
                         if score > alpha and not self.stopped:
                             self.stats.lmr_researches += 1
                             score = -self._negamax(child, next_d, ply_depth + 1, -beta, -alpha, path_history)
@@ -1454,6 +1480,10 @@ class ExpertSearchEngine:
 
                     h_key = (a.frm, a.to)
                     self.history[h_key] = min(self.history.get(h_key, 0) + depth * depth, MAX_HISTORY)
+                    if self._active_lmr and ply_depth > 0 and ply_depth - 1 < len(self._prev_move_stack):
+                        pm = self._prev_move_stack[ply_depth - 1]
+                        if pm is not None and pm.kind == "move":
+                            self.countermoves[(pm.frm, pm.to)] = a
 
                 break
 

@@ -538,7 +538,8 @@ double eval_expert_cpp(const ExpertState& st, int seat,
                         int np = cnb.neighbors[k];
                         if (is_camp_idx(np) && !st.occupied[np]) empty_corners++;
                     }
-                    score += w.camp_occ * ((empty_corners >= 3) ? 0.25 : 0.55);
+                    double c_fac = (empty_corners >= 4) ? 0.05 : ((empty_corners == 3) ? 0.25 : 0.55);
+                    score += w.camp_occ * c_fac;
                 } else {
                     score += w.camp_occ * 0.55;
                 }
@@ -609,7 +610,8 @@ double eval_expert_cpp(const ExpertState& st, int seat,
                         int np = cnb.neighbors[k];
                         if (is_camp_idx(np) && !st.occupied[np]) empty_corners++;
                     }
-                    score -= w.camp_occ * ((empty_corners >= 3) ? 0.25 : 0.55);
+                    double c_fac = (empty_corners >= 4) ? 0.05 : ((empty_corners == 3) ? 0.25 : 0.55);
+                    score -= w.camp_occ * c_fac;
                 } else {
                     score -= w.camp_occ * 0.55;
                 }
@@ -1199,6 +1201,57 @@ double eval_expert_cpp(const ExpertState& st, int seat,
                     double sc_mult = (n_def == 1) ? 1.0 : ((n_def == 2) ? 0.65 : 0.35);
                     total += sc_mult * (conv_pts + hub_pts + trap_pts);
                 }
+
+                // A3. 单猎手卡口逼兑与零空位闷杀（与 Python eval_expert.py 逐位一致）
+                double best_pin_pts = 0.0;
+                for (int i = 0; i < n_def; ++i) {
+                    int t_idx = def_c[i], t_rk = def_r[i];
+                    if (t_rk == 20 || is_camp_idx(static_cast<uint8_t>(t_idx))) continue;
+                    int nh1 = 0, h_idx = -1;
+                    for (int j = 0; j < n_atk; ++j) {
+                        if (atk_r[j] == 20 || atk_r[j] >= t_rk) {
+                            h_idx = atk_c[j];
+                            nh1++;
+                        }
+                    }
+                    if (nh1 != 1) continue;
+                    int rem_atk_max = 0;
+                    bool rem_atk_has_gong = false;
+                    for (int j = 0; j < n_atk; ++j) {
+                        if (atk_c[j] == h_idx) continue;
+                        if (atk_r[j] == 5) rem_atk_has_gong = true;
+                        if (atk_r[j] != 20 && atk_r[j] > rem_atk_max) {
+                            rem_atk_max = atk_r[j];
+                        }
+                    }
+                    bool can_convert_after = ((n_atk >= 3 && n_atk >= n_def + 1) || rem_atk_has_gong);
+                    if (!can_convert_after) continue;
+                    int rem_def_max = 0;
+                    bool rem_def_zha = false;
+                    for (int j = 0; j < n_def; ++j) {
+                        if (def_c[j] == t_idx) continue;
+                        if (def_r[j] == 20) rem_def_zha = true;
+                        else if (def_r[j] > rem_def_max) rem_def_max = def_r[j];
+                    }
+                    if (rem_def_zha || (!rem_atk_has_gong && rem_atk_max <= rem_def_max)) continue;
+                    uint64_t t_esc = reachable_ray_mask(t_idx, -1) & (~occ_mask);
+                    if (t_esc == 0ULL) {
+                        if (reachable_ray_mask(h_idx, t_idx) & (uint64_t{1} << t_idx)) {
+                            if (34.0 > best_pin_pts) best_pin_pts = 34.0;
+                        }
+                    } else if ((t_esc & (t_esc - 1ULL)) == 0ULL) {
+                        int only_sq = 0;
+                        uint64_t tmp_m = t_esc;
+                        while ((tmp_m & 1ULL) == 0ULL) { tmp_m >>= 1; ++only_sq; }
+                        if (!is_camp_idx(static_cast<uint8_t>(only_sq))) {
+                            uint64_t h_reach = reachable_ray_mask(h_idx, -1);
+                            int dist_h = std::abs(h_idx / COLS - only_sq / COLS) + std::abs(h_idx % COLS - only_sq % COLS);
+                            double p_pts = ((h_reach & (uint64_t{1} << only_sq)) ? 6.0 : 0.0) + std::max(0, 8 - dist_h) * 0.8;
+                            if (p_pts > best_pin_pts) best_pin_pts = p_pts;
+                        }
+                    }
+                }
+                total += best_pin_pts;
             }
 
             // B. 工兵排雷/扛旗护航、护雷守军驱离压迫与直达通道势能

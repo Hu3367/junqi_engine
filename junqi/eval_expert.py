@@ -316,7 +316,8 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
                     empty_corners = sum(
                         1 for np in NEIGHBORS[pos] if is_camp(np) and board_get(np) is None
                     )
-                    score += w.camp_occ * (0.25 if empty_corners >= 3 else 0.55)
+                    c_fac = 0.05 if empty_corners >= 4 else (0.25 if empty_corners == 3 else 0.55)
+                    score += w.camp_occ * c_fac
                 else:
                     score += w.camp_occ * 0.55
             elif (hidden_total >= 20 and pc.rank not in (Rank.LEI, Rank.QI)
@@ -379,7 +380,8 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
                     empty_corners = sum(
                         1 for np in NEIGHBORS[pos] if is_camp(np) and board_get(np) is None
                     )
-                    score -= w.camp_occ * (0.25 if empty_corners >= 3 else 0.55)
+                    c_fac = 0.05 if empty_corners >= 4 else (0.25 if empty_corners == 3 else 0.55)
+                    score -= w.camp_occ * c_fac
                 else:
                     score -= w.camp_occ * 0.55
             elif (hidden_total >= 20 and pc.rank not in (Rank.LEI, Rank.QI)
@@ -881,6 +883,56 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
 
                     sc_mult = 1.0 if len(def_combat) == 1 else (0.65 if len(def_combat) == 2 else 0.35)
                     total += sc_mult * (conv_pts + hub_pts + trap_pts)
+
+                # A3. 单猎手卡口逼兑与零空位闷杀（无工兵 2v2 / 3v2 孤帅封口强迫同归于尽，与 C++ 逐位一致）
+                best_pin_pts = 0.0
+                for t_idx, t_rk in def_combat:
+                    if t_rk == 20 or is_camp((t_idx // 5, t_idx % 5)):
+                        continue
+                    hunters_1 = [h_idx for h_idx, h_rk in atk_combat if h_rk == 20 or h_rk >= t_rk]
+                    if len(hunters_1) != 1:
+                        continue
+                    h_idx = hunters_1[0]
+                    rem_atk_max = 0
+                    rem_atk_has_gong = False
+                    for a_idx, ark in atk_combat:
+                        if a_idx == h_idx:
+                            continue
+                        if ark == 5:
+                            rem_atk_has_gong = True
+                        if ark != 20 and ark > rem_atk_max:
+                            rem_atk_max = ark
+                    can_convert_after = (
+                        (len(atk_combat) >= 3 and len(atk_combat) >= len(def_combat) + 1)
+                        or rem_atk_has_gong
+                    )
+                    if not can_convert_after:
+                        continue
+                    rem_def_max = 0
+                    rem_def_zha = False
+                    for d_idx, drk in def_combat:
+                        if d_idx == t_idx:
+                            continue
+                        if drk == 20:
+                            rem_def_zha = True
+                        elif drk > rem_def_max:
+                            rem_def_max = drk
+                    if rem_def_zha or (not rem_atk_has_gong and rem_atk_max <= rem_def_max):
+                        continue
+                    t_esc = _reachable_ray_mask(t_idx, -1) & (~occ_mask)
+                    if t_esc == 0:
+                        if _reachable_ray_mask(h_idx, t_idx) & (1 << t_idx):
+                            if 34.0 > best_pin_pts:
+                                best_pin_pts = 34.0
+                    elif (t_esc & (t_esc - 1)) == 0:
+                        only_sq = t_esc.bit_length() - 1
+                        if not is_camp((only_sq // 5, only_sq % 5)):
+                            h_reach = _reachable_ray_mask(h_idx, -1)
+                            dist_h = abs(h_idx // 5 - only_sq // 5) + abs(h_idx % 5 - only_sq % 5)
+                            p_pts = (6.0 if (h_reach & (1 << only_sq)) else 0.0) + max(0, 8 - dist_h) * 0.8
+                            if p_pts > best_pin_pts:
+                                best_pin_pts = p_pts
+                total += best_pin_pts
 
             # B. 工兵排雷/扛旗护航、护雷守军驱离压迫与直达通道势能（纯明残局满权 1.0；敌旗暴露且暗子<=24 按 0.60 提前引导破阵）
             atk_gongs = [idx for idx, rk in atk_combat if rk == 5]

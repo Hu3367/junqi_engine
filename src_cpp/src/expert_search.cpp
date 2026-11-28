@@ -84,6 +84,10 @@ void ExpertSearch::clear_heuristics() {
     killers_.fill({});
     killer_n_.fill(0);
     history_.fill(0);
+    countermoves_.fill({});
+    has_cm_.fill(false);
+    prev_move_stack_.fill({});
+    has_prev_stack_.fill(false);
 }
 
 void ExpertSearch::clear_tt() {
@@ -227,6 +231,14 @@ void ExpertSearch::update_cutoff_heuristics(const Action& a, int ply_depth, int 
     size_t hk = static_cast<size_t>(a.frm) * NUM_CELLS + a.to;
     int v = history_[hk] + depth * depth;
     history_[hk] = v > MAX_HISTORY ? MAX_HISTORY : v;
+    if (use_lmr && ply_depth > 0 && ply_depth - 1 < MAX_SEARCH_DEPTH && has_prev_stack_[ply_depth - 1]) {
+        const Action& pm = prev_move_stack_[ply_depth - 1];
+        if (pm.kind == ActionKind::MOVE) {
+            size_t cm_idx = static_cast<size_t>(pm.frm) * NUM_CELLS + pm.to;
+            countermoves_[cm_idx] = a;
+            has_cm_[cm_idx] = true;
+        }
+    }
 }
 
 double ExpertSearch::_killer_history_bonus(const Action& act) const {
@@ -236,6 +248,17 @@ double ExpertSearch::_killer_history_bonus(const Action& act) const {
             if (k.kind == act.kind && k.frm == act.frm &&
                 (act.kind != ActionKind::MOVE || k.to == act.to)) {
                 return 50'000.0;
+            }
+        }
+    }
+    if (use_lmr && act.kind == ActionKind::MOVE && cur_ply_depth_ > 0 &&
+        cur_ply_depth_ - 1 < MAX_SEARCH_DEPTH && has_prev_stack_[cur_ply_depth_ - 1]) {
+        const Action& pm = prev_move_stack_[cur_ply_depth_ - 1];
+        if (pm.kind == ActionKind::MOVE) {
+            size_t cm_idx = static_cast<size_t>(pm.frm) * NUM_CELLS + pm.to;
+            if (has_cm_[cm_idx] && countermoves_[cm_idx].kind == ActionKind::MOVE &&
+                countermoves_[cm_idx].frm == act.frm && countermoves_[cm_idx].to == act.to) {
+                return 42'000.0;
             }
         }
     }
@@ -648,27 +671,43 @@ double ExpertSearch::negamax_(JunqiBoard& b, int depth, int ply_depth,
         const Action a = ordered[i];
         double score;
         if (a.kind == ActionKind::FLIP) {
+            if (ply_depth < MAX_SEARCH_DEPTH) has_prev_stack_[ply_depth] = false;
             score = chance_flip_(b, a.frm, depth, ply_depth, alpha, beta);
         } else {
             const Piece& mover_pc = b.cells[a.frm];
             const Piece& dst_pc = b.cells[a.to];
-            // 限时纯明残局关键战术延伸 (+1 ply)：工兵挖雷或纯明残局吃子降维兑子时，赋予子局面额外 1 层视野穿透入残局库/合围网
+            // 限时纯明残局关键战术延伸 (+1 ply)：工兵挖雷或纯明残局吃子/逼兑降维时，赋予子局面额外 1 层视野穿透入残局库/合围网
+            const int rem_hid = b.remaining_hidden_count();
             const int tac_ext =
                 (use_lmr && depth == 1 && ply_depth <= 4 && !dst_pc.is_empty() &&
-                 (b.remaining_hidden_count() == 0 ||
-                  (mover_pc.rank == Rank::GONG && dst_pc.rank == Rank::LEI)))
+                 (rem_hid == 0 || (mover_pc.rank == Rank::GONG && dst_pc.rank == Rank::LEI)))
                     ? 1
                     : 0;
             const int next_d = depth - 1 + tac_ext;
+            bool is_cm_hit = false;
+            if (use_lmr && ply_depth > 0 && ply_depth - 1 < MAX_SEARCH_DEPTH && has_prev_stack_[ply_depth - 1]) {
+                const Action& pm = prev_move_stack_[ply_depth - 1];
+                if (pm.kind == ActionKind::MOVE) {
+                    size_t cm_idx = static_cast<size_t>(pm.frm) * NUM_CELLS + pm.to;
+                    is_cm_hit = (has_cm_[cm_idx] && countermoves_[cm_idx].kind == ActionKind::MOVE &&
+                                 countermoves_[cm_idx].frm == a.frm && countermoves_[cm_idx].to == a.to);
+                }
+            }
+            if (ply_depth < MAX_SEARCH_DEPTH) {
+                prev_move_stack_[ply_depth] = a;
+                has_prev_stack_[ply_depth] = true;
+            }
             JunqiBoard child = b;
             apply_expert(child, a);
             if (i == 0) {
                 score = -negamax_(child, next_d, ply_depth + 1, -beta, -alpha);
             } else {
+                const int h_sc = history_[static_cast<size_t>(a.frm) * NUM_CELLS + a.to];
                 const bool is_lmr_quiet =
                     use_lmr &&
                     depth >= 3 &&
                     i >= 5 &&
+                    !is_cm_hit &&
                     dst_pc.is_empty() &&
                     !is_camp_idx(a.frm) &&
                     !is_camp_idx(a.to) &&
@@ -676,7 +715,9 @@ double ExpertSearch::negamax_(JunqiBoard& b, int depth, int ply_depth,
                     mover_pc.rank != Rank::GONG;
                 if (is_lmr_quiet) {
                     stats.lmr_reductions++;
-                    score = -negamax_(child, depth - 2, ply_depth + 1, -alpha - 0.05, -alpha);
+                    const int red = (depth >= 5 && i >= 10 && h_sc == 0) ? 2 : 1;
+                    const int red_d = std::max(1, depth - 1 - red);
+                    score = -negamax_(child, red_d, ply_depth + 1, -alpha - 0.05, -alpha);
                     if (score > alpha && !stopped) {
                         stats.lmr_researches++;
                         score = -negamax_(child, next_d, ply_depth + 1, -beta, -alpha);
@@ -749,6 +790,8 @@ double ExpertSearch::eval_single_root_cand_(JunqiBoard& root_b, const RootCandSp
     if (spec.act.kind == ActionKind::MOVE) {
         JunqiBoard nxt = board_from_blob(spec.child_blob);
         path_ = base_path_;
+        prev_move_stack_[0] = spec.act;
+        has_prev_stack_[0] = true;
         if (use_window && alpha_needed > -win_sc + 2.0) {
             const bool is_root_lmr =
                 use_lmr &&
@@ -969,6 +1012,8 @@ std::vector<RootCandResult> ExpertSearch::search_root_parallel(
         h.killers_ = this->killers_;
         h.killer_n_ = this->killer_n_;
         h.history_ = this->history_;
+        h.countermoves_ = this->countermoves_;
+        h.has_cm_ = this->has_cm_;
     }
 
     std::atomic<size_t> next_idx{1};

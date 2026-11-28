@@ -738,11 +738,12 @@ class GuiApp:
         elif engine_type == "p4_hybrid":
             p4_depth = {1: 3, 2: 5, 3: 7, 4: 10}.get(diff_level, 5)
             p4_mp = default_v3_model_path()
+            p4_w = resolve_gui_expert_weights(self.weights, default_nnue_weight=0.25)
             if agent is None:
                 agent = HybridDecisionEngine(
                     model_path=p4_mp, k_worlds=k_worlds, candidate_k=12,
                     tactical_depth=p4_depth, time_limit_ms=budget_ms,
-                    weights=self.weights, seed=seed
+                    weights=p4_w, seed=seed
                 )
                 agent.set_shared_tree_bank(self._get_shared_mcts_bank())
                 cache[engine_type] = agent
@@ -750,6 +751,8 @@ class GuiApp:
                 agent.k_worlds = k_worlds
                 agent.tactical_depth = p4_depth
                 agent.time_limit_ms = budget_ms
+                agent.weights = p4_w
+                agent.engine.w = p4_w
                 agent.engine.qsearch_depth = qdepth
                 agent.set_shared_tree_bank(self._get_shared_mcts_bank())
         elif engine_type == "apk":
@@ -847,10 +850,11 @@ class GuiApp:
         mp = self._active_model_path()
         analyzer = getattr(self, "_katago_analyzer", None)
         if analyzer is None or getattr(self, "_katago_analyzer_mp", None) != mp:
+            kg_w = resolve_gui_expert_weights(self.weights, default_nnue_weight=0.25)
             analyzer = HybridDecisionEngine(
                 model_path=mp, k_worlds=4, candidate_k=10,
                 tactical_depth=4, time_limit_ms=600,
-                weights=self.weights, seed=2026,
+                weights=kg_w, seed=2026,
             )
             analyzer.set_shared_tree_bank(self._get_shared_mcts_bank())
             self._katago_analyzer = analyzer

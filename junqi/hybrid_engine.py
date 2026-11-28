@@ -167,9 +167,16 @@ class HybridDecisionEngine:
         self.k_worlds = max(1, k_worlds)
         self.rng = random.Random(seed)
         self.tracker = BeliefTracker(seed=seed)
-        self.weights = weights or EvalWeights()
+        if weights is None:
+            from .nnue import ensure_default_nnue_loaded
+            if ensure_default_nnue_loaded():
+                self.weights = EvalWeights(nnue_weight=0.25)
+            else:
+                self.weights = EvalWeights(nnue_weight=0.0)
+        else:
+            self.weights = weights
 
-        # P2：QSearch 战术定价器（吃子截断 + Star1 几率节点），与教师搜索同源
+        # P2：QSearch 战术定价器（吃子截断 + Star1 几率节点 + Finny NNUE 叶评估），与教师搜索同源
         self.engine = ExpertSearchEngine(weights=self.weights, seed=seed)
         self.candidate_k = max(4, candidate_k)
         self.tactical_depth = max(1, tactical_depth)
@@ -198,8 +205,8 @@ class HybridDecisionEngine:
         self._last_corridor_ctx: Optional[dict] = None
         self.tree_bank: MCTSTreeBank = MCTSTreeBank()
 
-        from .ai import default_play_model_path, load_net_cached
-        resolved_path = model_path if model_path is not None else default_play_model_path()
+        from .ai import default_v3_model_path, load_net_cached
+        resolved_path = model_path if model_path is not None else default_v3_model_path()
         if resolved_path and str(resolved_path).startswith("__gpu_slot_") and str(resolved_path).endswith("__"):
             from .gpu_infer_server import RemoteJunqiNet
             slot_id = int(str(resolved_path)[len("__gpu_slot_"):-2])
@@ -776,11 +783,23 @@ class HybridDecisionEngine:
             root_blob = encode_state_blob(state)
             cs.set_root_blob(root_blob)
 
+        rem_hidden = state.remaining_hidden_count()
+        mobile_cnt_all = sum(
+            1 for pc in state.board.values()
+            if pc.revealed and pc.rank not in (Rank.LEI, Rank.QI)
+        )
+        pure_open_few_endgame = (rem_hidden == 0 and mobile_cnt_all <= 8)
         overall_deadline: Optional[float] = None
-        use_dual_stage_budget = (self.time_limit_ms >= 350 and self.prior_weight > 0.0 and self.strategic_weight > 0.0)
+        use_dual_stage_budget = (
+            self.time_limit_ms >= 350
+            and self.prior_weight > 0.0
+            and self.strategic_weight > 0.0
+            and not (rem_hidden == 0 and mobile_cnt_all <= 6)
+        )
         if self.time_limit_ms > 0:
             overall_deadline = time.perf_counter() + self.time_limit_ms / 1000.0
-            tac_ms = int(self.time_limit_ms * 0.68) if use_dual_stage_budget else self.time_limit_ms
+            tac_ratio = 0.90 if pure_open_few_endgame else 0.68
+            tac_ms = int(self.time_limit_ms * tac_ratio) if use_dual_stage_budget else self.time_limit_ms
             self.engine.deadline = time.perf_counter() + tac_ms / 1000.0
             if cs is not None:
                 cs.set_deadline_ms(float(tac_ms))
@@ -798,12 +817,8 @@ class HybridDecisionEngine:
         # 自动把战术视野放宽至 d=4~6（零时限模式下加 55ms 安全上限，保证基线层必完且绝不卡顿）
         base_d = max(1, self.tactical_depth)
         max_d = base_d
-        rem_hidden = state.remaining_hidden_count()
         if cs is not None and base_d >= 3 and rem_hidden == 0:
-            mobile_cnt = sum(
-                1 for pc in state.board.values()
-                if pc.revealed and pc.rank not in (Rank.LEI, Rank.QI)
-            )
+            mobile_cnt = mobile_cnt_all
             if mobile_cnt <= 4:
                 max_d = max(base_d, 6)
             elif mobile_cnt <= 6:

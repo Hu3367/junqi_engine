@@ -165,6 +165,10 @@ private:
     std::array<std::array<Action, MAX_KILLERS>, MAX_SEARCH_DEPTH> killers_{};
     std::array<int, MAX_SEARCH_DEPTH> killer_n_{};
     std::array<int, NUM_CELLS * NUM_CELLS> history_{};
+    std::array<Action, NUM_CELLS * NUM_CELLS> countermoves_{};
+    std::array<bool, NUM_CELLS * NUM_CELLS> has_cm_{};
+    std::array<Action, MAX_SEARCH_DEPTH> prev_move_stack_{};
+    std::array<bool, MAX_SEARCH_DEPTH> has_prev_stack_{};
 
     std::vector<uint64_t> base_path_{}; // 根循环注入的初始局面哈希集合
     std::vector<uint64_t> path_{};   // 树内重复局面（LIFO，等价于 Python 的 set）
