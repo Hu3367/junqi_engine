@@ -1,0 +1,434 @@
+{
+  "stage": "V6-Roadmap Stage A (P1/P4: Subtree NNUE v4 + Single-Hunter Pin + Countermove/2-Tier LMR)",
+  "default_nnue": "models/nnue_v4_v5co.jnnue",
+  "elapsed_sec": 401.25,
+  "jbs_l1": {
+    "expert3_nnue40": {
+      "score_100": 98.61,
+      "top1_rate": 0.9722,
+      "blunder_rate": 0.0,
+      "missed": [
+        "CE_04_gong_never_leaves_camp_into_pai"
+      ]
+    },
+    "p4_hybrid": {
+      "score_100": 100.0,
+      "top1_rate": 1.0,
+      "blunder_rate": 0.0,
+      "missed": []
+    }
+  },
+  "jbs_v2_hard": {
+    "expert3_nnue40": {
+      "score_100": 88.0,
+      "top1_rate": 0.7667,
+      "blunder_rate": 0.0,
+      "dimensions": {
+        "multi_step_sacrifice": {
+          "name_cn": "多步弃子破阵与强制简化",
+          "count": 30,
+          "score_100": 91.0,
+          "top1_rate": 0.8333,
+          "top3_rate": 0.9,
+          "blunder_rate": 0.0,
+          "mean_ev_regret": 0.0
+        },
+        "imperfect_info_risk_flip": {
+          "name_cn": "残池概率推演与风险翻牌",
+          "count": 30,
+          "score_100": 83.5,
+          "top1_rate": 0.7,
+          "top3_rate": 0.8,
+          "blunder_rate": 0.0,
+          "mean_ev_regret": 0.0
+        },
+        "clock_and_repetition_edge": {
+          "name_cn": "限步边缘转换与反循环攻坚",
+          "count": 30,
+          "score_100": 89.5,
+          "top1_rate": 0.7667,
+          "top3_rate": 1.0,
+          "blunder_rate": 0.0,
+          "mean_ev_regret": 0.0
+        }
+      },
+      "missed": [
+        [
+          "MS_20",
+          40.0,
+          "走(2,4)->(8,4)"
+        ],
+        [
+          "MS_23",
+          40.0,
+          "走(1,3)->(2,3)"
+        ],
+        [
+          "MS_24",
+          40.0,
+          "走(1,1)->(2,1)"
+        ],
+        [
+          "MS_27",
+          55.0,
+          "走(2,3)->(1,4)"
+        ],
+        [
+          "MS_28",
+          55.0,
+          "走(2,1)->(1,0)"
+        ],
+        [
+          "RF_21",
+          55.0,
+          "走(8,0)->(9,1)"
+        ],
+        [
+          "RF_23",
+          55.0,
+          "走(3,1)->(4,1)"
+        ],
+        [
+          "RF_24",
+          55.0,
+          "走(3,3)->(4,3)"
+        ],
+        [
+          "RF_25",
+          40.0,
+          "走(8,0)->(9,1)"
+        ],
+        [
+          "RF_26",
+          40.0,
+          "走(8,4)->(9,3)"
+        ],
+        [
+          "RF_27",
+          40.0,
+          "走(7,0)->(7,1)"
+        ],
+        [
+          "RF_28",
+          40.0,
+          "走(7,4)->(7,3)"
+        ],
+        [
+          "RF_29",
+          40.0,
+          "走(7,4)->(7,3)"
+        ],
+        [
+          "RF_30",
+          40.0,
+          "走(7,0)->(7,1)"
+        ],
+        [
+          "CR_07",
+          55.0,
+          "走(9,1)->(10,0)"
+        ],
+        [
+          "CR_08",
+          55.0,
+          "走(9,3)->(10,3)"
+        ],
+        [
+          "CR_09",
+          55.0,
+          "走(7,1)->(8,0)"
+        ],
+        [
+          "CR_15",
+          55.0,
+          "走(9,0)->(1,1)"
+        ],
+        [
+          "CR_16",
+          55.0,
+          "走(9,4)->(1,3)"
+        ],
+        [
+          "CR_27",
+          55.0,
+          "走(9,4)->(3,0)"
+        ],
+        [
+          "CR_28",
+          55.0,
+          "走(9,0)->(3,4)"
+        ]
+      ]
+    },
+    "p4_hybrid": {
+      "score_100": 84.67,
+      "top1_rate": 0.7,
+      "blunder_rate": 0.0,
+      "dimensions": {
+        "multi_step_sacrifice": {
+          "name_cn": "多步弃子破阵与强制简化",
+          "count": 30,
+          "score_100": 85.5,
+          "top1_rate": 0.7333,
+          "top3_rate": 0.8333,
+          "blunder_rate": 0.0,
+          "mean_ev_regret": 0.0
+        },
+        "imperfect_info_risk_flip": {
+          "name_cn": "残池概率推演与风险翻牌",
+          "count": 30,
+          "score_100": 82.0,
+          "top1_rate": 0.6667,
+          "top3_rate": 0.8,
+          "blunder_rate": 0.0,
+          "mean_ev_regret": 0.0
+        },
+        "clock_and_repetition_edge": {
+          "name_cn": "限步边缘转换与反循环攻坚",
+          "count": 30,
+          "score_100": 86.5,
+          "top1_rate": 0.7,
+          "top3_rate": 1.0,
+          "blunder_rate": 0.0,
+          "mean_ev_regret": 0.0
+        }
+      },
+      "missed": [
+        [
+          "MS_19",
+          40.0,
+          "走(2,0)->(10,0)"
+        ],
+        [
+          "MS_20",
+          40.0,
+          "走(2,4)->(10,4)"
+        ],
+        [
+          "MS_21",
+          40.0,
+          "走(1,2)->(2,3)"
+        ],
+        [
+          "MS_22",
+          55.0,
+          "走(1,2)->(2,1)"
+        ],
+        [
+          "MS_23",
+          40.0,
+          "走(1,3)->(2,3)"
+        ],
+        [
+          "MS_24",
+          40.0,
+          "走(1,1)->(2,1)"
+        ],
+        [
+          "MS_27",
+          55.0,
+          "走(2,3)->(1,4)"
+        ],
+        [
+          "MS_28",
+          55.0,
+          "走(2,1)->(1,0)"
+        ],
+        [
+          "RF_21",
+          55.0,
+          "走(8,0)->(9,1)"
+        ],
+        [
+          "RF_22",
+          55.0,
+          "走(8,4)->(9,3)"
+        ],
+        [
+          "RF_23",
+          55.0,
+          "走(3,1)->(3,2)"
+        ],
+        [
+          "RF_24",
+          55.0,
+          "走(3,3)->(3,2)"
+        ],
+        [
+          "RF_25",
+          40.0,
+          "走(8,0)->(9,1)"
+        ],
+        [
+          "RF_26",
+          40.0,
+          "走(8,4)->(9,3)"
+        ],
+        [
+          "RF_27",
+          40.0,
+          "走(7,0)->(3,0)"
+        ],
+        [
+          "RF_28",
+          40.0,
+          "走(7,4)->(7,3)"
+        ],
+        [
+          "RF_29",
+          40.0,
+          "走(7,4)->(7,3)"
+        ],
+        [
+          "RF_30",
+          40.0,
+          "走(7,0)->(7,1)"
+        ],
+        [
+          "CR_15",
+          55.0,
+          "走(9,0)->(1,1)"
+        ],
+        [
+          "CR_16",
+          55.0,
+          "走(9,4)->(1,3)"
+        ],
+        [
+          "CR_17",
+          55.0,
+          "走(9,0)->(6,0)"
+        ],
+        [
+          "CR_18",
+          55.0,
+          "走(9,4)->(6,4)"
+        ],
+        [
+          "CR_25",
+          55.0,
+          "走(5,0)->(1,0)"
+        ],
+        [
+          "CR_26",
+          55.0,
+          "走(5,4)->(1,4)"
+        ],
+        [
+          "CR_27",
+          55.0,
+          "走(9,4)->(3,0)"
+        ],
+        [
+          "CR_28",
+          55.0,
+          "走(9,0)->(3,4)"
+        ],
+        [
+          "CR_30",
+          55.0,
+          "走(4,3)->(3,4)"
+        ]
+      ]
+    }
+  },
+  "jbs_l2_64g": {
+    "agent_a": "p4_hybrid(v5_1_62ch_rl.pt,260ms)",
+    "agent_b": "expert2",
+    "spec_a": "p4_hybrid",
+    "spec_b": "expert2",
+    "total_games": 64,
+    "boards_per_track": 8,
+    "elapsed_sec": 366.94,
+    "wins_a": 16,
+    "draws": 45,
+    "losses_a": 3,
+    "score_rate_a": 0.6016,
+    "decisive_win_rate_a": 0.8421,
+    "elo_diff_a": 71.6,
+    "wilson_95_ci": [
+      0.4792,
+      0.7125
+    ],
+    "paired_z": {
+      "n": 32,
+      "mean": 1.203125,
+      "sd": 0.30741836052372795,
+      "se": 0.054344401846894715,
+      "z": 3.7377354998269565,
+      "p_two_sided": 0.0001856851377543974
+    },
+    "paired_delta": {
+      "n": 32,
+      "mean": 86.09825456393496,
+      "sd": 151.65509563885936,
+      "se": 26.809086631932963,
+      "t": 3.2115325578224363,
+      "p_two_sided": 0.0013202900910079724,
+      "pos": 22,
+      "neg": 7,
+      "sign_p": 0.009329584719771567
+    },
+    "sprt": {
+      "llr": 4.821757976924322,
+      "lower": -2.9444389791664403,
+      "upper": 2.9444389791664403,
+      "decision": "accept_h1",
+      "elo0": 0.0,
+      "elo1": 65.0
+    },
+    "end_reasons": {
+      "flag": 15,
+      "repetition": 6,
+      "no_capture": 37,
+      "immobilized": 4,
+      "micro_ply_cap": 2
+    },
+    "loop_or_limit_draw_rate": 0.7031,
+    "avg_plies": 77.5,
+    "quality_metrics": {
+      "adv_conversion_rate_a": 1.0,
+      "adv_conversion_rate_b": 0.125,
+      "fortress_hold_rate_a": 0.875,
+      "fortress_hold_rate_b": 0.0,
+      "ping_pong_per_100_moves_a": 10.02,
+      "ping_pong_per_100_moves_b": 45.0,
+      "avg_win_plies_a": 22.6,
+      "avg_win_plies_b": 11.7
+    },
+    "tracks": {
+      "half_board_brawl": {
+        "games": 16,
+        "wins_a": 6,
+        "draws": 9,
+        "losses_a": 1,
+        "score_rate_a": 0.6562,
+        "avg_plies": 64.6
+      },
+      "fortress_breaker": {
+        "games": 16,
+        "wins_a": 8,
+        "draws": 7,
+        "losses_a": 1,
+        "score_rate_a": 0.7188,
+        "avg_plies": 65.1
+      },
+      "bomb_commander_duel": {
+        "games": 16,
+        "wins_a": 0,
+        "draws": 16,
+        "losses_a": 0,
+        "score_rate_a": 0.5,
+        "avg_plies": 100.8
+      },
+      "open_endgame_sprint": {
+        "games": 16,
+        "wins_a": 2,
+        "draws": 13,
+        "losses_a": 1,
+        "score_rate_a": 0.5312,
+        "avg_plies": 79.4
+      }
+    }
+  }
+}

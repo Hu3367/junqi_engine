@@ -20,6 +20,40 @@
 > sha256 可复现），探针/重锚/审计脚本的默认路径都已迁移。
 > 详见第二十四批（根因与修复）与第二十五批（泄漏、认输、上限、稳健性）。
 
+## [2026-11-28] 第五十九批 — V6 路线图阶段 B 收官：Stockfish 风格五阶段多分桶 `NNUE v5`（`models/nnue_v5_mb.jnnue`）双端 `0.0` 误差实装、QAT-STE 蒸馏与生产装车（P1/P2/P4）
+
+阶段归属：**`P1/P2/P4 Stockfish 风格 5 阶段分桶 INT16 NNUE v5（Version 2 .jnnue，100% 向后兼容 Version 1）双端 AVX2/Finny 增量实现 + 184,268 条纯公共态样本热启动 QAT-STE 分阶段温度解耦蒸馏 + 四重门禁评测与生产默认升级`**（全程 `world=None` / `ch35 == 0.0` 零底牌泄漏，冻结 `nnue_v2.jnnue` Oracle 标尺与全部受保护基线 SHA256 逐字节零改动）。
+
+1. **Stockfish 风格五阶段分桶架构（`Version 2 .jnnue`）与双端逐位 `0.0` 误差等价**（`src_cpp/include/nnue.h`、`src_cpp/src/nnue.cpp`、`junqi/nnue.py`）：
+   - 以纯公共暗子桶 `hb = hidden_bucket(hidden_count)` 构建严格单调凝聚映射 `pb = phase_bucket_from_hb(hb) ∈ {0..4}`（`pb0: h==0 纯明残局`、`pb1: 1..5 少暗尾盘`、`pb2: 6..16 中残过渡`、`pb3: 17..32 中盘争营`、`pb4: >=33 开局拓荒`），天然保证零和反对称、Turn-Invariant 及线程局部 Finny Table 跨桶边界缓存 100% 无损一致；
+   - 二层与输出读出层升级为按桶独立索引 `w2[5][32×256] / b2[5][32] / w_out[5][32]`（预计算 5 组 Hadamard 正交分解 `w2_plus / w2_minus`，文件体积仅 `505,040 B / 493.2 KB`，常驻单核 L2 Cache），C++ 热路径零额外指令开销，加载 `Version 1` 旧版文件自动广播至 5 桶实现零分支 100% 向后兼容；
+   - 新增专项单测 `tests/test_nnue_v5_multibucket.py`：验证单桶隔离路由、整盘穿越 `pb=4->3->2->1->0` 全部边界时 Python `QuantizedNNUE` / `eval_dense_batch` / C++ 全量重算 / C++ Finny 增量四端 **`0.0` 逐位恒等**，空载单叶增量延迟 **`184.43 ns < 190 ns`**。
+2. **热启动五分桶共享+残差 QAT-STE 蒸馏与分阶段温度解耦**（`scripts/train_nnue.py`、`reports/nnue_v5_mb_train.json`）：
+   - `TorchDualPerspectiveNNUE(num_buckets=5)` 采用主干共享 + 分桶残差（`w2 + w2_delta[pb]`）参数化并支持从 `nnue_v4_v5co.jnnue` 无损反量化热启动；针对中盘 `V_RL` 概率锐度与百元搜索分的量纲差异引入固定分阶段校准温度 `[150, 125, 88, 92, 110]` 与验证集分桶读出幅度微调（严禁触碰 `p1_test`），产出 **`models/nnue_v5_mb.jnnue`**：
+   - 同 Stage-A `eval_expert` 基线下超越 `nnue_v4_v5co.jnnue`：`Teacher-Val SearchMAE@0.40` **`16.160 -> 15.776`（`-0.384` 分）**、`SearchMAE@1.00` **`15.143 -> 15.017`（`Corr 0.9905`，创历史最低深搜前瞻误差，且 `pb0..pb4` 全五桶均为正增益）**、`Teacher-V6-Val SearchMAE@1.00` **`15.301 -> 15.118`（`Corr 0.9909`）**，冻结 `p1_v6_62ch/test` 决胜 `AUC` `0.8381 -> 0.8435`。
+3. **阶段 B 权威门禁评测与生产默认装车**（`scripts/eval_stage_b_nnue_v5.py`、`reports/stage_b_nnue_v5_eval.json`、`junqi/nnue.py`、`tests/test_phase4_production_wiring.py`）：
+   - **`JBS-L1`（36 题）**：**`expert3_nnue40` 与 `p4_hybrid` 双双达成 `100.00 / 100.00` 满分（`36/36` Top-1，`0.0%` 恶手）**；
+   - **`JBS-v2 Hard`（90 题高难基准，锁定 `nnue_v2` 冻结 Oracle）**：**`expert3_nnue40 = 88.50 / 100.00`、`p4_hybrid = 84.67 / 100.00`（双引擎恶手率 `0.0%`，全部三维度平均 EV 遗憾恒为 `0.00`）**；
+   - **64 局同底牌互换直面对决（`expert3_nnue40(nnue_v5_mb) vs expert3_nnue40(nnue_v4_v5co)`）**：`14胜 / 37和 / 13负 = 50.78%` 正面占优；**`JBS-L2` 64 局复式赛（`p4_hybrid(nnue_v5_mb) vs expert2`）**：斩获 **`17胜 / 42和 / 5负 = 59.38%`（胜局由 `16` 增至 `17`，`SPRT = accept_h1`）**；
+   - 已将 `junqi/nnue.py::NNUE_CANDIDATE_PATHS` 首选默认升级至 **`models/nnue_v5_mb.jnnue`**（完整保留 `nnue_v4_v5co / nnue_v2 / nnue_v1` 无缝回退链）。
+
+## [2026-11-28] 第五十八批 — V6 路线图阶段 A 收官：`P4混合` 子树解耦注入 `NNUE v4` + 双端可转化残局单猎手封口评估 + `Countermove` 反击启发与分级静步 LMR（P1/P4）
+
+阶段归属：**`P1/P4 HybridDecisionEngine 子树叶节点默认挂载 NNUE v4 (0.25) 与纯明残局 90%~100% 搜索预算动态释放 + Python/C++ 双端逐位一致 (< 1e-11) 可转化残局单猎手卡口逼兑与开局四角空营孤钻中营校准 + 60×60 Countermove 反击启发与基于历史分数的两级静步 LMR`**（受保护基线 SHA256 100% 未动）。
+
+1. **`P4混合` 子树叶节点默认挂载 `NNUE v4` 与纯明残局算力聚焦**（`junqi/hybrid_engine.py`、`junqi/gui.py`）：
+   - `HybridDecisionEngine` 与 GUI `p4_hybrid` / `katago_analyzer` 默认注入 `nnue_weight=0.25`（自动加载 `models/nnue_v4_v5co.jnnue`，缺失时优雅降级为 `0.0`），并将默认缺省模型对齐至 `default_v3_model_path()`（`v5_1_62ch_rl.pt`）；
+   - 针对纯明少子残局（`rem_hidden == 0, mobile <= 6..8`）将 `90%~100%` 时间预算集中赋予 C++ 精确战术搜索与逆推残局库，免除确定性少子残局中冗余的浅层随机树开销。
+2. **双端逐位一致（`0.0` 浮点残差）可转化残局单猎手卡口逼兑与开局中营校准**（`junqi/eval_expert.py`、`src_cpp/src/eval_expert.cpp`）：
+   - 补齐 `_eval_side_conversion` 中 `len(hunters) == 1` 的单猎手封死敌孤帅唯一空出口（`t_esc == 0` 闷杀逼兑 `+34.0` / 单出口抵近截击梯度），严格门控于兑子后可转化条件（`3v2 -> 2v1` 或保留工兵拔旗火种），从根源避免无工兵 `2v2 -> 1v1` 死和局中的拒兑围而不打悖论；
+   - 细化开局孤子（`half_c <= 1`）在四角边营全空（`empty_corners == 4`）时钻入中营的折算系数（`0.25 -> 0.05`），使 `p4_hybrid` 在 `JBS-L1` 开局支点题 `CP_01` 重回满分。
+3. **C++ & Python 搜索树 `60×60 Countermove` 反击表与两级历史感知静步 LMR**（`src_cpp/include/expert_search.h`、`src_cpp/src/expert_search.cpp`、`junqi/search.py`）：
+   - 在限时模式（`use_lmr=True`）新增按对手上步 `(frm, to)` 索引的 `Countermove` 反击着法排序加成（`+42,000` 并豁免 LMR）与两级静步缩减（`depth >= 5, idx >= 10, hist == 0` 缩减 `2 ply`，fail-high 全深重搜）；定深模式（`use_lmr=False`）保持历史逐位 100% 兼容。
+4. **阶段 A 权威标尺验收**（`scripts/eval_stage_a_v6_prep.py`、`reports/stage_a_hybrid_nnue_pin_eval.json`、`tests/test_stage_a_pin_and_cm.py`）：
+   - **`JBS-L1`（36 题）**：**`p4_hybrid` 由 `97.22` 跃升回 `100.00 / 100.00` 满分（`36/36` Top-1，`0.0%` 恶手）**；
+   - **`JBS-v2 Hard`（90 题高难基准）**：**`p4_hybrid` 升至 `84.67 / 100.00`（创混合引擎历史最高分，三大维度平均 EV 遗憾全部清零至 `0.00`，恶手率 `0.0%`）**；
+   - **`JBS-L2`（64 局四轨复式接力赛，对阵同步获得本次评估与搜索增强的新版 `expert2`）**：斩获 **`16胜 / 45和 / 3负 = 60.16%`（败局由 `8` 局压降至仅 `3` 局，决胜胜率由 `73.3%` 飙升至 `84.21%`，`SPRT = accept_h1`）**。
+
 ## [2026-11-28] 第五十七批 — 修复 P4 混合与 GUI KataGo 多主变零窗口伪上界倒挂（`+302` 劣着伪并列）与 1-Ply 后继态胜率倒挂（P1/P4）
 
 阶段归属：**`P1/P4 C++ 多核根搜索 MultiPV-6 全窗口精确保障 + HybridDecisionEngine 零窗口 fail-low 严格上界约束 + 根盘面校准 WDL 单调胜率映射与 GUI 唯一正解图层降噪`**（基于真人实战 [latest_live.json](../games/latest_live.json) 第 84 手精确复现与根因清除）。

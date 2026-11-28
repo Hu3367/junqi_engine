@@ -1,0 +1,302 @@
+{
+  "stage": "V6-Roadmap Stage B (P1/P2/P4: Stockfish-style 5-Bucket NNUE v5 Evaluation)",
+  "elapsed_sec": 497.63,
+  "nnue_v4_v5co": {
+    "nnue_path": "models/nnue_v4_v5co.jnnue",
+    "file_bytes": 438736,
+    "incremental_ns": 187.75,
+    "jbs_l1": {
+      "expert3_nnue40": {
+        "score_100": 100.0,
+        "top1_rate": 1.0,
+        "blunder_rate": 0.0,
+        "missed": []
+      },
+      "p4_hybrid": {
+        "score_100": 100.0,
+        "top1_rate": 1.0,
+        "blunder_rate": 0.0,
+        "missed": []
+      }
+    },
+    "jbs_v2_hard": {
+      "expert3_nnue40": {
+        "score_100": 88.5,
+        "top1_rate": 0.7778,
+        "blunder_rate": 0.0,
+        "dimensions": {
+          "multi_step_sacrifice": {
+            "name_cn": "多步弃子破阵与强制简化",
+            "count": 30,
+            "score_100": 91.0,
+            "top1_rate": 0.8333,
+            "top3_rate": 0.9,
+            "blunder_rate": 0.0,
+            "mean_ev_regret": 0.0
+          },
+          "imperfect_info_risk_flip": {
+            "name_cn": "残池概率推演与风险翻牌",
+            "count": 30,
+            "score_100": 85.0,
+            "top1_rate": 0.7333,
+            "top3_rate": 0.8,
+            "blunder_rate": 0.0,
+            "mean_ev_regret": 0.0
+          },
+          "clock_and_repetition_edge": {
+            "name_cn": "限步边缘转换与反循环攻坚",
+            "count": 30,
+            "score_100": 89.5,
+            "top1_rate": 0.7667,
+            "top3_rate": 1.0,
+            "blunder_rate": 0.0,
+            "mean_ev_regret": 0.0
+          }
+        }
+      },
+      "p4_hybrid": {
+        "score_100": 84.67,
+        "top1_rate": 0.7,
+        "blunder_rate": 0.0,
+        "dimensions": {
+          "multi_step_sacrifice": {
+            "name_cn": "多步弃子破阵与强制简化",
+            "count": 30,
+            "score_100": 85.5,
+            "top1_rate": 0.7333,
+            "top3_rate": 0.8333,
+            "blunder_rate": 0.0,
+            "mean_ev_regret": 0.0
+          },
+          "imperfect_info_risk_flip": {
+            "name_cn": "残池概率推演与风险翻牌",
+            "count": 30,
+            "score_100": 82.0,
+            "top1_rate": 0.6667,
+            "top3_rate": 0.8,
+            "blunder_rate": 0.0,
+            "mean_ev_regret": 0.0
+          },
+          "clock_and_repetition_edge": {
+            "name_cn": "限步边缘转换与反循环攻坚",
+            "count": 30,
+            "score_100": 86.5,
+            "top1_rate": 0.7,
+            "top3_rate": 1.0,
+            "blunder_rate": 0.0,
+            "mean_ev_regret": 0.0
+          }
+        }
+      }
+    }
+  },
+  "nnue_v5_mb": {
+    "nnue_path": "models/nnue_v5_mb.jnnue",
+    "file_bytes": 505040,
+    "incremental_ns": 184.43,
+    "jbs_l1": {
+      "expert3_nnue40": {
+        "score_100": 100.0,
+        "top1_rate": 1.0,
+        "blunder_rate": 0.0,
+        "missed": []
+      },
+      "p4_hybrid": {
+        "score_100": 100.0,
+        "top1_rate": 1.0,
+        "blunder_rate": 0.0,
+        "missed": []
+      }
+    },
+    "jbs_v2_hard": {
+      "expert3_nnue40": {
+        "score_100": 88.5,
+        "top1_rate": 0.7778,
+        "blunder_rate": 0.0,
+        "dimensions": {
+          "multi_step_sacrifice": {
+            "name_cn": "多步弃子破阵与强制简化",
+            "count": 30,
+            "score_100": 91.0,
+            "top1_rate": 0.8333,
+            "top3_rate": 0.9,
+            "blunder_rate": 0.0,
+            "mean_ev_regret": 0.0
+          },
+          "imperfect_info_risk_flip": {
+            "name_cn": "残池概率推演与风险翻牌",
+            "count": 30,
+            "score_100": 85.0,
+            "top1_rate": 0.7333,
+            "top3_rate": 0.8,
+            "blunder_rate": 0.0,
+            "mean_ev_regret": 0.0
+          },
+          "clock_and_repetition_edge": {
+            "name_cn": "限步边缘转换与反循环攻坚",
+            "count": 30,
+            "score_100": 89.5,
+            "top1_rate": 0.7667,
+            "top3_rate": 1.0,
+            "blunder_rate": 0.0,
+            "mean_ev_regret": 0.0
+          }
+        }
+      },
+      "p4_hybrid": {
+        "score_100": 84.67,
+        "top1_rate": 0.7,
+        "blunder_rate": 0.0,
+        "dimensions": {
+          "multi_step_sacrifice": {
+            "name_cn": "多步弃子破阵与强制简化",
+            "count": 30,
+            "score_100": 85.5,
+            "top1_rate": 0.7333,
+            "top3_rate": 0.8333,
+            "blunder_rate": 0.0,
+            "mean_ev_regret": 0.0
+          },
+          "imperfect_info_risk_flip": {
+            "name_cn": "残池概率推演与风险翻牌",
+            "count": 30,
+            "score_100": 82.0,
+            "top1_rate": 0.6667,
+            "top3_rate": 0.8,
+            "blunder_rate": 0.0,
+            "mean_ev_regret": 0.0
+          },
+          "clock_and_repetition_edge": {
+            "name_cn": "限步边缘转换与反循环攻坚",
+            "count": 30,
+            "score_100": 86.5,
+            "top1_rate": 0.7,
+            "top3_rate": 1.0,
+            "blunder_rate": 0.0,
+            "mean_ev_regret": 0.0
+          }
+        }
+      }
+    }
+  },
+  "direct_nnue_64g_v5_vs_v4": {
+    "nnue_a": "models/nnue_v5_mb.jnnue",
+    "nnue_b": "models/nnue_v4_v5co.jnnue",
+    "games": 64,
+    "wins_a": 14,
+    "draws": 37,
+    "losses_a": 13,
+    "score_rate_a": 0.5078,
+    "wilson_95ci": [
+      0.3884,
+      0.6263
+    ],
+    "sprt": {
+      "llr": -2.4105534832036746,
+      "lower": -2.9444389791664403,
+      "upper": 2.9444389791664403,
+      "decision": "continue",
+      "elo0": 0.0,
+      "elo1": 65.0
+    }
+  },
+  "jbs_l2_64g_p4_hybrid_v5_vs_expert2": {
+    "agent_a": "p4_hybrid(v5_1_62ch_rl.pt,260ms)",
+    "agent_b": "expert2",
+    "spec_a": "p4_hybrid",
+    "spec_b": "expert2",
+    "total_games": 64,
+    "boards_per_track": 8,
+    "elapsed_sec": 376.39,
+    "wins_a": 17,
+    "draws": 42,
+    "losses_a": 5,
+    "score_rate_a": 0.5938,
+    "decisive_win_rate_a": 0.7727,
+    "elo_diff_a": 65.9,
+    "wilson_95_ci": [
+      0.4715,
+      0.7054
+    ],
+    "paired_z": {
+      "n": 32,
+      "mean": 1.1875,
+      "sd": 0.3045356062661162,
+      "se": 0.053834798075881804,
+      "z": 3.482877371170093,
+      "p_two_sided": 0.0004960555338379619
+    },
+    "paired_delta": {
+      "n": 32,
+      "mean": 71.47647171954718,
+      "sd": 158.23838429303103,
+      "se": 27.972858644401278,
+      "t": 2.555207983144514,
+      "p_two_sided": 0.010612436571626435,
+      "pos": 16,
+      "neg": 12,
+      "sign_p": 0.570750388058174
+    },
+    "sprt": {
+      "llr": 3.457253482389148,
+      "lower": -2.9444389791664403,
+      "upper": 2.9444389791664403,
+      "decision": "accept_h1",
+      "elo0": 0.0,
+      "elo1": 65.0
+    },
+    "end_reasons": {
+      "flag": 16,
+      "no_capture": 35,
+      "repetition": 4,
+      "immobilized": 6,
+      "micro_ply_cap": 3
+    },
+    "loop_or_limit_draw_rate": 0.6562,
+    "avg_plies": 75.1,
+    "quality_metrics": {
+      "adv_conversion_rate_a": 1.0,
+      "adv_conversion_rate_b": 0.375,
+      "fortress_hold_rate_a": 0.625,
+      "fortress_hold_rate_b": 0.0,
+      "ping_pong_per_100_moves_a": 9.07,
+      "ping_pong_per_100_moves_b": 44.16,
+      "avg_win_plies_a": 19.9,
+      "avg_win_plies_b": 34.6
+    },
+    "tracks": {
+      "half_board_brawl": {
+        "games": 16,
+        "wins_a": 6,
+        "draws": 9,
+        "losses_a": 1,
+        "score_rate_a": 0.6562,
+        "avg_plies": 56.4
+      },
+      "fortress_breaker": {
+        "games": 16,
+        "wins_a": 8,
+        "draws": 5,
+        "losses_a": 3,
+        "score_rate_a": 0.6562,
+        "avg_plies": 64.1
+      },
+      "bomb_commander_duel": {
+        "games": 16,
+        "wins_a": 1,
+        "draws": 15,
+        "losses_a": 0,
+        "score_rate_a": 0.5312,
+        "avg_plies": 98.4
+      },
+      "open_endgame_sprint": {
+        "games": 16,
+        "wins_a": 2,
+        "draws": 13,
+        "losses_a": 1,
+        "score_rate_a": 0.5312,
+        "avg_plies": 81.5
+      }
+    }
+  }
+}
