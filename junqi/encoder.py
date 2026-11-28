@@ -22,6 +22,7 @@ from .state import Action, GameState, Piece
 ACTION_SPACE_SIZE = 3650
 NUM_CHANNELS = 38
 NUM_CHANNELS_V3 = 62  # 38 基础通道 + 24 维逐兵种公共记牌剩余先验平面 (己方12 + 敌方12)
+NUM_CHANNELS_V6 = 74  # 62ch + 12 维显式纯公共铁道/行营一步交战攻防射线平面
 
 # 军衔固定顺序
 RANK_LIST = (
@@ -200,6 +201,11 @@ def encode_state_np(state: GameState, seat: int | None = None,
                 comp_n = float(COMPOSITION[rk])
                 tensor[38 + rk_i, :, :] = float(rem.get(("r", rk), 0)) / comp_n
                 tensor[50 + rk_i, :, :] = float(rem.get(("b", rk), 0)) / comp_n
+
+    # V6 扩展通道 62..73（12 维显式纯公共铁道/行营一步交战攻防平面，仅由前 62 维公开张量确定性导出）
+    if n_ch >= NUM_CHANNELS_V6:
+        from .v6_tactical_planes import compute_v6_tactical_planes_np
+        tensor[62:NUM_CHANNELS_V6] = compute_v6_tactical_planes_np(tensor[:NUM_CHANNELS_V3])
 
     return tensor
 

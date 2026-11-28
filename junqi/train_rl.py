@@ -445,13 +445,27 @@ class StratifiedReplayBuffer:
 _ANCHOR_P1_CACHE: Dict[str, dict] = {}
 
 
-def _load_anchor_p1(p1_dir: str, split: str) -> dict:
-    """缓存加载 p1 客观标签划分（train 约 690MB，只加载一次）。"""
-    key = f"{p1_dir}:{split}"
-    if key not in _ANCHOR_P1_CACHE:
+def _load_anchor_p1(p1_dir: str, split: str, target_channels: Optional[int] = None) -> dict:
+    """缓存加载 p1 客观标签划分（支持 62ch -> 74ch V6 显式攻防平面无损缓存升级）。"""
+    base_key = f"{p1_dir}:{split}"
+    if base_key not in _ANCHOR_P1_CACHE:
         from .train_value_distill import load_p1_arrays
-        _ANCHOR_P1_CACHE[key] = load_p1_arrays(p1_dir, split)
-    return _ANCHOR_P1_CACHE[key]
+        _ANCHOR_P1_CACHE[base_key] = load_p1_arrays(p1_dir, split)
+    base_d = _ANCHOR_P1_CACHE[base_key]
+    if target_channels is None or base_d["x"].shape[1] == target_channels:
+        return base_d
+    up_key = f"{base_key}:{int(target_channels)}"
+    if up_key not in _ANCHOR_P1_CACHE:
+        if int(target_channels) == 74 and base_d["x"].shape[1] == 62:
+            from .v6_tactical_planes import upgrade_62ch_to_74ch_np
+            x_up = upgrade_62ch_to_74ch_np(base_d["x"])
+        elif base_d["x"].shape[1] > int(target_channels):
+            x_up = base_d["x"][:, :int(target_channels)]
+        else:
+            pad_w = ((0, 0), (0, int(target_channels) - base_d["x"].shape[1]), (0, 0), (0, 0))
+            x_up = np.pad(base_d["x"], pad_w, mode="constant")
+        _ANCHOR_P1_CACHE[up_key] = {"x": x_up, "y": base_d["y"], "v": base_d["v"]}
+    return _ANCHOR_P1_CACHE[up_key]
 
 
 def build_anchor_dataset(buffer: StratifiedReplayBuffer, *,
@@ -489,7 +503,10 @@ def build_anchor_dataset(buffer: StratifiedReplayBuffer, *,
     x_p1_sub = p1_tr["x"][idx]
     if x_pool.shape[1] != x_p1_sub.shape[1]:
         target_c = x_pool.shape[1] if len(x_pool) > 0 else x_p1_sub.shape[1]
-        if x_p1_sub.shape[1] < target_c:
+        if target_c == 74 and x_p1_sub.shape[1] == 62:
+            from .v6_tactical_planes import upgrade_62ch_to_74ch_np
+            x_p1_sub = upgrade_62ch_to_74ch_np(x_p1_sub)
+        elif x_p1_sub.shape[1] < target_c:
             pad_w = ((0, 0), (0, target_c - x_p1_sub.shape[1]), (0, 0), (0, 0))
             x_p1_sub = np.pad(x_p1_sub, pad_w, mode="constant")
         elif x_p1_sub.shape[1] > target_c:
@@ -1884,8 +1901,13 @@ def play_selfplay_game(net0: JunqiNet, net1: Optional[JunqiNet] = None,
 def load_blunder_policy_anchors(npz_path: str, in_channels: int = 62) -> dict:
     """加载纯公共态反事实深搜错题库作为 RL 步内 Policy 战术重锚样本（严防自博弈冲淡精确战术与限步纪律）。"""
     with np.load(npz_path) as d:
-        st = d["states"].astype(np.float32)[:, :in_channels]
-        assert st.shape[1] <= 35 or float(np.abs(st[:, 35]).max()) == 0.0, f"致命违规：{npz_path} ch35 != 0"
+        raw_st = d["states"].astype(np.float32)
+        assert raw_st.shape[1] <= 35 or float(np.abs(raw_st[:, 35]).max()) == 0.0, f"致命违规：{npz_path} ch35 != 0"
+        if in_channels == 74 and raw_st.shape[1] == 62:
+            from .v6_tactical_planes import upgrade_62ch_to_74ch_np
+            st = upgrade_62ch_to_74ch_np(raw_st)
+        else:
+            st = raw_st[:, :in_channels]
         mk = d["masks"].astype(bool)
         idx_a = d["teacher_act_indices"]
         sc_a = d["teacher_act_scores"].astype(np.float64)
@@ -2280,7 +2302,11 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
 
     p1_tr_cache: Optional[dict] = None
     try:
-        p1_tr_cache = _load_anchor_p1(eff_anchor_dir, "train")
+        p1_tr_cache = _load_anchor_p1(
+            eff_anchor_dir,
+            "train",
+            target_channels=int(getattr(net, "in_channels", NUM_CHANNELS)),
+        )
     except Exception:
         p1_tr_cache = None
 

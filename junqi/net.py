@@ -441,7 +441,12 @@ class JunqiNet(nn.Module):
             self.register_buffer("value_logit_adj", torch.zeros(3))
 
     def _align_channels(self, x: torch.Tensor) -> torch.Tensor:
-        """输入通道数对齐（裁剪/补零），兼容旧版 36/31 通道模型。"""
+        """输入通道数对齐（裁剪/补零；62ch 喂入 74ch V6 模型时在 GPU 上原位无损合成 12 维显式攻防平面）。"""
+        if x.shape[1] == self.in_channels:
+            return x
+        if self.in_channels == 74 and x.shape[1] == 62:
+            from .v6_tactical_planes import compute_v6_tactical_planes_torch
+            return torch.cat([x, compute_v6_tactical_planes_torch(x)], dim=1)
         if x.shape[1] > self.in_channels:
             x = x[:, :self.in_channels, :, :]
         elif x.shape[1] < self.in_channels:
