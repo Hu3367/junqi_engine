@@ -20,6 +20,17 @@
 > sha256 可复现），探针/重锚/审计脚本的默认路径都已迁移。
 > 详见第二十四批（根因与修复）与第二十五批（泄漏、认输、上限、稳健性）。
 
+## [2026-11-28] 第五十七批 — 修复 P4 混合与 GUI KataGo 多主变零窗口伪上界倒挂（`+302` 劣着伪并列）与 1-Ply 后继态胜率倒挂（P1/P4）
+
+阶段归属：**`P1/P4 C++ 多核根搜索 MultiPV-6 全窗口精确保障 + HybridDecisionEngine 零窗口 fail-low 严格上界约束 + 根盘面校准 WDL 单调胜率映射与 GUI 唯一正解图层降噪`**（基于真人实战 [latest_live.json](../games/latest_live.json) 第 84 手精确复现与根因清除）。
+
+1. **根除 `exact_scores=True` 零窗口 fail-hard 上界倒挂导致的 `#2..#5` 劣着伪并列（`+302`）**（`src_cpp/src/expert_search.cpp`、`junqi/hybrid_engine.py`）：
+   - **根因**：此前 `search_root_parallel(..., exact_all=True)` 仅对前 3 候选跑全窗口，第 4 候选起按 `best_tot - adj_offset - 16.0` 做零窗口探路；当 `#1` 为唯一战术救子正手（如第 84 手 `师(2,1)x(3,0) = +317.6` 救下被围蓝工兵 `(3,1)`，真实 `#2 翻(5,4) = +296.4` 落后 `21.2` 分）时，其余 30 余个无掩护送工兵劣着在零窗口全部 fail-low 返回截断上界 `val = 317.6 - adj - 16.0`，加回 `+adj` 后恒等于 **`+301.6 (+302)`**，反而反超经全窗口诚实估值的真实 `#2 翻(5,4) (+296)` 与 `#3 翻(1,3) (+295)` 并霸占面板 `#2..#5`；
+   - **修复**：升级 C++ 与 Python 根搜索为 **Stockfish 式 MultiPV-6 + 战术走廊联合动态阈值**（前 6 主变全窗口精确估值，第 7 候选起以 `min(第6精确主变分 - 0.25, best_tot - corridor_margin)` 剪枝，凡可进前 6 或走廊者自动全窗口重搜），并在 `HybridDecisionEngine._price_actions` 与 `ponder_mcts_slice` 中强制约束任何 `exact == False` 候选总分严格低于第 6 精确主变（且后台 Pondering 仅向真实 `safe_corridor` 内着法注入 MCTS 加成）。
+2. **根除 1-Ply 静态后继态未结算悬子导致的“劣着胜率高于 `#1` 正手”假象**（`junqi/hybrid_engine.py`、`junqi/gui.py`、`tests/test_gui_fixes.py`）：
+   - **根因**：旧版 `_build_candidate_telemetry` 以未走对手应招的 1-ply 静态后继态 `_last_after_wdl[act]` 为底（送子步在对手尚未吃子前盘面多留一子，且先后手视角切换造成 `#1` 胜率较顶部胜率条骤降近 20%），导致送工兵恶手显示 `胜54%~60%` 高于 `#1` 正手的 `胜46.5%`；
+   - **修复**：统一以根盘面校准 `WDL` 为 `#1 (delta=0)` 锚点并按综合搜索分差单调映射胜/和/负率；同盘第 84 手复测现输出 **`#1 师(2,1)x(3,0) 胜65.7% (+318)`、`#2 翻(5,4) 胜56.7% (+296)`、`#3 翻(1,3) 胜56.1% (+295)`、`#4 排(3,4)->(2,4) 胜53.6% (+289)`**，并在 GUI 对落后 `>=20/25` 分的次选着法自动切换橙色警示色与精简棋盘劣着箭头（新增回归单测 `test_multipv6_no_faillow_ceiling_inversion_and_monotonic_wdl`，全套件绿灯）。
+
 ## [2026-11-27] 第五十六批 — 阶段 C 全闭环收官：V5 RL 记牌旁路代数解耦重锚 + 12 轮 Gumbel 联盟自博弈（`v5_1_62ch_rl.pt`）+ 双向协同蒸馏 `nnue_v4_v5co.jnnue` + 四重权威门控正式装车（P2/P3/P4）
 
 阶段归属：**`P3 V5 28 维记牌旁路代数解耦 Value 重锚与 12 轮 Gumbel Stochastic MCTS 联盟自博弈训练 + P2/P4 184,261 条样本 V5.1↔NNUE v4 QAT-STE 双向反哺蒸馏 + P4 四重权威标尺（冻结盲测 + JBS-L1/v2 Hard + JBS-L2 + 240g 对 V4.2 & 480g 对 best.pt）验收与默认入口正式升级`**（全程 100% 纯公共态 `world=None` / `ch35 == 0.0` 零底牌泄漏，零中间 RL 奖励，零触碰 `datasets/p1_v6_62ch/test` 训练血缘，受保护基线 `models/best.pt` / `models/v4_2_62ch_rail_attn.pt` / `models/nnue_v2.jnnue` 等 SHA256 逐字节零改动）。
