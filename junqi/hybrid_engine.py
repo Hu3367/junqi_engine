@@ -923,6 +923,8 @@ class HybridDecisionEngine:
                         if cs.stopped:
                             aborted = True
                 else:
+                    multipv_k = 6
+                    top_exact_tots: List[float] = []
                     for idx, a in enumerate(layer_cands):
                         if math.isfinite(self.engine.deadline) and time.perf_counter() >= self.engine.deadline:
                             self.engine.stopped = True
@@ -936,19 +938,30 @@ class HybridDecisionEngine:
                         urg_a = urgency_map.get(a, 0.0)
                         adj_offset = prior_map.get(a, 0.0) + after_val_map.get(a, 0.0) + urg_a - r_pen
                         if exact_scores:
-                            use_window = (idx >= 3 and best_total_so_far > -WIN_SCORE * 0.5)
-                            eff_m = corridor_prune_margin
-                            mate_m = 20.0
+                            use_window = (idx >= multipv_k and best_total_so_far > -WIN_SCORE * 0.5)
+                            has_kth = len(top_exact_tots) >= multipv_k
+                            if use_window and best_total_so_far >= WIN_SCORE * 0.5 and not has_kth:
+                                alpha_needed = max(-float(WIN_SCORE), min(float(WIN_SCORE) - 0.5, best_total_so_far + r_pen - 20.0))
+                            elif use_window:
+                                corridor_floor = best_total_so_far - corridor_prune_margin
+                                multipv_floor = (top_exact_tots[multipv_k - 1] - 0.25) if has_kth else (
+                                    best_total_so_far - max(corridor_prune_margin, 60.0)
+                                )
+                                target_tot = min(corridor_floor, multipv_floor)
+                                if target_tot >= WIN_SCORE * 0.5:
+                                    alpha_needed = max(-float(WIN_SCORE), min(float(WIN_SCORE) - 0.5, target_tot + r_pen - 0.5))
+                                else:
+                                    alpha_needed = max(-float(WIN_SCORE), min(float(WIN_SCORE) - 1.0, target_tot - adj_offset))
+                            else:
+                                alpha_needed = -float(WIN_SCORE)
                         else:
                             use_window = (idx > 0 and best_total_so_far > -WIN_SCORE * 0.5)
-                            eff_m = win_margin
-                            mate_m = 0.5
-                        if use_window and best_total_so_far >= WIN_SCORE * 0.5:
-                            alpha_needed = max(-float(WIN_SCORE), min(float(WIN_SCORE) - 0.5, best_total_so_far + r_pen - mate_m))
-                        elif use_window:
-                            alpha_needed = max(-float(WIN_SCORE), min(float(WIN_SCORE) - 1.0, best_total_so_far - adj_offset - eff_m))
-                        else:
-                            alpha_needed = -float(WIN_SCORE)
+                            if use_window and best_total_so_far >= WIN_SCORE * 0.5:
+                                alpha_needed = max(-float(WIN_SCORE), min(float(WIN_SCORE) - 0.5, best_total_so_far + r_pen - 0.5))
+                            elif use_window:
+                                alpha_needed = max(-float(WIN_SCORE), min(float(WIN_SCORE) - 1.0, best_total_so_far - adj_offset - win_margin))
+                            else:
+                                alpha_needed = -float(WIN_SCORE)
                         is_exact_eval = not use_window
 
                         if a.kind == "move":
@@ -991,8 +1004,13 @@ class HybridDecisionEngine:
                         soft_scale = 0.0 if is_imm_draw else (0.01 if abs(val) >= WIN_SCORE * 0.5 else 1.0)
                         tot_a = (val - r_pen) + soft_scale * (prior_map.get(a, 0.0) + after_val_map.get(a, 0.0) + urg_a)
                         layer_totals[a] = tot_a
-                        if is_exact_eval and tot_a > best_total_so_far:
-                            best_total_so_far = tot_a
+                        if is_exact_eval:
+                            top_exact_tots.append(tot_a)
+                            top_exact_tots.sort(reverse=True)
+                            if len(top_exact_tots) > multipv_k:
+                                del top_exact_tots[multipv_k:]
+                            if tot_a > best_total_so_far:
+                                best_total_so_far = tot_a
 
                 if not aborted or not val_map:
                     if not aborted and len(layer_cands) < len(ordered_cands):
@@ -1059,13 +1077,40 @@ class HybridDecisionEngine:
                             )
 
         best_exact_tac = max(non_rep_tacs) if non_rep_tacs else None
+        # 先结算全部经全窗口精确验证 (exact == True) 候选的综合总分，确定零窗口 fail-low 候选的严格上界天花板
+        exact_non_rep_totals: List[float] = []
+        for a in ordered_cands:
+            if not exact_mask.get(a, True):
+                continue
+            val = val_map.get(a, 0.0)
+            r_pen, rep_hit = rep_cache[a]
+            is_imm_draw = (a.kind == "move" and nxt_cache[a].is_terminal() and nxt_cache[a].winner == -1)
+            soft_scale = 0.02 if is_imm_draw else (0.01 if abs(val) >= WIN_SCORE * 0.5 else 1.0)
+            tot_ex = (
+                val - r_pen
+                + soft_scale * (
+                    urgency_map.get(a, 0.0)
+                    + prior_map.get(a, 0.0)
+                    + after_val_map.get(a, 0.0)
+                    + strat_mcts_map.get(a, 0.0)
+                )
+            )
+            if not rep_hit:
+                exact_non_rep_totals.append(tot_ex)
+        exact_non_rep_totals.sort(reverse=True)
+        kth_exact_ref: Optional[float] = (
+            exact_non_rep_totals[min(5, len(exact_non_rep_totals) - 1)]
+            if exact_non_rep_totals else None
+        )
+
         scored: List[Tuple[Action, float]] = []
         non_terminal_scores: List[float] = []
         clamped_tac_map: Dict[Action, float] = {}
         for a in ordered_cands:
             val = val_map.get(a, 0.0)
             r_pen, rep_hit = rep_cache[a]
-            if best_exact_tac is not None and not exact_mask.get(a, True):
+            is_exact_a = bool(exact_mask.get(a, True))
+            if best_exact_tac is not None and not is_exact_a:
                 val = min(val, best_exact_tac + r_pen - self.tactical_corridor_margin - 0.5)
             clamped_tac_map[a] = val - r_pen
             # 强制杀棋/必败区间 (|val| >= WIN_SCORE*0.5) 内每 1.0 分代表快 1 步杀棋 (WIN_SCORE - ply)，
@@ -1081,6 +1126,14 @@ class HybridDecisionEngine:
                     + strat_mcts_map.get(a, 0.0)
                 )
             )
+            if not is_exact_a and kth_exact_ref is not None:
+                # 零窗口 fail-low 候选仅证明其真实分低于零窗口下界，绝不能因 fail-hard 截断上界而倒挂排在
+                # 任何前 6 主变精确候选之上，同时保留网络先验斜率打破平局（消除多劣着同为 +302 的伪并列）
+                cap_tot = (kth_exact_ref - 0.75) + 0.25 * prior_map.get(a, 0.0)
+                if total > cap_tot:
+                    excess = total - cap_tot
+                    total = cap_tot
+                    clamped_tac_map[a] = clamped_tac_map[a] - excess
             scored.append((a, total))
             if not rep_hit and abs(val) < WIN_SCORE * 0.5:
                 non_terminal_scores.append(total)
@@ -1102,6 +1155,7 @@ class HybridDecisionEngine:
             scored.append((a, total))
 
         scored.sort(key=lambda t: t[1], reverse=True)
+        priced_sorted_cands = [a for a, _ in scored if a in priced]
         self._last_corridor_ctx = {
             "pkey": position_key(state),
             "ply": int(state.ply),
@@ -1111,7 +1165,8 @@ class HybridDecisionEngine:
             "urgency_map": dict(urgency_map),
             "clamped_tac_map": dict(clamped_tac_map),
             "exact_mask": dict(exact_mask),
-            "ordered_cands": list(ordered_cands),
+            "kth_exact_ref": kth_exact_ref,
+            "ordered_cands": priced_sorted_cands,
             "safe_corridor": (
                 {
                     a for a in ordered_cands
@@ -1141,10 +1196,12 @@ class HybridDecisionEngine:
         if state.is_terminal():
             return None
         ctx = self._last_corridor_ctx
+        true_safe_corridor: Set[Action] = set()
         if ctx is not None and ctx.get("ply") == int(state.ply) and ctx.get("pkey") == position_key(state):
-            corridor = set(ctx.get("safe_corridor") or ())
+            true_safe_corridor = set(ctx.get("safe_corridor") or ())
+            corridor = set(true_safe_corridor)
             if len(corridor) < 2:
-                corridor = set(ctx.get("ordered_cands", [])[:8])
+                corridor = set(ctx.get("ordered_cands", [])[:6])
         else:
             acts = state.legal_actions()
             if len(acts) < 2:
@@ -1168,16 +1225,32 @@ class HybridDecisionEngine:
         urg_map = ctx.get("urgency_map") or {}
         policy_probs = ctx["policy_probs"]
         exact_mask = ctx["exact_mask"]
-        rescored: List[Tuple[Action, float]] = []
+        use_strat_bonus = len(true_safe_corridor) >= 2
+        exact_pond_tots: List[float] = []
+        raw_pond_tots: Dict[Action, float] = {}
         for a in ctx["ordered_cands"]:
             tac_v = clamped_tac_map.get(a, 0.0)
             soft_scale = 0.01 if abs(tac_v) >= WIN_SCORE * 0.5 else 1.0
+            mcts_b = strat_mcts_map.get(a, 0.0) if (use_strat_bonus and a in true_safe_corridor) else 0.0
             tot = tac_v + soft_scale * (
                 urg_map.get(a, 0.0)
                 + prior_map.get(a, 0.0)
                 + after_val_map.get(a, 0.0)
-                + strat_mcts_map.get(a, 0.0)
+                + mcts_b
             )
+            raw_pond_tots[a] = tot
+            if exact_mask.get(a, True):
+                exact_pond_tots.append(tot)
+        exact_pond_tots.sort(reverse=True)
+        pond_kth_ref = (
+            exact_pond_tots[min(5, len(exact_pond_tots) - 1)]
+            if exact_pond_tots else ctx.get("kth_exact_ref")
+        )
+        rescored: List[Tuple[Action, float]] = []
+        for a in ctx["ordered_cands"]:
+            tot = raw_pond_tots[a]
+            if not exact_mask.get(a, True) and pond_kth_ref is not None:
+                tot = min(tot, (pond_kth_ref - 0.75) + 0.25 * prior_map.get(a, 0.0))
             rescored.append((a, tot))
         rescored.sort(key=lambda t: t[1], reverse=True)
         self.last_analysis = self._build_candidate_telemetry(
@@ -1192,7 +1265,7 @@ class HybridDecisionEngine:
         tac_map: Dict[Action, float],
         exact_mask: Dict[Action, bool],
     ) -> List[dict]:
-        """组装 KataGo 风格候选走法遥测列表（严格基于公共态校准概率与搜索分差）。"""
+        """组装 KataGo 风格候选走法遥测列表（以根节点校准 WDL 为 #1 锚点并按搜索分差单调映射）。"""
         if not top_scored:
             return []
         best_tot = float(top_scored[0][1])
@@ -1208,12 +1281,16 @@ class HybridDecisionEngine:
             elif tot_f <= -WIN_SCORE * 0.5:
                 w_pct, d_pct, l_pct = 0.1, 0.0, 99.9
             else:
-                bw, bd, bl = self._last_after_wdl.get(act, (rw, rd, rl))
-                delta = max(-240.0, min(60.0, tot_f - best_tot))
-                shift = delta / 75.0
-                w_raw = max(1e-4, float(bw)) * math.exp(0.5 * shift)
-                l_raw = max(1e-4, float(bl)) * math.exp(-0.5 * shift)
-                d_raw = max(1e-4, float(bd))
+                # 统一以根盘面校准 WDL (rw, rd, rl) 为 #1 最优着法锚点，按相对最优着法的综合搜索分差
+                # 单调衰减胜率，彻底消除 1-ply 静态后继态未结算悬子与先后手节奏导致的劣着胜率倒挂。
+                delta = max(-300.0, min(0.0, tot_f - best_tot))
+                shift = delta / 42.0
+                w_base = max(1e-4, float(rw))
+                d_base = max(1e-4, float(rd))
+                l_base = max(1e-4, float(rl), min(0.03, -delta / 1800.0))
+                w_raw = w_base * math.exp(0.65 * shift)
+                l_raw = l_base * math.exp(-0.65 * shift)
+                d_raw = d_base
                 z = w_raw + d_raw + l_raw
                 w_pct = 100.0 * w_raw / z
                 d_pct = 100.0 * d_raw / z

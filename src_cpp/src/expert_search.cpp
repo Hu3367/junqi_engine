@@ -804,6 +804,7 @@ std::vector<RootCandResult> ExpertSearch::search_root_parallel(
     std::vector<RootCandResult> results(n);
     if (n == 0) return results;
 
+    constexpr size_t MULTIPV_K = 6;
     const double win_sc = static_cast<double>(EXPERT_WIN_SCORE);
     auto compute_total = [&](double val, const RootCandSpec& sp) -> double {
         double soft_scale = (std::abs(val) >= win_sc * 0.5) ? 0.01 : 1.0;
@@ -811,23 +812,41 @@ std::vector<RootCandResult> ExpertSearch::search_root_parallel(
         return (val - sp.r_pen) + soft_scale * bonus_part;
     };
 
-    auto compute_alpha = [&](size_t idx, double cur_best_tot, const RootCandSpec& sp, bool* out_use_w) -> double {
+    std::vector<double> top_exact_totals;
+    top_exact_totals.reserve(MULTIPV_K + 1);
+    auto record_exact_tot = [&](double tot) {
+        auto it = std::lower_bound(top_exact_totals.begin(), top_exact_totals.end(), tot, std::greater<double>());
+        top_exact_totals.insert(it, tot);
+        if (top_exact_totals.size() > MULTIPV_K) {
+            top_exact_totals.resize(MULTIPV_K);
+        }
+    };
+
+    auto compute_alpha = [&](size_t idx, double cur_best_tot, double kth_exact_tot, bool has_kth,
+                             const RootCandSpec& sp, bool* out_use_w) -> double {
         if (idx == 0 || cur_best_tot <= -win_sc * 0.5) {
             *out_use_w = false;
             return -win_sc;
         }
         if (exact_all) {
-            // 战术走廊窗口剪枝：前 3 主变保持全窗口精确估值，第 4 个起以走廊下界 alpha_needed 截断劣着，
-            // 凡进入走廊的候选均自动触发全窗口重搜，确保走廊内分值 100% 精确无损！
-            if (idx < 3) {
+            // MultiPV-6 + 战术走廊联合精确剪枝：前 6 主变保持全窗口精确估值，第 7 个起以
+            // min(第 6 主变精确分, 最优分 - 走廊带宽) 作为零窗口下界截断劣着；
+            // 凡可能进入前 6 推荐或安全走廊的候选均自动触发全窗口重搜，杜绝零窗口上界伪高分倒挂！
+            if (idx < MULTIPV_K) {
                 *out_use_w = false;
                 return -win_sc;
             }
             *out_use_w = true;
-            if (cur_best_tot >= win_sc * 0.5) {
+            if (cur_best_tot >= win_sc * 0.5 && !has_kth) {
                 return std::max(-win_sc, std::min(win_sc - 0.5, cur_best_tot + sp.r_pen - 20.0));
             }
-            return std::max(-win_sc, std::min(win_sc - 1.0, cur_best_tot - sp.adj_offset - corridor_margin));
+            double corridor_floor = cur_best_tot - corridor_margin;
+            double multipv_floor = has_kth ? (kth_exact_tot - 0.25) : (cur_best_tot - std::max(corridor_margin, 60.0));
+            double target_tot = std::min(corridor_floor, multipv_floor);
+            if (target_tot >= win_sc * 0.5) {
+                return std::max(-win_sc, std::min(win_sc - 0.5, target_tot + sp.r_pen - 0.5));
+            }
+            return std::max(-win_sc, std::min(win_sc - 1.0, target_tot - sp.adj_offset));
         }
         *out_use_w = true;
         if (cur_best_tot >= win_sc * 0.5) {
@@ -884,12 +903,13 @@ std::vector<RootCandResult> ExpertSearch::search_root_parallel(
     double best_total = compute_total(results[0].val, cands[0]);
     double best_raw = results[0].val;
     Action best_act = cands[0].act;
+    record_exact_tot(best_total);
 
     int eff_threads = std::max(1, std::min<int>(num_threads, static_cast<int>(n - 1)));
     if (depth <= 1) eff_threads = 1;  // d=1 仅微秒级，免除线程唤醒开销（已写入 shared_tt_ 供 d>=2 继承）
 
     if (eff_threads == 1) {
-        // 单线程零开销快路径（num_threads==1 时与历史串行循环逐位等价 + 走廊窗口剪枝）
+        // 单线程零开销快路径（num_threads==1 时与历史串行循环逐位等价 + MultiPV/走廊窗口剪枝）
         for (size_t i = 1; i < n; ++i) {
             if (has_deadline_ && std::chrono::steady_clock::now().time_since_epoch() >= deadline_) {
                 set_stopped(true);
@@ -899,7 +919,9 @@ std::vector<RootCandResult> ExpertSearch::search_root_parallel(
                 break;
             }
             bool use_w = false;
-            double a_need = compute_alpha(i, best_total, cands[i], &use_w);
+            bool has_kth = (top_exact_totals.size() >= MULTIPV_K);
+            double kth_tot = has_kth ? top_exact_totals[MULTIPV_K - 1] : best_total;
+            double a_need = compute_alpha(i, best_total, kth_tot, has_kth, cands[i], &use_w);
             bool ex = false;
             double v = eval_single_root_cand_(root_b, cands[i], i, depth, use_w, a_need, &ex);
             if (depth > 1 && is_stopped()) {
@@ -908,10 +930,13 @@ std::vector<RootCandResult> ExpertSearch::search_root_parallel(
             }
             results[i] = RootCandResult{v, ex, true};
             double tot = compute_total(v, cands[i]);
-            if (ex && tot > best_total) {
-                best_total = tot;
-                best_raw = v;
-                best_act = cands[i].act;
+            if (ex) {
+                record_exact_tot(tot);
+                if (tot > best_total) {
+                    best_total = tot;
+                    best_raw = v;
+                    best_act = cands[i].act;
+                }
             }
         }
         shared_stop_ = nullptr;
@@ -966,12 +991,16 @@ std::vector<RootCandResult> ExpertSearch::search_root_parallel(
             if (idx >= n) break;
 
             double snap_best;
+            double snap_kth;
+            bool snap_has_kth;
             {
                 std::lock_guard<std::mutex> lk(best_mtx);
                 snap_best = best_total;
+                snap_has_kth = (top_exact_totals.size() >= MULTIPV_K);
+                snap_kth = snap_has_kth ? top_exact_totals[MULTIPV_K - 1] : best_total;
             }
             bool use_w = false;
-            double a_need = compute_alpha(idx, snap_best, cands[idx], &use_w);
+            double a_need = compute_alpha(idx, snap_best, snap_kth, snap_has_kth, cands[idx], &use_w);
             bool ex = false;
             double v = eng->eval_single_root_cand_(local_root, cands[idx], idx, depth, use_w, a_need, &ex);
             if (eng->stopped || atomic_stop_.load(std::memory_order_relaxed)) {
@@ -983,6 +1012,7 @@ std::vector<RootCandResult> ExpertSearch::search_root_parallel(
             if (ex) {
                 double tot = compute_total(v, cands[idx]);
                 std::lock_guard<std::mutex> lk(best_mtx);
+                record_exact_tot(tot);
                 if (tot > best_total) {
                     best_total = tot;
                     best_raw = v;

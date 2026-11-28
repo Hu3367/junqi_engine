@@ -354,6 +354,7 @@ class GuiApp:
         self.katago_text.tag_config("r1", foreground="#38BDF8")
         self.katago_text.tag_config("r2", foreground="#4ADE80")
         self.katago_text.tag_config("r3", foreground="#FBBF24")
+        self.katago_text.tag_config("warn", foreground="#FB923C")
         self.katago_text.tag_config("muted", foreground="#94A3B8")
         self.katago_text.pack(fill="x", pady=2)
 
@@ -1324,9 +1325,18 @@ class GuiApp:
             sims = self.katago_meta.get("sims", 0)
             sim_str = f"·{sims}v" if sims > 0 else ""
             hdr.config(text=f"AI 预测选点 [{st_tag} d={d_val}{sim_str}]")
+            best_sc = float(self.katago_candidates[0]["score"])
             for c in self.katago_candidates[:4]:
                 rk = c["rank"]
-                tag = "r1" if rk == 1 else ("r2" if rk == 2 else "r3")
+                delta = float(c["score"]) - best_sc
+                if rk == 1:
+                    tag = "r1"
+                elif delta >= -10.0:
+                    tag = "r2"
+                elif delta >= -20.0:
+                    tag = "r3"
+                else:
+                    tag = "warn"
                 v_tail = f"·{c['visits']}v" if c.get("visits", 0) > 0 else ""
                 line = (f"#{rk} {c['label']:<12} "
                         f"胜{c['win_pct']:4.1f}% 和{c['draw_pct']:2.0f}% {c['score']:+.0f}{v_tail}\n")
@@ -1585,8 +1595,13 @@ class GuiApp:
             return
 
         cv = self.canvas
-        cands = self.katago_candidates[:5]
-        best_sc = float(cands[0]["score"]) if cands else 0.0
+        raw_cands = self.katago_candidates[:5]
+        best_sc = float(raw_cands[0]["score"]) if raw_cands else 0.0
+        # 当 #1 为唯一正解（次选已落后 >=25 分，相当于白丢一子以上）时，棋盘仅保留 #1 与 #2 对照，免除劣着箭头视觉干扰
+        cands = [
+            c for c in raw_cands
+            if int(c["rank"]) <= 2 or (float(c["score"]) - best_sc) >= -25.0
+        ]
         move_slot_used: dict[tuple[int, int], int] = {}
         cand_slots: dict[int, int] = {}
         for c in cands:

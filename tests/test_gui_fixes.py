@@ -144,3 +144,81 @@ class TestGuiFixes(unittest.TestCase):
         self.app.refresh()
         items_off = len(self.app.canvas.find_all())
         self.assertLess(items_off, items_on)
+
+    def test_multipv6_no_faillow_ceiling_inversion_and_monotonic_wdl(self):
+        """回归验证：当 #1 为唯一战术救子正手（领先 #2 逾 20 分）时，#2..#5 必须全部经全窗口精确估值，
+        绝不出现零窗口 fail-hard 伪上界 (+302) 倒挂压过真实好手或劣着胜率高于 #1 的假象。
+        """
+        from junqi.ai import default_v3_model_path
+        from junqi.hybrid_engine import HybridDecisionEngine
+        from junqi.rules import COMPOSITION, Rank
+        from junqi.state import Action, GameState, Piece, position_key
+        from collections import Counter
+
+        # 构造复现特征盘面（严格 50 子守恒）：蓝工兵 (3,1) 被红师长 (3,0) 盯死且四周封堵，蓝师长驻营 (2,1) 唯一正手为兑掉 (3,0)，
+        # 同时蓝工兵 (6,3) 在铁道上拥有大量劣质滑行着法（曾因零窗口 fail-low 上界全部伪并列排上 #2..#5）
+        bd = {
+            (11, 4): Piece("r", Rank.QI, True),
+            (10, 3): Piece("r", Rank.LEI, True),
+            (6, 1): Piece("b", Rank.QI, True),
+            (4, 4): Piece("b", Rank.LEI, True),
+            (2, 1): Piece("b", Rank.SHI, True),
+            (2, 3): Piece("b", Rank.PAI, True),
+            (3, 0): Piece("r", Rank.SHI, True),
+            (3, 1): Piece("b", Rank.GONG, True),
+            (3, 2): Piece("b", Rank.LIAN, True),
+            (3, 3): Piece("b", Rank.SHI, True),
+            (3, 4): Piece("b", Rank.PAI, True),
+            (4, 1): Piece("b", Rank.ZHA, True),
+            (4, 2): Piece("r", Rank.YING, True),
+            (4, 3): Piece("b", Rank.LIAN, True),
+            (6, 3): Piece("b", Rank.GONG, True),
+            (7, 3): Piece("r", Rank.GONG, True),
+            (9, 3): Piece("r", Rank.LV, True),
+            (1, 3): Piece("b", Rank.PAI, False),
+            (5, 4): Piece("r", Rank.PAI, False),
+            (0, 1): Piece("r", Rank.JUN, False),
+        }
+        on_board = Counter((pc.color, pc.rank) for pc in bd.values())
+        dead_list = []
+        for clr in ("r", "b"):
+            for rk, total_cnt in COMPOSITION.items():
+                for _ in range(max(0, total_cnt - on_board[(clr, rk)])):
+                    dead_list.append(Piece(clr, rk, True))
+        st = GameState(
+            board=bd,
+            dead=dead_list,
+            seat_color={0: "b", 1: "r"},
+            turn=0,
+            first_flip_done=True,
+            ply=84,
+            quiet=3,
+        )
+        seen = Counter([position_key(st)])
+        hyb = HybridDecisionEngine(
+            model_path=default_v3_model_path(),
+            tactical_depth=4, time_limit_ms=900, strategic_sims=0, device="cpu", seed=2026
+        )
+        eval_res = hyb.evaluate_position(st, history_counts=seen)
+        self.assertEqual(eval_res["best_action"], Action("move", (2, 1), (3, 0)))
+
+        cands = hyb.last_analysis
+        self.assertGreaterEqual(len(cands), 5)
+        for item in cands[:5]:
+            self.assertTrue(item["exact"], f"前 5 推荐着法必须全窗口精确验证，实际 {item}")
+
+        # 胜率必须单调不增（#1 严格对齐根盘面胜率且不低于任何次选劣着）
+        for i in range(len(cands) - 1):
+            self.assertGreaterEqual(
+                cands[i]["win_pct"],
+                cands[i + 1]["win_pct"],
+                f"候选胜率发生倒挂: {cands[i]} vs {cands[i + 1]}",
+            )
+            self.assertGreaterEqual(cands[i]["score"], cands[i + 1]["score"])
+
+        # 无掩护送工兵给红师长/红营长的明显恶手绝不能排进前 4
+        top4_acts = {c["action"] for c in cands[:4]}
+        self.assertNotIn(Action("move", (6, 3), (5, 2)), top4_acts)
+        self.assertNotIn(Action("move", (6, 3), (5, 0)), top4_acts)
+        self.assertNotIn(Action("move", (6, 3), (7, 0)), top4_acts)
+        self.assertNotIn(Action("move", (6, 3), (8, 4)), top4_acts)
