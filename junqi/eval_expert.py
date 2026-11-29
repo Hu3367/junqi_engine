@@ -829,7 +829,7 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
                 if atk_reducible >= len(def_combat) + 1:
                     m_def = len(def_combat)
                     if m_def == 1:
-                        total += 26.0
+                        total += 30.0
                     elif m_def == 2:
                         total += 12.0
                     else:
@@ -933,6 +933,39 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
                             if p_pts > best_pin_pts:
                                 best_pin_pts = p_pts
                 total += best_pin_pts
+
+                # A4. 3v2 双营堡垒枢纽断联与全盘零安全路挤迫 (严守 30.0 > 12.0 + 5.5 + 8.0 = 25.5 兑子降维单调性)
+                if len(def_combat) == 2 and len(atk_combat) >= 3 and atk_reducible >= 2:
+                    def_in_camps = sum(1 for d_idx, _ in def_combat if is_camp((d_idx // 5, d_idx % 5)))
+                    atk_occ_mask = 0
+                    for a_idx, _ in atk_combat:
+                        atk_occ_mask |= 1 << a_idx
+                    locked_camp_mask = 0
+                    joint_safe_w = 0
+                    for d_idx, d_rk in def_combat:
+                        if def_in_camps == 2 and is_camp((d_idx // 5, d_idx % 5)):
+                            for nr, nc in NEIGHBORS[(d_idx // 5, d_idx % 5)]:
+                                c_nb = nr * 5 + nc
+                                if is_camp((nr, nc)) and (atk_occ_mask & (1 << c_nb)):
+                                    locked_camp_mask |= 1 << c_nb
+                        kill_mask = 0
+                        for a_idx, a_rk in atk_combat:
+                            if a_rk == 20 or d_rk == 20 or a_rk >= d_rk:
+                                kill_mask |= _reachable_ray_mask(a_idx, d_idx)
+                        d_esc = _reachable_ray_mask(d_idx, -1) & (~occ_mask)
+                        m_d = d_esc
+                        while m_d:
+                            lsb = m_d & -m_d
+                            sq = lsb.bit_length() - 1
+                            m_d ^= lsb
+                            if is_camp((sq // 5, sq % 5)):
+                                joint_safe_w += 2
+                            elif not (kill_mask & (1 << sq)):
+                                joint_safe_w += 1
+                    n_locked = min(2, bin(locked_camp_mask).count("1"))
+                    camp_lock_pts = n_locked * 5.5
+                    joint_sq_pts = 8.0 if joint_safe_w == 0 else (3.5 if joint_safe_w <= 2 and def_in_camps == 2 else 0.0)
+                    total += camp_lock_pts + joint_sq_pts
 
             # B. 工兵排雷/扛旗护航、护雷守军驱离压迫与直达通道势能（纯明残局满权 1.0；敌旗暴露且暗子<=24 按 0.60 提前引导破阵）
             atk_gongs = [idx for idx, rk in atk_combat if rk == 5]

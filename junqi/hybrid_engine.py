@@ -826,11 +826,12 @@ class HybridDecisionEngine:
 
         # 纯明/极少暗子残局自适应加深（2v1/3v2 围杀与少子排雷收官）：暗子归零或极少且可动子少时，
         # 自动把战术视野放宽至 d=4~10（零时限模式下加 55ms 安全上限，保证基线层必完且绝不卡顿）
+        has_open_sapper = any(pc.revealed and pc.rank == Rank.GONG for pc in state.board.values())
         base_d = max(1, self.tactical_depth)
         max_d = base_d
         if cs is not None and base_d >= 3 and rem_hidden == 0:
             mobile_cnt = mobile_cnt_all
-            if mobile_cnt <= 4:
+            if mobile_cnt <= 4 or (mobile_cnt == 5 and has_open_sapper):
                 max_d = max(base_d, 6)
             elif mobile_cnt <= 6:
                 max_d = max(base_d, 5)
@@ -841,10 +842,9 @@ class HybridDecisionEngine:
         if cs is not None and base_d >= 3 and self.time_limit_ms >= 350:
             max_d = max(max_d, 7 if self.time_limit_ms >= 1000 else 5)
 
-        # 极简纯明工兵破阵收官（零暗子、可动明子 <= 4 且盘面存有工兵火种、C++ 深搜层 >= 6）：
+        # 极简纯明工兵破阵收官（零暗子、可动明子 <= 5 [涵盖含工兵 3v2] 且盘面存有工兵火种、C++ 深搜层 >= 6）：
         # 温和收敛 0/1-ply 神经网络先验权重至 0.45，防止 0-ply 视界偏差翻转 C++ d=6 精确断轨护工与排雷拔旗正手
-        has_open_sapper = any(pc.revealed and pc.rank == Rank.GONG for pc in state.board.values())
-        if rem_hidden == 0 and mobile_cnt_all <= 4 and has_open_sapper and cs is not None and max_d >= 6:
+        if rem_hidden == 0 and mobile_cnt_all <= 5 and has_open_sapper and cs is not None and max_d >= 6:
             open_nn_scale = 0.45
             prior_map = {k: v * open_nn_scale for k, v in prior_map.items()}
             after_val_map = {k: v * open_nn_scale for k, v in after_val_map.items()}

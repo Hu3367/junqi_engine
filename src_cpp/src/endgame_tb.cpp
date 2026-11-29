@@ -1014,7 +1014,10 @@ std::shared_ptr<const Table2v1Gen> get_2v1_general_cached(const Key2v1Gen& key) 
 
 }  // namespace
 
-bool probe_endgame_tb(const JunqiBoard& b, double* out_score, EndgameTBProbeResult* detail) {
+bool probe_endgame_tb_impl(const JunqiBoard& b,
+                           double* out_score,
+                           EndgameTBProbeResult* detail,
+                           bool allow_3piece_bridge) {
     if (b.is_terminal() || b.cfg.allow_suicide_attack || b.cfg.engineer_can_fly_over_pieces) {
         return false;
     }
@@ -1025,8 +1028,9 @@ bool probe_endgame_tb(const JunqiBoard& b, double* out_score, EndgameTBProbeResu
     int flag_sq[2] = {-1, -1};
     int flags_cnt[2] = {0, 0};
     int cnt[2] = {0, 0};
-    int pos_arr[2][2] = {{-1, -1}, {-1, -1}};
-    Rank rk_arr[2][2] = {{Rank::EMPTY, Rank::EMPTY}, {Rank::EMPTY, Rank::EMPTY}};
+    int pos_arr[2][3] = {{-1, -1, -1}, {-1, -1, -1}};
+    Rank rk_arr[2][3] = {{Rank::EMPTY, Rank::EMPTY, Rank::EMPTY},
+                         {Rank::EMPTY, Rank::EMPTY, Rank::EMPTY}};
 
     for (int i = 0; i < NUM_CELLS; ++i) {
         const Piece& p = b.cells[i];
@@ -1039,7 +1043,7 @@ bool probe_endgame_tb(const JunqiBoard& b, double* out_score, EndgameTBProbeResu
         } else if (p.rank == Rank::LEI) {
             mines_mask[c] |= (1ULL << i);
         } else {
-            if (cnt[c] >= 2) return false;
+            if (cnt[c] >= 3) return false;
             pos_arr[c][cnt[c]] = i;
             rk_arr[c][cnt[c]] = p.rank;
             cnt[c]++;
@@ -1047,7 +1051,56 @@ bool probe_endgame_tb(const JunqiBoard& b, double* out_score, EndgameTBProbeResu
     }
 
     if (flags_cnt[0] != 1 || flags_cnt[1] != 1) return false;
-    if (cnt[0] == 0 || cnt[1] == 0 || cnt[0] + cnt[1] > 3) return false;
+    if (cnt[0] == 0 || cnt[1] == 0) return false;
+
+    const int turn_c = (turn_color == Color::RED) ? 0 : 1;
+
+    // 3v2 / 3v1 一步吃子/对兑入表精确前瞻桥接（仅在 3 子优势方行棋时触发，深度上限为 1）
+    if (cnt[0] + cnt[1] > 3) {
+        if (!allow_3piece_bridge) return false;
+        const bool is_atk_turn =
+            (cnt[0] == 3 && cnt[1] <= 2 && turn_c == 0) ||
+            (cnt[1] == 3 && cnt[0] <= 2 && turn_c == 1);
+        if (!is_atk_turn) return false;
+
+        int best_dtm = 9999;
+        std::vector<Action> acts = b.legal_actions();
+        for (const Action& a : acts) {
+            if (a.kind != ActionKind::MOVE || b.cells[a.to].is_empty()) continue;
+            JunqiBoard child = b;
+            apply_expert(child, a);
+            if (child.is_terminal()) {
+                if (child.winner == static_cast<int>(b.turn)) {
+                    if (b.cfg.max_plies <= 0 || b.ply + 1 <= b.cfg.max_plies) {
+                        best_dtm = std::min(best_dtm, 1);
+                    }
+                }
+                continue;
+            }
+            EndgameTBProbeResult cdet{};
+            probe_endgame_tb_impl(child, nullptr, &cdet, false);
+            if (cdet.hit && cdet.outcome == -1) {
+                int cand_dtm = 1 + cdet.dtm;
+                if (b.cfg.max_plies <= 0 || b.ply + cand_dtm <= b.cfg.max_plies) {
+                    best_dtm = std::min(best_dtm, cand_dtm);
+                }
+            }
+        }
+        if (best_dtm < 9999) {
+            double sc = static_cast<double>(EXPERT_WIN_SCORE - (b.ply + best_dtm));
+            if (detail != nullptr) {
+                detail->hit = true;
+                detail->outcome = 1;
+                detail->dtm = best_dtm;
+                detail->score = sc;
+            }
+            if (out_score != nullptr) *out_score = sc;
+            return true;
+        }
+        return false;
+    }
+
+    if (cnt[0] >= 3 || cnt[1] >= 3) return false;
 
     int dead_mines[2] = {0, 0};
     for (const auto& dp : b.dead) {
@@ -1065,7 +1118,6 @@ bool probe_endgame_tb(const JunqiBoard& b, double* out_score, EndgameTBProbeResu
     if (b.cfg.flag_gong_only) cfg_bits |= CFG_FLAG_GONG_ONLY;
     if (b.cfg.flag_needs_mines_cleared) cfg_bits |= CFG_FLAG_CLEAR_LEI;
 
-    const int turn_c = (turn_color == Color::RED) ? 0 : 1;
     int8_t raw_v = 0;
 
     if (cnt[0] == 1 && cnt[1] == 1) {
@@ -1158,6 +1210,10 @@ bool probe_endgame_tb(const JunqiBoard& b, double* out_score, EndgameTBProbeResu
     }
     if (out_score != nullptr) *out_score = sc;
     return true;
+}
+
+bool probe_endgame_tb(const JunqiBoard& b, double* out_score, EndgameTBProbeResult* detail) {
+    return probe_endgame_tb_impl(b, out_score, detail, true);
 }
 
 EndgameTBProbeResult probe_endgame_tb_blob(const std::string& blob) {

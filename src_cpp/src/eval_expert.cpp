@@ -1149,7 +1149,7 @@ double eval_expert_cpp(const ExpertState& st, int seat,
                     if (atk_r[i] == 20 || atk_r[i] >= def_max_rk) atk_reducible++;
                 }
                 if (atk_reducible >= n_def + 1) {
-                    if (n_def == 1) total += 26.0;
+                    if (n_def == 1) total += 30.0;
                     else if (n_def == 2) total += 12.0;
                     else total += 4.0;
                 }
@@ -1252,6 +1252,52 @@ double eval_expert_cpp(const ExpertState& st, int seat,
                     }
                 }
                 total += best_pin_pts;
+
+                // A4. 3v2 双营堡垒枢纽断联与全盘零安全路挤迫 (严守 30.0 > 12.0 + 5.5 + 8.0 单调降维性，与 Python 0.0 逐位一致)
+                if (n_def == 2 && n_atk >= 3 && atk_reducible >= 2) {
+                    int def_in_camps = 0;
+                    for (int i = 0; i < n_def; ++i) {
+                        if (is_camp_idx(static_cast<uint8_t>(def_c[i]))) def_in_camps++;
+                    }
+                    uint64_t atk_occ_mask = 0ULL;
+                    for (int j = 0; j < n_atk; ++j) {
+                        atk_occ_mask |= (uint64_t{1} << atk_c[j]);
+                    }
+                    uint64_t locked_camp_mask = 0ULL;
+                    int joint_safe_w = 0;
+                    for (int i = 0; i < n_def; ++i) {
+                        int d_idx = def_c[i], d_rk = def_r[i];
+                        if (def_in_camps == 2 && is_camp_idx(static_cast<uint8_t>(d_idx))) {
+                            const CellNeighbors& dnb = nb_of(d_idx);
+                            for (int k = 0; k < dnb.count; ++k) {
+                                int c_nb = dnb.neighbors[k];
+                                if (is_camp_idx(static_cast<uint8_t>(c_nb)) &&
+                                    (atk_occ_mask & (uint64_t{1} << c_nb))) {
+                                    locked_camp_mask |= (uint64_t{1} << c_nb);
+                                }
+                            }
+                        }
+                        uint64_t kill_mask = 0ULL;
+                        for (int j = 0; j < n_atk; ++j) {
+                            if (atk_r[j] == 20 || d_rk == 20 || atk_r[j] >= d_rk) {
+                                kill_mask |= reachable_ray_mask(atk_c[j], d_idx);
+                            }
+                        }
+                        uint64_t d_esc = reachable_ray_mask(d_idx, -1) & (~occ_mask);
+                        for (int sq = 0; sq < NUM_CELLS; ++sq) {
+                            if (!(d_esc & (uint64_t{1} << sq))) continue;
+                            if (is_camp_idx(static_cast<uint8_t>(sq))) joint_safe_w += 2;
+                            else if (!(kill_mask & (uint64_t{1} << sq))) joint_safe_w += 1;
+                        }
+                    }
+                    int n_locked = 0;
+                    uint64_t tmp_lk = locked_camp_mask;
+                    while (tmp_lk != 0ULL) { tmp_lk &= (tmp_lk - 1ULL); ++n_locked; }
+                    if (n_locked > 2) n_locked = 2;
+                    double camp_lock_pts = n_locked * 5.5;
+                    double joint_sq_pts = (joint_safe_w == 0) ? 8.0 : ((joint_safe_w <= 2 && def_in_camps == 2) ? 3.5 : 0.0);
+                    total += camp_lock_pts + joint_sq_pts;
+                }
             }
 
             // B. 工兵排雷/扛旗护航、护雷守军驱离压迫与直达通道势能

@@ -489,10 +489,21 @@ double ExpertQSearch::_qsearch(JunqiBoard& b, double alpha, double beta, int dep
     if (stand_pat > alpha) alpha = stand_pat;
     if (depth_left <= 0) return stand_pat;
 
+    int mob_cnt = 0;
+    if (est.hidden_count == 0) {
+        for (int i = 0; i < NUM_CELLS; ++i) {
+            if (est.occupied[i] && est.revealed[i] && est.rank[i] != 21 && est.rank[i] != 22) {
+                mob_cnt++;
+            }
+        }
+    }
+    const bool tb_endgame_zone = (est.hidden_count == 0 && mob_cnt <= 5);
+    const bool mate_alpha = (alpha >= EXPERT_WIN_SCORE * 0.5);
+
     double max_piece_val = 0.0;
     for (double v : w.piece) max_piece_val = std::max(max_piece_val, v);
     double big_delta = max_piece_val + 200.0;
-    if (stand_pat + big_delta < alpha) return alpha;
+    if (!tb_endgame_zone && !mate_alpha && stand_pat + big_delta < alpha) return alpha;
 
     Color my = b.my_color();
     std::vector<Action> acts = b.legal_actions();
@@ -564,7 +575,7 @@ double ExpertQSearch::_qsearch(JunqiBoard& b, double alpha, double beta, int dep
 
     for (const Action& a : tactical) {
         const Piece& t = b.cells[a.to];
-        if (!t.is_empty() && t.rank != Rank::QI) {
+        if (!tb_endgame_zone && !t.is_empty() && t.rank != Rank::QI) {
             double victim_val = piece_val(w, t.rank);
             if (stand_pat + victim_val + 75.0 < alpha) continue;
         }

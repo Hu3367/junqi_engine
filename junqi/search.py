@@ -989,11 +989,18 @@ class ExpertSearchEngine:
             # 静态近似值：既非上界也非下界，**不入表**（入了会污染真实分数）
             return stand_pat
 
-        # Delta Pruning (大 Delta 剪枝)
-        # 若即便吃掉全盘最贵子力（或军旗），加上安全裕量后依然无法超越 alpha，则提前剪枝
+        # Delta Pruning (大 Delta 剪枝；杀棋窗口或 <=5 机动子纯明残局禁剪，严防漏掉一步拔旗或吃子入逆推库必杀)
+        rem_hid_qs = state.remaining_hidden_count()
+        mob_cnt_qs = (
+            sum(1 for pc in state.board.values() if pc.revealed and pc.rank not in (Rank.LEI, Rank.QI))
+            if rem_hid_qs == 0
+            else 99
+        )
+        tb_endgame_zone = (rem_hid_qs == 0 and mob_cnt_qs <= 5)
+        mate_alpha = (alpha >= WIN_SCORE * 0.5)
         max_piece_val = max(self.w.piece.values()) if (self.w and self.w.piece) else 100.0
         big_delta = max_piece_val + 200.0
-        if stand_pat + big_delta < alpha:
+        if not tb_endgame_zone and not mate_alpha and stand_pat + big_delta < alpha:
             if zkey is not None:
                 self.qtt.store(zkey, depth_left, alpha, FLAG_UPPER_BOUND)
             return alpha
@@ -1037,9 +1044,9 @@ class ExpertSearchEngine:
 
         delta_pruned = False
         for a in tactical_moves:
-            # 局部 Delta 剪枝 (针对具体被吃子力价值，裕量 75.0 覆盖唯一工兵 +18 与主力解困 +28 非线性摆动)
+            # 局部 Delta 剪枝 (纯明 <=5 机动子残局禁剪以防漏检 3v2->2v1 / 排雷入表必杀)
             target = state.board.get(a.to)
-            if target is not None and target.rank != Rank.QI:
+            if not tb_endgame_zone and target is not None and target.rank != Rank.QI:
                 victim_val = self.w.piece.get(target.rank, 30.0)
                 if stand_pat + victim_val + 75.0 < alpha:
                     delta_pruned = True

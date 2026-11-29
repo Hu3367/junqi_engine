@@ -20,6 +20,22 @@
 > sha256 可复现），探针/重锚/审计脚本的默认路径都已迁移。
 > 详见第二十四批（根因与修复）与第二十五批（泄漏、认输、上限、稳健性）。
 
+## [2026-11-29] 第六十三批 — `JBS-v2.1 Audited`（100 题）完备化审计基准上线（`p4_hybrid = 95.50`）+ C++ / Python 双端 `3v2` 兑子入表桥接、`QSearch` 杀棋窗口防误剪与单调双营挤迫优化（P1/P4）
+
+阶段归属：**`P1/P4 评测体系完备化校准（保持历史 JBS-v2 Hard 90 题逐字节冻结不变，新增经 EndgameTB 与未截断 d=6 Oracle 严格占优审计的 100 题 JBS-v2.1 Audited）+ C++ 3v2/3v1 一步吃子/对兑入表前瞻桥接 + 双端 QSearch 杀棋/纯明少子窗口防 Delta 误剪 + 满足 3v2->2v1 严格降维单调性的双营枢纽断联评估`**（全程 `world=None` / `ch35 == 0.0` 零底牌泄漏，受保护基线与现役默认 `models/v6_1_74ch_rl.pt` / `models/nnue_v5_mb.jnnue` SHA256 逐字节零改动）。
+
+1. **上线 `JBS-v2.1 Audited`（100 题）完备化高难基准，严格冻结原 `JBS-v2 Hard`（90 题）**（`junqi/jbs_v2_audited.py`、`tests/test_jbs_v2_audited.py`）：
+   - 原 `junqi/jbs_v2_hard.py` 保持逐字节零改动（`p4_hybrid = 85.67 > expert6_nnue40 = 85.33`）；
+   - 新建 `junqi/jbs_v2_audited.py`：根治原 `MS_19..24` 兑子后五连营内 `1v1` 图论死和（`0.0`）的历史错标（改置右上口袋配合 `quiet=65` 时钟，经 `EndgameTB` 逆推验证 100% 强制困毙必杀），补全 `MS_27..30`（驻营司令一步生擒敌军长与 `(1,1)` 等价断轨）、`RF_19..30`（对称安全相邻空营）、`CR_07..18`（`quiet=69` 全静步和棋与工兵飞轨挖护旗雷）及 `CR_25..30`（`2v1` 逆推库全部非重复最短必杀）等价/更优正手，并新增第 4 正交高难轨道 **`endgame_3v2_fortress_break`（`FB_01..FB_10`）**；全部 100 题通过未截断 `[-WIN_SCORE, WIN_SCORE]` Oracle 严格占优断言。
+2. **C++ `3v2 / 3v1` 一步吃子/对兑入表桥接、`QSearch` 杀棋/残局防误剪与单调双营挤迫评估**（`src_cpp/src/endgame_tb.cpp`、`src_cpp/src/expert_qsearch.cpp`、`src_cpp/src/eval_expert.cpp`、`junqi/eval_expert.py`、`junqi/search.py`、`junqi/hybrid_engine.py`、`tests/test_endgame_3v2_breakthrough.py`）：
+   - **`EndgameTB` 3 子一步入表桥接**：在 `probe_endgame_tb` 中为纯明 `3v2 / 3v1` 优势行棋方新增深度上限为 1 的吃子/同归于尽（如 `SI x SI`、`ZHA x JUN`）入表前瞻，一旦存在合法吃子直接终结或转入 `1v1 / 2v1` 逆推必胜态（`cdet.outcome == -1`），在 `depth=0` 叶子即精确返回 `EXPERT_WIN_SCORE - (ply + 1 + child_dtm)`；
+   - **`QSearch` 杀棋窗口与纯明少子残局防 Delta 误剪**：修复双端 `_qsearch` 在高 `alpha`（`>= WIN_SCORE * 0.5` PVS 杀棋探测窗口）或纯明 `<= 5` 机动子残局下因 `stand_pat + big_delta < alpha` / `victim_val + 75 < alpha` 提前剪掉一步拔旗及 `3v2 -> 2v1` / 排雷入表必杀的历史盲区（中盘非杀棋窗口 `0%` 额外开销）；
+   - **满足降维单调性的 `3v2` 双营枢纽断联与全盘零安全路挤迫**：将 `2v1` 基础转化分升至 `30.0`（严格大于 `3v2` 满额 `12.0 + 5.5 + 8.0 = 25.5`，杜绝拒兑保分反噬），对敌双守军龟缩双营时我方占据相邻共享空营断联赋予 `+5.5`、双守军联合零安全逃路（Zugzwang）赋予 `+8.0`（全二进制定点系数，Python 与 C++ 跨 148 态及定深搜索误差 `< 1e-11`），并为含工兵纯明 `3v2`（`mobile_cnt == 5`）开放 `p4_hybrid` `d=6` 精确深搜。
+3. **第六十三批空载四维权威门控验收**（`scripts/eval_batch63_v2_1_and_3v2.py`、`reports/batch63_v2_1_audited_and_3v2_eval.json`）：
+   - **历史冻结标尺零退化**：`p4_hybrid(v6_1)` 稳守 **`JBS-L1 = 100.00 / 100.00`**、冻结 `JBS-v2 Hard (90)` **`85.67`**（高于 `expert6_nnue40` 的 `85.33`）；
+   - **完备化新标尺 `JBS-v2.1 Audited`（100 题）**：**`p4_hybrid(v6_1)` 斩获 `95.50 / 100.00`（Top-1 `90.0%`、Top-3 `100.0%`、恶手率 `0.0%`、平均遗憾 `0.00`，超越 `expert6_nnue40` 的 `94.30`；其中残池风险翻牌 `100.0`、限步反循环 `100.0`、多步弃子 `91.0`、新增 `3v2` 破阵轨 `82.0`）**，同期 `nn_policy(v6_1) = 74.90`、`gumbel_mcts_48(v6_1) = 74.95`；
+   - **实战对局破和增胜（同 `seed=20261129` `JBS-L2` 64 局对标第六十二批）**：在对手 `expert2` 同步获得底层升级的硬仗下，**胜局由 `22` 局升至 `24` 局、和局由 `38` 局压降至 `35` 局（`24胜 / 35和 / 5负 = 64.84%`，`Elo +106.3`，`z = +5.05, p = 4.4e-7`，`SPRT = accept_h1`）**——其中限步/循环拖和率由 **`59.38%` 降至 `54.69%`（`-4.69pp`）**，`bomb_commander_duel` 胜局翻倍（`2W/14D/0L -> 4W/12D/0L = 62.50%`），优势转化率保持 **`100.0%`**；专项 `3v2` 三轨 48 局赛取得 `15胜26和7负 = 58.33%`（胜负比 `> 2:1`）。
+
 ## [2026-11-29] 第六十二批 — 方向 1 收官：`P4混合` 双脑协同解耦仲裁全面升级（`JBS-v2 Hard = 85.67` 新高）+ `V6.1 -> NNUE v6` 五分桶反向蒸馏与严谨门控治理（P1/P2/P4）
 
 阶段归属：**`P1/P2/P4 HybridDecisionEngine 双脑协同解耦仲裁（avoid 全链路透传 + 杀棋步距软惩罚剥离 + 重点子分层暗池采样 + 将帅暴露守卫贝叶斯翻牌走廊 + 纯明工兵尾盘降噪）+ V6.1 74ch 反向蒸馏五分桶 models/nnue_v6_mb.jnnue 同口径校准选型 + P4 空载四维门禁验收`**（全程 `world=None` / `ch35 == 0.0` 零底牌泄漏，受保护基线与现役默认 `models/v6_1_74ch_rl.pt` / `models/nnue_v5_mb.jnnue` SHA256 逐字节零改动）。
