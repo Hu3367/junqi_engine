@@ -274,7 +274,8 @@ class HybridDecisionEngine:
 
     def evaluate_position(self, state: GameState,
                           tracker: Optional[BeliefTracker] = None,
-                          history_counts: Optional[dict] = None) -> dict:
+                          history_counts: Optional[dict] = None,
+                          avoid: Optional[Set] = None) -> dict:
         """评估当前局面的胜/和/负概率、期望标量值与关键推荐走法。"""
         acts = state.legal_actions()
         if not acts or state.is_terminal():
@@ -310,7 +311,7 @@ class HybridDecisionEngine:
 
         # QSearch + Expectiminimax 全走子覆盖战术定价 + 相对对数先验有界融合
         scored_actions = self._price_actions(
-            state, policy_probs, history_counts=history_counts, avoid=None,
+            state, policy_probs, history_counts=history_counts, avoid=avoid,
             exact_scores=True, root_scalar_val=scalar_val,
         )
         best_act = scored_actions[0][0] if scored_actions else acts[0]
@@ -360,20 +361,8 @@ class HybridDecisionEngine:
             )
             return scored[:1] if scored else [(acts[0], 0.0)]
 
-        eval_info = self.evaluate_position(state, history_counts=history_counts)
+        eval_info = self.evaluate_position(state, history_counts=history_counts, avoid=avoid)
         scored = eval_info.get("action_scores", [])
-        if not scored and acts:
-            scored = [(acts[0], 0.0)]
-
-        if avoid:
-            adjusted = []
-            for a, s in scored:
-                if a.kind == "move" and position_key(state.apply(a)) in avoid:
-                    s -= self.rep_penalty
-                adjusted.append((a, s))
-            adjusted.sort(key=lambda t: t[1], reverse=True)
-            scored = adjusted
-
         if not scored and acts:
             scored = [(acts[0], 0.0)]
 
@@ -462,10 +451,16 @@ class HybridDecisionEngine:
                 arrs.append(encode_state_np(nxt, seat=nxt.turn, world=None, in_channels=in_ch))
 
         if flip_cands:
+            from .search import _STAR1_IMPORTANCE
             rem = state.remaining_types()
             total_hidden = sum(rem.values())
             if total_hidden > 0:
-                top_rem = sorted(rem.items(), key=lambda kv: kv[1], reverse=True)[:4]
+                # 优先覆盖炸弹/司令/军长等高战术冲击身份，避免仅按剩余枚数前4截断而漏掉敌方核威胁
+                top_rem = sorted(
+                    rem.items(),
+                    key=lambda kv: (_STAR1_IMPORTANCE.get(kv[0][1], 1), kv[1], kv[0][0], int(kv[0][1])),
+                    reverse=True,
+                )[:8]
                 top_cnt_sum = sum(cnt for _, cnt in top_rem) or 1
                 for fa in flip_cands[:6]:
                     sub_indices: List[Tuple[int, float]] = []
@@ -703,15 +698,18 @@ class HybridDecisionEngine:
                 flips.append(a)
 
         cand_set: Set[Action] = set(moves)
+        top_nn_flip: Optional[Action] = None
+        s_flip_mass = sum(float(policy_probs.get(a, 0.0)) for a in flips)
         if flips:
+            by_nn = sorted(flips, key=lambda a: policy_probs.get(a, 0.0), reverse=True)
+            top_nn_flip = by_nn[0] if by_nn else None
             if self.candidate_k >= len(policy_probs):
                 cand_set.update(flips)
             else:
-                max_flips = 4 if moves else 8
+                max_flips = 5 if moves else 8
                 by_heur = sorted(flips, key=lambda a: self.engine._score_action(a, state, 0, tt_move), reverse=True)
-                by_nn = sorted(flips, key=lambda a: policy_probs.get(a, 0.0), reverse=True)
                 cand_set.update(by_heur[:max_flips])
-                cand_set.update(by_nn[:1])
+                cand_set.update(by_nn[:3])
 
         prior_map = self._build_group_prior_map(policy_probs, moves, flips)
 
@@ -729,26 +727,27 @@ class HybridDecisionEngine:
                 nxt = state.apply(a)
                 nxt_cache[a] = nxt
                 pkey = position_key(nxt)
-                pen = 0.0
+                rep_pen = 0.0
                 hit = False
                 if avoid and pkey in avoid:
-                    pen += self.rep_penalty
+                    rep_pen += self.rep_penalty
                     hit = True
                 if history_counts:
                     c = history_counts.get(pkey, 0)
                     if c >= 2:
-                        pen += self.rep_penalty
+                        rep_pen += self.rep_penalty
                         hit = True
                     elif c == 1:
-                        pen += self.rep_penalty * 0.1
+                        rep_pen += self.rep_penalty * 0.1
+                urg = compute_root_urgency_adjustment(state, a)
                 shuttle_pen = idle_camp_shuttle_penalty(state, a)
                 if shuttle_pen > 0.0:
-                    pen += shuttle_pen
+                    urg -= shuttle_pen
                 if is_unfavorable_bomb_trade(state, a):
-                    pen += UNFAVORABLE_BOMB_TRADE_PENALTY
+                    urg -= UNFAVORABLE_BOMB_TRADE_PENALTY
                     bad_bomb_set.add(a)
-                urgency_map[a] = compute_root_urgency_adjustment(state, a)
-                rep_cache[a] = (pen, hit)
+                urgency_map[a] = urg
+                rep_cache[a] = (rep_pen, hit)
             else:
                 urgency_map[a] = 0.0
                 rep_cache[a] = (0.0, False)
@@ -789,6 +788,13 @@ class HybridDecisionEngine:
             if pc.revealed and pc.rank not in (Rank.LEI, Rank.QI)
         )
         pure_open_few_endgame = (rem_hidden == 0 and mobile_cnt_all <= 8)
+        has_high_cap = any(
+            (t := state.board.get(a.to)) is not None
+            and t.revealed
+            and (t.rank in (Rank.SI, Rank.JUN, Rank.SHI, Rank.LV, Rank.ZHA, Rank.QI)
+                 or (t.rank == Rank.LEI and (m := state.board.get(a.frm)) is not None and m.rank == Rank.GONG))
+            for a in moves
+        )
         overall_deadline: Optional[float] = None
         use_dual_stage_budget = (
             self.time_limit_ms >= 350
@@ -798,7 +804,12 @@ class HybridDecisionEngine:
         )
         if self.time_limit_ms > 0:
             overall_deadline = time.perf_counter() + self.time_limit_ms / 1000.0
-            tac_ratio = 0.90 if pure_open_few_endgame else 0.68
+            if pure_open_few_endgame:
+                tac_ratio = 0.92
+            elif has_high_cap:
+                tac_ratio = 0.76
+            else:
+                tac_ratio = 0.65
             tac_ms = int(self.time_limit_ms * tac_ratio) if use_dual_stage_budget else self.time_limit_ms
             self.engine.deadline = time.perf_counter() + tac_ms / 1000.0
             if cs is not None:
@@ -814,7 +825,7 @@ class HybridDecisionEngine:
         eff_threads = default_search_threads(self.time_limit_ms, self.search_threads)
 
         # 纯明/极少暗子残局自适应加深（2v1/3v2 围杀与少子排雷收官）：暗子归零或极少且可动子少时，
-        # 自动把战术视野放宽至 d=4~6（零时限模式下加 55ms 安全上限，保证基线层必完且绝不卡顿）
+        # 自动把战术视野放宽至 d=4~10（零时限模式下加 55ms 安全上限，保证基线层必完且绝不卡顿）
         base_d = max(1, self.tactical_depth)
         max_d = base_d
         if cs is not None and base_d >= 3 and rem_hidden == 0:
@@ -826,9 +837,17 @@ class HybridDecisionEngine:
             elif mobile_cnt <= 8 and len(ordered_cands) <= 16:
                 max_d = max(base_d, 4)
         elif cs is not None and base_d >= 3 and self.time_limit_ms >= 350 and 1 <= rem_hidden <= 4 and len(ordered_cands) <= 14:
-            max_d = max(base_d, 4)
+            max_d = max(base_d, 5)
         if cs is not None and base_d >= 3 and self.time_limit_ms >= 350:
             max_d = max(max_d, 7 if self.time_limit_ms >= 1000 else 5)
+
+        # 极简纯明工兵破阵收官（零暗子、可动明子 <= 4 且盘面存有工兵火种、C++ 深搜层 >= 6）：
+        # 温和收敛 0/1-ply 神经网络先验权重至 0.45，防止 0-ply 视界偏差翻转 C++ d=6 精确断轨护工与排雷拔旗正手
+        has_open_sapper = any(pc.revealed and pc.rank == Rank.GONG for pc in state.board.values())
+        if rem_hidden == 0 and mobile_cnt_all <= 4 and has_open_sapper and cs is not None and max_d >= 6:
+            open_nn_scale = 0.45
+            prior_map = {k: v * open_nn_scale for k, v in prior_map.items()}
+            after_val_map = {k: v * open_nn_scale for k, v in after_val_map.items()}
 
         use_cpp_batch_root = (
             cs is not None
@@ -864,17 +883,24 @@ class HybridDecisionEngine:
                 best_total_so_far = -math.inf
                 aborted = False
                 if d >= 3 and self.time_limit_ms > 0 and moves and val_map:
-                    # 深层（d>=3）限时模式：100% 保留全部合法 move，翻棋仅复检 d-1 排序前 3 候选，确保中盘稳定穿透 d=3
+                    # 深层（d>=3）限时模式：100% 保留全部合法 move，翻棋保留 d-1 前 3 候选及网络首选翻棋
                     layer_cands: List[Action] = []
                     kept_flips = 0
                     for cand_a in ordered_cands:
                         if cand_a.kind == "move":
                             layer_cands.append(cand_a)
-                        elif kept_flips < 3:
+                        elif kept_flips < 3 or (top_nn_flip is not None and cand_a == top_nn_flip and s_flip_mass >= 0.18):
                             layer_cands.append(cand_a)
                             kept_flips += 1
                 else:
-                    layer_cands = ordered_cands
+                    layer_cands = list(ordered_cands)
+
+                # 当网络对翻棋具有显著总概率偏好 (s_flip_mass >= 0.18) 时，确保网络 #1 翻棋进入 MultiPV-6 全窗口槽位获得精确 Star1 估值
+                if top_nn_flip is not None and s_flip_mass >= 0.18 and top_nn_flip in layer_cands:
+                    fl_pos = layer_cands.index(top_nn_flip)
+                    if fl_pos >= 6:
+                        layer_cands.pop(fl_pos)
+                        layer_cands.insert(5, top_nn_flip)
 
                 if use_cpp_batch_root and layer_cands:
                     specs = []
@@ -1062,13 +1088,40 @@ class HybridDecisionEngine:
             if (not rep_cache[a][1]) and exact_mask.get(a, True)
         ]
         best_tac: Optional[float] = max(non_rep_tacs) if non_rep_tacs else None
+        my_clr = state.my_color()
+        my_hidden_cnt = (
+            sum(cnt for (clr, _), cnt in state.remaining_types().items() if clr == my_clr)
+            if (my_clr is not None and rem_hidden > 0)
+            else rem_hidden
+        )
+        flip_corridor_margin = (
+            max(self.tactical_corridor_margin, 16.0)
+            if (my_hidden_cnt > 0 and s_flip_mass >= 0.18)
+            else self.tactical_corridor_margin
+        )
+        from .rules import NEIGHBORS, is_camp
+
+        def _eff_corridor_margin(act: Action) -> float:
+            if act.kind != "flip" or flip_corridor_margin <= self.tactical_corridor_margin:
+                return self.tactical_corridor_margin
+            if my_clr is not None:
+                for nb in NEIGHBORS[act.frm]:
+                    if is_camp(nb):
+                        continue
+                    pc = state.board.get(nb)
+                    if pc is not None and pc.revealed and pc.color == my_clr and pc.rank in (Rank.SI, Rank.JUN, Rank.SHI):
+                        return self.tactical_corridor_margin
+            return flip_corridor_margin
+
         if best_tac is not None and need_corridor:
             if abs(best_tac) < WIN_SCORE * 0.5:
                 safe_corridor = {
                     a for a in ordered_cands
                     if (not rep_cache[a][1])
                     and exact_mask.get(a, True)
-                    and (val_map.get(a, 0.0) - rep_cache[a][0] + urgency_map.get(a, 0.0)) >= (best_tac - self.tactical_corridor_margin)
+                    and (val_map.get(a, 0.0) - rep_cache[a][0] + urgency_map.get(a, 0.0)) >= (
+                        best_tac - _eff_corridor_margin(a)
+                    )
                 }
                 # 若走廊内存在正常非亏本自爆着法，剔除主动拿炸弹撞小子的着法进入 MCTS 战略重排
                 non_bomb_waste = safe_corridor - bad_bomb_set
@@ -1189,7 +1242,9 @@ class HybridDecisionEngine:
                     and exact_mask.get(a, True)
                     and best_exact_tac is not None
                     and abs(best_exact_tac) < WIN_SCORE * 0.5
-                    and (val_map.get(a, 0.0) - rep_cache[a][0] + urgency_map.get(a, 0.0)) >= (best_tac - self.tactical_corridor_margin)
+                    and (val_map.get(a, 0.0) - rep_cache[a][0] + urgency_map.get(a, 0.0)) >= (
+                        best_tac - _eff_corridor_margin(a)
+                    )
                 } - bad_bomb_set
             ) if non_rep_tacs else set(),
         }

@@ -429,9 +429,21 @@ def is_unfavorable_bomb_trade(state: GameState, act: Action) -> bool:
     if target.rank in (Rank.SI, Rank.JUN, Rank.SHI, Rank.ZHA, Rank.QI):
         return False
 
+    # 临近 70 步无吃子判和生死线（剩余 <= 4 手）时，用炸弹吃子/排雷清零时钟续命属合理争胜手段
+    if state.cfg.no_capture_draw_plies > 0 and state.quiet >= state.cfg.no_capture_draw_plies - 4:
+        return False
+
     opp = other(my)
+    my_counts, opp_counts = _get_alive_counts(state, my=my)
+
+    # 若目标为敌方最后 1 枚地雷且我方仍有工兵存活，炸开孤雷可直接解锁拔旗通道
+    if (state.cfg.flag_needs_mines_cleared
+            and target.rank == Rank.LEI
+            and opp_counts.get((opp, Rank.LEI), 0) <= 1
+            and my_counts.get((my, Rank.GONG), 0) > 0):
+        return False
+
     if target.rank in (Rank.LV, Rank.TUAN):
-        _, opp_counts = _get_alive_counts(state, my=my)
         has_top_brass = any(
             opp_counts.get((opp, rk), 0) > 0 for rk in (Rank.SI, Rank.JUN, Rank.SHI)
         )

@@ -20,6 +20,22 @@
 > sha256 可复现），探针/重锚/审计脚本的默认路径都已迁移。
 > 详见第二十四批（根因与修复）与第二十五批（泄漏、认输、上限、稳健性）。
 
+## [2026-11-29] 第六十二批 — 方向 1 收官：`P4混合` 双脑协同解耦仲裁全面升级（`JBS-v2 Hard = 85.67` 新高）+ `V6.1 -> NNUE v6` 五分桶反向蒸馏与严谨门控治理（P1/P2/P4）
+
+阶段归属：**`P1/P2/P4 HybridDecisionEngine 双脑协同解耦仲裁（avoid 全链路透传 + 杀棋步距软惩罚剥离 + 重点子分层暗池采样 + 将帅暴露守卫贝叶斯翻牌走廊 + 纯明工兵尾盘降噪）+ V6.1 74ch 反向蒸馏五分桶 models/nnue_v6_mb.jnnue 同口径校准选型 + P4 空载四维门禁验收`**（全程 `world=None` / `ch35 == 0.0` 零底牌泄漏，受保护基线与现役默认 `models/v6_1_74ch_rl.pt` / `models/nnue_v5_mb.jnnue` SHA256 逐字节零改动）。
+
+1. **`P4混合` 双脑协同解耦仲裁与炸弹时钟/终雷豁免修复**（`junqi/hybrid_engine.py`、`junqi/search.py`、`tests/test_hybrid_synergy_arbitration.py`）：
+   - **炸弹期权豁免补齐（`junqi/search.py::is_unfavorable_bomb_trade`）**：新增 `quiet >= no_capture_draw_plies - 4` 限步边缘吃子重置时钟求生豁免，以及己方工兵存活时炸毁敌方最后一颗护旗地雷（`opp_LEI <= 1`）的破阵豁免；
+   - **杀棋分与启发式软惩罚严格解耦（`junqi/hybrid_engine.py`）**：修复此前将 `shuttle_pen` / `bomb_pen` 混入规则循环罚分 `rep_cache`（未经 `soft_scale=0.01` 缩放）导致 `WIN_SCORE - ply` 5 步强制杀棋被 `-14.0` 压低至 6 步杀棋之下的结构性倒挂（`CR_17 / CR_18` 根治），与 `src_cpp/src/expert_search.cpp:855` 语义严格对齐；
+   - **`avoid` 根层全链路透传**：`evaluate_position(..., avoid=avoid)` 直通 `_price_actions`，彻底消除 `choose_actions(topn > 1)` 与 GUI KataGo 多主变面板的事后置尾排序扭曲；
+   - **重点子分层暗池采样与带将帅暴露守卫的贝叶斯翻牌走廊**：`_compute_afterstate_value_bonuses` 改按 `_STAR1_IMPORTANCE`（`ZHA/SI/JUN/GONG` 优先）分层截取 `top_rem[:8]`，杜绝单张炸弹/司令被高频小兵挤出后继态期望积分；放宽翻棋走廊至 `16.0` 并为高置信神经首选翻牌保留 MultiPV-6 全窗口席位，同时对邻接己方暴露营外 `SI/JUN/SHI` 的高危暗格自动收紧走廊回 `10.0`；纯明少子且含工兵尾盘（`rem_hidden == 0, mobile <= 4`）将 0-ply 神经先验权重衰减 `0.45×` 并按局面张力动态分配 `65%~92%` C++ 战术深搜时限（`MS_29 / MS_30` 排雷护航命中，同时严保无工兵铁桶守营题 `CE_05` 零退化）。
+2. **`V6.1`（`74ch`）向五分桶 `models/nnue_v6_mb.jnnue` 的同口径分桶校准蒸馏**（`scripts/train_nnue.py`、`reports/nnue_v6_mb_train.json`）：
+   - 接入新晋 `models/v6_1_74ch_rl.pt` 深度教师与 `datasets/disagreement_v6_74ch/train.npz`（合共 `185,272` 条零泄漏纯公共态样本），从 `models/nnue_v5_mb.jnnue` 热启动并修复每轮验证选型与 `Ep 00` 的同口径分桶读出幅度校准（`_eval_calibrated_val`，严禁触碰 `p1_test`），产出候选权重 `models/nnue_v6_mb.jnnue`（空载单叶 Finny 增量延迟 **`169.65 ns`**，冻结盲测 `p1_v6_62ch/test` 上 `DecisiveAUC` `0.8435 -> 0.8444`、`WDL_MAE` `0.5493 -> 0.5488`，纯明尾盘桶 `pb_0` `SearchMAE` 降至 `14.019`）。
+3. **空载权威门禁评测与严谨默认位治理**（`scripts/eval_hybrid_synergy_nnue_v6.py`、`reports/dir1_hybrid_synergy_nnue_v6_eval.json`、`models/MANIFEST.jsonl`）：
+   - **`p4_hybrid` 双脑协同跃升**：在 **`JBS-L1`（36 题）保持 `100.00 / 100.00` 满分（`36/36` Top-1，`0.0%` 恶手）** 的同时，在 90 题高难 **`JBS-v2 Hard` 上由阶段 D 的 `84.17` 跃升 `+1.50` 分至 `85.67 / 100.00`（Top-1 升至 `72.22%`，恶手率 `0.0%`，平均 EV 遗憾 `0.00`，刷新 `p4_hybrid` 历史最高纪录，且三大子维度全线同涨：多步弃子 `83.0 -> 85.5`、残池概率 `80.5 -> 82.0`、限步边缘 `89.0 -> 89.5`）**；`expert3_nnue40` 稳守 `JBS-L1 = 100.00`、`JBS-v2 Hard = 88.50`；
+   - **`JBS-L2` 64 局微战区复式实战赛（`p4_hybrid vs expert2`）**：斩获 **`22胜 / 38和 / 4负 = 64.06%`（决胜胜率 `84.62%`，`Elo +100.4`，`SPRT = accept_h1`，优势转化率 `100.0% vs 37.5%`，铁桶守和率 `62.5% vs 0.0%`）**；
+   - **NNUE 候选严谨门控决策**：64 局直面对决中 `expert3_nnue40(nnue_v6_mb)` 对 `nnue_v5_mb` 取得 `18胜29和17负 = 50.78%`（`SPRT = continue` 未跨显著线），而在 `p4_hybrid` 下 `nnue_v5_mb` 的 `JBS-v2 Hard`（`85.67`）微幅优于 `nnue_v6_mb`（`85.50`）；严格遵守 `AGENTS.md` 门控准则，**保留 `DEFAULT_NNUE_PATH = "models/nnue_v5_mb.jnnue"` 作为生产默认叶评估器**，将 `models/nnue_v6_mb.jnnue` 作为验证候选登记入 `models/MANIFEST.jsonl`；全量 `34/34` 项核心回归单测 100% 通过。
+
 ## [2026-11-29] 第六十一批 — V6 路线图阶段 D 全闭环收官：纯公共态 C++ 3-Ply `QSearch` 叶节点战术/反击先验联合校准 + 12 轮 `74ch` Gumbel 联赛自博弈与多轨迹 SWA（`models/v6_1_74ch_rl.pt`）+ 四重权威门控正式装车（P3/P4）
 
 阶段归属：**`P3 纯公共态 C++ 浅层 QSearch 叶节点战术价值与反击先验联合校准 + 5,831 条 74ch 合并错题/分歧难例重锚 12 轮 Gumbel 联盟自博弈 + 余弦尾段多轨迹 SWA 无泄漏择优 + P4 四重权威标尺（p1_test + JBS-L1/v2 Hard + JBS-L2 + 240g 对 V5.1 & 240g 对 best.pt）验收与生产默认装车`**（全程 100% 纯公共态 `world=None` / `ch35 == 0.0` 零底牌泄漏，零中间 RL 奖励，零触碰 `datasets/p1_v6_62ch/test` 训练/选型血缘，受保护基线 `models/best.pt` / `models/v3_2_62ch_breakout_best.pt` / `models/v4_0_62ch_rail_attn.pt` / `models/nnue_v1.jnnue` 及历代权重 SHA256 逐字节零改动）。
