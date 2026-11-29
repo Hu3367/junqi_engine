@@ -86,6 +86,7 @@ REASON_CN = {
     "no_capture": "连续70步未吃子，判和",
     "max_plies": "总步数用尽，判和",
     "repetition": "相同局面循环出现，判和",
+    "perpetual_chase": "长捉判负",
     "draw_agreement": "双方协议和棋",
     "draw": "判定和棋",
     "resign": "认输",
@@ -584,6 +585,28 @@ class GuiApp:
             if tracker is not None and hasattr(tracker, "on_action"):
                 tracker.on_action(act, st, self.state)
         self.pos_seen[position_key(self.state)] += 1
+        if (
+            not self.state.is_terminal()
+            and self.cfg.repetition_draw_count > 0
+            and self.pos_seen[position_key(self.state)] >= self.cfg.repetition_draw_count
+        ):
+            from .state import adjudicate_repetition
+            q_steps = []
+            n_hist = len(self.history)
+            for h_idx in range(n_hist - 1, -1, -1):
+                sb, _ = self.history[h_idx]
+                mv_d = self.record["moves"][h_idx]
+                if mv_d["kind"] != "move" or mv_d["to"] is None:
+                    break
+                ac = Action("move", tuple(mv_d["frm"]), tuple(mv_d["to"]))
+                if ac.to in sb.board:
+                    break
+                sa = self.state if h_idx == n_hist - 1 else self.history[h_idx + 1][0]
+                q_steps.append((sb, ac, sa))
+            q_steps.reverse()
+            rep_w, rep_reason = adjudicate_repetition(q_steps, self.state)
+            self.state.winner = rep_w
+            self.state.win_reason = rep_reason
         self.last_action = act
         self.last_action_seat = st.turn
         self.last_action_desc = desc

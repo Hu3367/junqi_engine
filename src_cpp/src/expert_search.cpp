@@ -76,6 +76,71 @@ void remaining_types(const JunqiBoard& b, int rem[2][12], int* total) {
     *total = t;
 }
 
+bool can_direct_attack_sq(const JunqiBoard& b, int src, int dst) {
+    if (src == dst || src < 0 || src >= NUM_CELLS || dst < 0 || dst >= NUM_CELLS) return false;
+    const auto& nb_tab = get_expert_road_neighbors()[src];
+    for (int k = 0; k < nb_tab.count; ++k) {
+        if (nb_tab.neighbors[k] == dst) return true;
+    }
+    if (is_rail_idx(src) && is_rail_idx(dst)) {
+        int r0 = src / 5, c0 = src % 5;
+        int rt = dst / 5, ct = dst % 5;
+        if (r0 == rt) {
+            int dc = (ct > c0) ? 1 : -1;
+            for (int c = c0 + dc; c >= 0 && c < 5; c += dc) {
+                int nxt = r0 * 5 + c;
+                if (!is_rail_idx(nxt)) break;
+                if (nxt == dst) return true;
+                if (!b.cells[nxt].is_empty()) break;
+            }
+        } else if (c0 == ct) {
+            int dr = (rt > r0) ? 1 : -1;
+            int cr = r0;
+            for (int r = r0 + dr; r >= 0 && r < 12; r += dr) {
+                if (((cr == 5 && r == 6) || (cr == 6 && r == 5)) && (c0 == 1 || c0 == 3)) break;
+                int nxt = r * 5 + c0;
+                if (!is_rail_idx(nxt)) break;
+                if (nxt == dst) return true;
+                if (!b.cells[nxt].is_empty()) break;
+                cr = r;
+            }
+        }
+    }
+    return false;
+}
+
+bool is_strict_chase_cpp(const JunqiBoard& b_before, const Action& act, const JunqiBoard& b_after) {
+    if (act.kind != ActionKind::MOVE || !b_before.cells[act.to].is_empty()) return false;
+    const Piece& mover = b_before.cells[act.frm];
+    if (mover.is_empty() || !mover.revealed) return false;
+    uint8_t mr = static_cast<uint8_t>(mover.rank);
+    if (mr < 5 || mr > 13) return false;
+    if (!is_camp_idx(act.frm)) {
+        for (int ep = 0; ep < NUM_CELLS; ++ep) {
+            if (ep == act.frm) continue;
+            const Piece& epc = b_before.cells[ep];
+            if (epc.is_empty() || !epc.revealed || epc.color == mover.color) continue;
+            uint8_t er = static_cast<uint8_t>(epc.rank);
+            if (er == 21 || er == 22) continue;
+            if ((er == 20 || er >= mr) && can_direct_attack_sq(b_before, ep, act.frm)) {
+                return false;
+            }
+        }
+    }
+    for (int tp = 0; tp < NUM_CELLS; ++tp) {
+        if (is_camp_idx(tp)) continue;
+        const Piece& tpc = b_after.cells[tp];
+        if (tpc.is_empty() || !tpc.revealed || tpc.color == mover.color) continue;
+        uint8_t tr = static_cast<uint8_t>(tpc.rank);
+        if (tr < 5 || tr > 13) continue;
+        if (mr > tr && can_direct_attack_sq(b_after, act.to, tp) &&
+            !can_direct_attack_sq(b_before, act.frm, tp)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------- 基础设施
@@ -112,9 +177,37 @@ void ExpertSearch::set_deadline_ms(double ms) {
     }
 }
 
-bool ExpertSearch::in_path(uint64_t key) const {
-    for (uint64_t k : path_) {
-        if (k == key) return true;
+bool ExpertSearch::check_path_repetition(uint64_t key, int cur_turn, int cur_ply, double* out_score) const {
+    for (int idx = static_cast<int>(path_.size()) - 1; idx >= 0; --idx) {
+        if (path_[idx].key == key) {
+            if (perpetual_chase_loss && (static_cast<int>(path_.size()) - idx) >= 4) {
+                bool chase0 = true, chase1 = true;
+                int cnt0 = 0, cnt1 = 0;
+                for (size_t k = static_cast<size_t>(idx); k < path_.size(); ++k) {
+                    if (path_[k].seat == 0) {
+                        cnt0++;
+                        if (!path_[k].is_chase) chase0 = false;
+                    } else {
+                        cnt1++;
+                        if (!path_[k].is_chase) chase1 = false;
+                    }
+                }
+                const bool u0 = (cnt0 > 0 && chase0) && !(cnt1 > 0 && chase1);
+                const bool u1 = (cnt1 > 0 && chase1) && !(cnt0 > 0 && chase0);
+                if (u0) {
+                    const double win = EXPERT_WIN_SCORE - cur_ply;
+                    *out_score = (cur_turn == 1) ? win : -win;
+                    return true;
+                }
+                if (u1) {
+                    const double win = EXPERT_WIN_SCORE - cur_ply;
+                    *out_score = (cur_turn == 0) ? win : -win;
+                    return true;
+                }
+            }
+            *out_score = 0.0;
+            return true;
+        }
     }
     return false;
 }
@@ -639,7 +732,10 @@ double ExpertSearch::negamax_(JunqiBoard& b, int depth, int ply_depth,
     if (depth <= 0) return _qsearch(b, alpha, beta, qsearch_depth);
 
     uint64_t zk = b.compute_zobrist();
-    if (in_path(zk)) return 0.0;
+    double rep_sc = 0.0;
+    if (check_path_repetition(zk, static_cast<int>(b.turn), b.ply, &rep_sc)) {
+        return rep_sc;
+    }
 
     double tb_score = 0.0;
     if (probe_endgame_tb(b, &tb_score)) {
@@ -665,14 +761,15 @@ double ExpertSearch::negamax_(JunqiBoard& b, int depth, int ply_depth,
     Action best_act = ordered[0];
     int flag = TT_FLAG_UPPER_BOUND;
 
-    path_.push_back(zk);
     for (size_t i = 0; i < ordered.size(); ++i) {
         if (stopped) break;
         const Action a = ordered[i];
         double score;
         if (a.kind == ActionKind::FLIP) {
             if (ply_depth < MAX_SEARCH_DEPTH) has_prev_stack_[ply_depth] = false;
+            path_.push_back(PathStep{zk, static_cast<int>(b.turn), false});
             score = chance_flip_(b, a.frm, depth, ply_depth, alpha, beta);
+            path_.pop_back();
         } else {
             const Piece& mover_pc = b.cells[a.frm];
             const Piece& dst_pc = b.cells[a.to];
@@ -699,6 +796,9 @@ double ExpertSearch::negamax_(JunqiBoard& b, int depth, int ply_depth,
             }
             JunqiBoard child = b;
             apply_expert(child, a);
+            const bool is_chase_step =
+                perpetual_chase_loss && dst_pc.is_empty() && is_strict_chase_cpp(b, a, child);
+            path_.push_back(PathStep{zk, static_cast<int>(b.turn), is_chase_step});
             if (i == 0) {
                 score = -negamax_(child, next_d, ply_depth + 1, -beta, -alpha);
             } else {
@@ -730,6 +830,7 @@ double ExpertSearch::negamax_(JunqiBoard& b, int depth, int ply_depth,
                     }
                 }
             }
+            path_.pop_back();
         }
         if (stopped) break;
 
@@ -747,7 +848,6 @@ double ExpertSearch::negamax_(JunqiBoard& b, int depth, int ply_depth,
             break;
         }
     }
-    path_.pop_back();
 
     if (!stopped) tt_store(zk, depth, best_score, flag, best_act);
     return best_score;
@@ -757,25 +857,52 @@ double ExpertSearch::negamax_(JunqiBoard& b, int depth, int ply_depth,
 
 void ExpertSearch::set_root_blob(const std::string& blob) {
     JunqiBoard b = board_from_blob(blob);
+    root_board_snap_ = b;
+    has_root_snap_ = true;
     base_path_.clear();
     base_path_.push_back(b.compute_zobrist());
 }
 
 void ExpertSearch::clear_root_path() {
     base_path_.clear();
+    has_root_snap_ = false;
 }
 
 double ExpertSearch::negamax_blob(const std::string& blob, int depth, int ply_depth,
                                   double alpha, double beta) {
     JunqiBoard b = board_from_blob(blob);
-    path_ = base_path_;
+    path_.clear();
+    if (has_root_snap_ && !base_path_.empty() && ply_depth == 1) {
+        bool root_chase = false;
+        if (perpetual_chase_loss && b.ply == root_board_snap_.ply + 1 && b.quiet == root_board_snap_.quiet + 1) {
+            int frm = -1, to = -1;
+            for (int sq = 0; sq < NUM_CELLS; ++sq) {
+                if (!root_board_snap_.cells[sq].is_empty() && b.cells[sq].is_empty()) frm = sq;
+                else if (root_board_snap_.cells[sq].is_empty() && !b.cells[sq].is_empty()) to = sq;
+            }
+            if (frm >= 0 && to >= 0) {
+                root_chase = is_strict_chase_cpp(
+                    root_board_snap_,
+                    Action::make_move(static_cast<uint8_t>(frm), static_cast<uint8_t>(to)),
+                    b);
+            }
+        }
+        path_.push_back(PathStep{base_path_[0], static_cast<int>(root_board_snap_.turn), root_chase});
+    } else {
+        for (uint64_t k : base_path_) {
+            path_.push_back(PathStep{k, static_cast<int>(1 - b.turn), false});
+        }
+    }
     return negamax_(b, depth, ply_depth, alpha, beta);
 }
 
 double ExpertSearch::chance_flip_blob(const std::string& blob, int pos, int depth,
                                       int ply_depth, double alpha, double beta) {
     JunqiBoard b = board_from_blob(blob);
-    path_ = base_path_;
+    path_.clear();
+    for (uint64_t k : base_path_) {
+        path_.push_back(PathStep{k, static_cast<int>(b.turn), false});
+    }
     return chance_flip_(b, static_cast<uint8_t>(pos), depth, ply_depth, alpha, beta);
 }
 
@@ -789,7 +916,16 @@ double ExpertSearch::eval_single_root_cand_(JunqiBoard& root_b, const RootCandSp
     const double win_sc = static_cast<double>(EXPERT_WIN_SCORE);
     if (spec.act.kind == ActionKind::MOVE) {
         JunqiBoard nxt = board_from_blob(spec.child_blob);
-        path_ = base_path_;
+        const bool root_chase =
+            perpetual_chase_loss && root_b.cells[spec.act.to].is_empty() &&
+            is_strict_chase_cpp(root_b, spec.act, nxt);
+        auto reset_root_path = [&]() {
+            path_.clear();
+            if (!base_path_.empty()) {
+                path_.push_back(PathStep{base_path_[0], static_cast<int>(root_b.turn), root_chase});
+            }
+        };
+        reset_root_path();
         prev_move_stack_[0] = spec.act;
         has_prev_stack_[0] = true;
         if (use_window && alpha_needed > -win_sc + 2.0) {
@@ -809,7 +945,7 @@ double ExpertSearch::eval_single_root_cand_(JunqiBoard& root_b, const RootCandSp
                 bool stp0 = stopped || (shared_stop_ != nullptr && shared_stop_->load(std::memory_order_relaxed));
                 if (val > alpha_needed && !stp0) {
                     stats.lmr_researches++;
-                    path_ = base_path_;
+                    reset_root_path();
                     val = -negamax_(nxt, depth - 1, 1, -alpha_needed - 0.05, -alpha_needed);
                 }
             } else {
@@ -818,7 +954,7 @@ double ExpertSearch::eval_single_root_cand_(JunqiBoard& root_b, const RootCandSp
             *out_exact = false;
             bool is_stopped = stopped || (shared_stop_ != nullptr && shared_stop_->load(std::memory_order_relaxed));
             if (val > alpha_needed && !is_stopped) {
-                path_ = base_path_;
+                reset_root_path();
                 val = -negamax_(nxt, depth - 1, 1, -win_sc, -alpha_needed);
                 *out_exact = true;
             }
@@ -828,7 +964,10 @@ double ExpertSearch::eval_single_root_cand_(JunqiBoard& root_b, const RootCandSp
         return -negamax_(nxt, depth - 1, 1, -win_sc, win_sc);
     } else {
         JunqiBoard b_copy = root_b;
-        path_ = base_path_;
+        path_.clear();
+        if (!base_path_.empty()) {
+            path_.push_back(PathStep{base_path_[0], static_cast<int>(root_b.turn), false});
+        }
         double val = chance_flip_(b_copy, spec.act.frm, depth, 0, alpha_needed, win_sc);
         *out_exact = (!use_window) || (val > alpha_needed);
         return val;
@@ -1002,6 +1141,7 @@ std::vector<RootCandResult> ExpertSearch::search_root_parallel(
         h.w = this->w;
         h.qsearch_depth = this->qsearch_depth;
         h.use_lmr = this->use_lmr;
+        h.perpetual_chase_loss = this->perpetual_chase_loss;
         h.has_deadline_ = this->has_deadline_;
         h.deadline_ = this->deadline_;
         h.set_stopped(false);

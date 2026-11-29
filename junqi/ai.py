@@ -390,6 +390,13 @@ def load_net_cached(model_path: str, device: str):
     if hit is not None:
         return hit
     net = JunqiNet.load_from_file(model_path, device=device)
+    if str(device).startswith("cuda"):
+        import torch
+        if torch.cuda.is_available():
+            with torch.inference_mode():
+                dummy = torch.zeros((1, int(getattr(net, "in_channels", 38)), 12, 5), device=device)
+                net(dummy)
+            torch.cuda.synchronize()
     if len(_NET_CACHE) >= _NET_CACHE_MAX:
         _NET_CACHE.pop(next(iter(_NET_CACHE)), None)
     _NET_CACHE[key] = net
@@ -494,8 +501,10 @@ def default_play_model_path() -> str:
 
 
 def default_v3_model_path() -> str:
-    """选择推荐的 V6/V5/V4/V3 (74ch 显式铁道射线 + 12×128 + RailGlobalAttn + Pointer/Card) 树搜索与 P4 强混合推理模型权重（原历史权重保留不动）。"""
+    """选择推荐的 V7/V6/V5/V4/V3 (74ch 显式铁道射线 + 20维大局观WDL胜和相变 + 12×128 + RailGlobalAttn + Pointer/Card) 树搜索与 P4 强混合推理模型权重（原历史权重保留不动）。"""
     for cand in (
+        "models/v7_1_74ch_wdl_rl.pt",
+        "models/v7_0_74ch_wdl_macro.pt",
         "models/v6_1_74ch_rl.pt",
         "models/v6_0_distill.pt",
         "models/v5_1_62ch_rl.pt",

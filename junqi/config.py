@@ -24,6 +24,7 @@ class RuleConfig:
     max_plies: int = 1000                   # APK：双方总步数达到 1000 判和
     repetition_draw_count: int = 3          # APK：相同局面多次循环判和（对局层判定，
                                             #  按"可观察局面"出现次数计）
+    perpetual_chase_loss: bool = True       # APK (.so '%s长捉判负' / code 22)：循环区间为单方大子连续长捉敌方营外小子时，长捉方判负
 
 
 @dataclass

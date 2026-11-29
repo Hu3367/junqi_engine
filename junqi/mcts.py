@@ -424,6 +424,40 @@ def compute_effective_contempt(base_contempt: float, root_raw_value: float = 0.0
     return c * (rv + 0.85) / 0.30
 
 
+def compute_wdl_dynamic_contempt(
+    base_contempt: float,
+    root_wdl: Tuple[float, float, float],
+) -> float:
+    """V7 双向胜和相变动态效用系数（Bidirectional WDL Dynamic Contempt）：
+    约定返回 `eff_contempt`：我方叶效用 `U_me = (P_win - P_loss) - eff_contempt * P_draw`。
+    1. 优势攻坚期 (`P_win - P_loss >= 0.14`)：正向增压 (`+c ~ +0.42`)，严厉惩罚把胜势兑成铁桶死和（如兑光唯一工兵）；
+    2. 均势/轻度逆风 (`-0.18 <= P_win - P_loss < 0.14`)：维持正向战斗欲 `+c`，拒绝开中局消极踱步和棋；
+    3. 战略相变过渡带 (`-0.34 < P_win - P_loss < -0.18`)：从 `+c` 平滑退火至 `0.0`；
+    4. 明确劣势求生期 (`P_win - P_loss <= -0.34` 或 `P_loss >= 0.48 且 P_win <= 0.14`)：
+       反转为**负向求Contempt (`-0.12 ~ -0.32`)**，即赋予 `P_draw` 正向奖励 (`+|eff_contempt| * P_draw`)，
+       驱动树搜索主动走出『炸弹双捉/换军师保双营拖够 70 步和棋』的高阶求生解！
+    """
+    c = abs(float(base_contempt))
+    if c <= 1e-6:
+        return 0.0
+    pw, pd, pl = float(root_wdl[0]), float(root_wdl[1]), float(root_wdl[2])
+    net_adv = pw - pl
+    if net_adv >= 0.14:
+        boost = 1.0 + 0.35 * min(1.0, (net_adv - 0.14) / 0.45)
+        return min(0.42, c * boost)
+    if pl >= 0.48 and pw <= 0.14:
+        deficit = max(pl - 0.46, -net_adv - 0.30, 0.0)
+        seek = max(0.10, c * 1.05) * min(1.0, 0.32 + deficit / 0.26)
+        return -min(0.32, seek)
+    if net_adv >= -0.18:
+        return c
+    if net_adv > -0.34:
+        return c * (net_adv + 0.34) / 0.16
+    deficit = max(-net_adv - 0.34, 0.0)
+    seek = max(0.10, c * 1.05) * min(1.0, 0.30 + deficit / 0.28)
+    return -min(0.32, seek)
+
+
 def _terminal_value(state: GameState, root_turn: Optional[int] = None,
                     eff_contempt: float = 0.0) -> float:
     """终局价值：走子者（叶子轮次方）视角，+1 胜 / -1 负 / 和棋带视角感知 Contempt。"""
@@ -559,7 +593,8 @@ class MCTS:
                  gumbel_c_visit: float = 50.0,
                  gumbel_c_scale: float = 0.10,
                  stratified_flip: Optional[bool] = None,
-                 tactical_leaf_qsearch: bool = False):
+                 tactical_leaf_qsearch: bool = False,
+                 use_wdl_contempt: Optional[bool] = None):
         self.net = net
         self.simulations = simulations
         self.c_puct = c_puct
@@ -575,6 +610,12 @@ class MCTS:
         self.gumbel_c_scale = float(gumbel_c_scale)
         self.stratified_flip = bool(use_gumbel) if stratified_flip is None else bool(stratified_flip)
         self.tactical_leaf_qsearch = bool(tactical_leaf_qsearch)
+        self.use_wdl_contempt = (
+            bool(getattr(net, "use_macro_wdl", False))
+            if use_wdl_contempt is None
+            else bool(use_wdl_contempt)
+        )
+        self.last_root_wdl: Tuple[float, float, float] = (0.33, 0.34, 0.33)
         try:
             params = inspect.signature(net.predict_state).parameters
             has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
@@ -621,26 +662,43 @@ class MCTS:
         root_turn = root_state.turn
 
         # 1. 根节点展开：纯公共状态（world=None）单次先验评估
-        batch_items = [(root_state, root_state.turn, None, history_counts)]
-        if self._can_batch:
-            policy_map, root_raw_v = self.net.predict_batch(batch_items, device=self.device)[0]
-        elif self._predict_accepts_acts:
-            policy_map, root_raw_v = self.net.predict_state(
-                root_state, seat=root_state.turn, world=None,
-                history_counts=history_counts, device=self.device, acts=all_acts
+        root_wdl: Optional[Tuple[float, float, float]] = None
+        if self.use_wdl_contempt and hasattr(self.net, "predict_root_wdl"):
+            policy_map, root_wdl = self.net.predict_root_wdl(
+                root_state, seat=root_state.turn, history_counts=history_counts,
+                device=self.device, acts=all_acts,
             )
+            self.last_root_wdl = root_wdl
+            eff_contempt = compute_wdl_dynamic_contempt(self.contempt, root_wdl)
+            root_raw_v = float((root_wdl[0] - root_wdl[2]) - eff_contempt * root_wdl[1])
         else:
-            policy_map, root_raw_v = self.net.predict_state(
-                root_state, seat=root_state.turn, world=None,
-                history_counts=history_counts, device=self.device
-            )
-
-        eff_contempt = compute_effective_contempt(self.contempt, float(root_raw_v))
+            batch_items = [(root_state, root_state.turn, None, history_counts)]
+            if self._can_batch:
+                policy_map, root_raw_v = self.net.predict_batch(batch_items, device=self.device)[0]
+            elif self._predict_accepts_acts:
+                policy_map, root_raw_v = self.net.predict_state(
+                    root_state, seat=root_state.turn, world=None,
+                    history_counts=history_counts, device=self.device, acts=all_acts
+                )
+            else:
+                policy_map, root_raw_v = self.net.predict_state(
+                    root_state, seat=root_state.turn, world=None,
+                    history_counts=history_counts, device=self.device
+                )
+            rv_f = float(root_raw_v)
+            pw_e, pl_e = max(0.0, rv_f), max(0.0, -rv_f)
+            self.last_root_wdl = (pw_e, max(0.0, 1.0 - pw_e - pl_e), pl_e)
+            eff_contempt = compute_effective_contempt(self.contempt, rv_f)
 
         avoid_hit: Set[Action] = set()
         if avoid:
-            avoid_hit = {a for a in acts
-                         if a.kind == "move" and position_key(root_state.apply(a)) in avoid}
+            from .state import classify_root_repetition_move
+            for a in acts:
+                if a.kind == "move":
+                    nxt_a = root_state.apply(a)
+                    if position_key(nxt_a) in avoid:
+                        if classify_root_repetition_move(root_state, a, nxt_a) in ("loss_by_my_chase", "draw"):
+                            avoid_hit.add(a)
 
         orig_priors = [max(float(policy_map.get(a, 1e-4)), 1e-6) for a in acts]
         orig_sum = sum(orig_priors) or 1.0
@@ -717,11 +775,14 @@ class MCTS:
             _expand_node(node, acts_curr, pol_leaf)
             return vf
 
+        from .state import adjudicate_repetition
+
         def _sim_once(forced_root_act: Optional[Action] = None) -> None:
             node = root
             state = root_state
             sim_history = Counter(history_counts) if history_counts else Counter()
             sim_history[position_key(state)] += 1
+            sim_quiet_steps: List[Tuple[GameState, Action, GameState]] = []
             search_path: List[Tuple[MCTSNode, Action, int, Optional[MCTSNode]]] = []
             depth_idx = 0
 
@@ -744,17 +805,22 @@ class MCTS:
                     if best_act is None or best_edge is None:
                         break
 
+                is_q_mv = (best_act.kind == "move" and best_act.to is not None and best_act.to not in state.board)
                 use_strat = self.stratified_flip and (depth_idx <= 1)
                 nxt_state, nxt_node, out_node = _step_stochastic(
                     state, best_edge, best_act, rng, stratified=use_strat
                 )
+                if is_q_mv:
+                    sim_quiet_steps.append((state, best_act, nxt_state))
+                else:
+                    sim_quiet_steps.clear()
                 search_path.append((node, best_act, state.turn, out_node))
                 state, node = nxt_state, nxt_node
                 depth_idx += 1
                 pk = position_key(state)
                 sim_history[pk] += 1
                 if sim_history[pk] >= rep_limit:
-                    state.winner, state.win_reason = -1, "repetition"
+                    state.winner, state.win_reason = adjudicate_repetition(sim_quiet_steps, state)
 
             value = _eval_and_expand_single(state, node, sim_history)
             _backpropagate(search_path, value, state)
@@ -768,6 +834,7 @@ class MCTS:
             state = root_state
             sim_history = Counter(history_counts) if history_counts else Counter()
             sim_history[position_key(state)] += 1
+            sim_quiet_steps: List[Tuple[GameState, Action, GameState]] = []
             path: List[Tuple[MCTSNode, Action, int, Optional[MCTSNode]]] = []
             depth_idx = 0
 
@@ -799,6 +866,7 @@ class MCTS:
                     if best_act is None or best_edge is None:
                         break
 
+                is_q_mv = (best_act.kind == "move" and best_act.to is not None and best_act.to not in state.board)
                 prev = virtual.get((node, best_act), (0, 0.0))
                 virtual[(node, best_act)] = (prev[0] + 1, prev[1] - VIRTUAL_VALUE)
                 use_strat = self.stratified_flip and (depth_idx <= 1)
@@ -810,13 +878,17 @@ class MCTS:
                     stratified=use_strat,
                     virtual_outcomes=virtual_outcomes,
                 )
+                if is_q_mv:
+                    sim_quiet_steps.append((state, best_act, nxt_state))
+                else:
+                    sim_quiet_steps.clear()
                 path.append((node, best_act, state.turn, out_node))
                 state, node = nxt_state, nxt_node
                 depth_idx += 1
                 pk = position_key(state)
                 sim_history[pk] += 1
                 if sim_history[pk] >= rep_limit:
-                    state.winner, state.win_reason = -1, "repetition"
+                    state.winner, state.win_reason = adjudicate_repetition(sim_quiet_steps, state)
             return path, state, sim_history, node
 
         def _run_wave_batch(forced_acts: Sequence[Optional[Action]]) -> None:

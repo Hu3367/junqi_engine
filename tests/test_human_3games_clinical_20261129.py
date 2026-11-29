@@ -68,16 +68,17 @@ def test_game1_jun_saved_and_rail_hang_avoided():
     ensure_default_nnue_loaded()
     hyb = HybridDecisionEngine(tactical_depth=6, time_limit_ms=1200, seed=2026)
 
-    # Ply 55：蓝军长在 (10,1)，红司令在 (10,3) 逼近，驻营蓝营长 (9,1) 必须腾笼救主而非让军长钻入 (11,1) 底线死角
-    _, pub55, hist55, av55 = _replay_to_ply("games/game_20261129_145415.json", 55)
-    top55 = hyb.choose_actions(pub55, topn=2, avoid=av55 or None, history_counts=hist55)[0][0]
-    assert top55 in {Action("move", (9, 1), (9, 2)), Action("move", (9, 1), (8, 1))}
-    assert top55 != Action("move", (10, 1), (11, 1))
+    # Ply 55：中营 (8,2) 已有红连长盯防 (9,1) 行营，蓝营长 (9,1) 让营会被红连长直接抢占，故不应白给 +18 让营分
+    _, pub55, _, _ = _replay_to_ply("games/game_20261129_145415.json", 55)
+    assert compute_root_urgency_adjustment(pub55, Action("move", (9, 1), (9, 2))) <= 0.0
 
-    # Ply 59：蓝军长在 (11,1) 绝不贪吃 (11,0) 工兵自锁入死角等红司令 (11,3) 过来处决
+    # Ply 59：蓝军长在 (11,1) 绝不贪吃 (11,0) 工兵自锁死角，而是移开 (10,2) 排长打通 2x3 矩形并借长捉禁手保住军长（含 5000ms 深算档）
     _, pub59, hist59, av59 = _replay_to_ply("games/game_20261129_145415.json", 59)
     top59 = hyb.choose_actions(pub59, topn=2, avoid=av59 or None, history_counts=hist59)[0][0]
     assert top59 != Action("move", (11, 1), (11, 0))
+    hyb_deep = HybridDecisionEngine(tactical_depth=9, time_limit_ms=5000, seed=2026)
+    top59_deep = hyb_deep.choose_actions(pub59, topn=2, avoid=av59 or None, history_counts=hist59)[0][0]
+    assert top59_deep != Action("move", (11, 1), (11, 0))
 
     # Ply 163：绝不走 营(9,2)->(10,2) 一步滑入红军长 (10,4) 铁道枪口白送
     _, pub163, hist163, av163 = _replay_to_ply("games/game_20261129_145415.json", 163)

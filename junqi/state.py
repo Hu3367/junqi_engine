@@ -471,3 +471,167 @@ def _engineer_flights(board, start, attackable, can_fly_over_pieces: bool = Fals
             if nd != d:
                 queue.append((np, nd))
     return results
+
+
+# ------------------------------------------------------------- 循环与长捉判负（APK 0x580b0 / code 22 对齐）
+
+def _direct_attack_squares(board: dict, pos: tuple[int, int]) -> set[tuple[int, int]]:
+    """返回 pos 处棋子一步可直接触达的占据格集合（公路一步 ∪ 铁路四向直线首碰格）。"""
+    out: set[tuple[int, int]] = set()
+    for np in NEIGHBORS[pos]:
+        if np in board:
+            out.add(np)
+    if is_rail(pos):
+        r0, c0 = pos
+        for dr, dc in ((-1, 0), (1, 0), (0, 1), (0, -1)):
+            cr, cc = r0, c0
+            while True:
+                nr, nc = cr + dr, cc + dc
+                nxt = (nr, nc)
+                if not in_board(nxt) or not is_rail(nxt):
+                    break
+                if frozenset(((cr, cc), nxt)) in CROSS_BLOCKED:
+                    break
+                if nxt in board:
+                    out.add(nxt)
+                    break
+                cr, cc = nr, nc
+    return out
+
+
+def is_fleeing_strict_chase(
+    state_before: GameState, act: Action, state_after: Optional[GameState] = None
+) -> bool:
+    """判定静步 act 是否为营外己方明子逃离敌方致命威胁（对齐 libjunqi.so 0x5801c）。"""
+    if act.kind != "move" or act.to is None or act.to in state_before.board:
+        return False
+    if is_camp(act.frm):
+        return False
+    mover = state_before.board.get(act.frm)
+    if mover is None or not mover.revealed or mover.rank in (Rank.LEI, Rank.QI):
+        return False
+    opp = other(mover.color)
+    threatened_before = False
+    for ep, epc in state_before.board.items():
+        if ep == act.frm or not epc.revealed or epc.color != opp or epc.rank in (Rank.LEI, Rank.QI):
+            continue
+        if epc.rank == Rank.ZHA or (mover.rank != Rank.ZHA and epc.rank >= mover.rank):
+            if act.frm in _direct_attack_squares(state_before.board, ep):
+                threatened_before = True
+                break
+    if not threatened_before:
+        return False
+    nxt = state_after if state_after is not None else state_before.apply(act)
+    if is_camp(act.to):
+        return True
+    for ep, epc in nxt.board.items():
+        if ep == act.to or not epc.revealed or epc.color != opp or epc.rank in (Rank.LEI, Rank.QI):
+            continue
+        if epc.rank == Rank.ZHA or (mover.rank != Rank.ZHA and epc.rank >= mover.rank):
+            if act.to in _direct_attack_squares(nxt.board, ep):
+                return False
+    return True
+
+
+def is_strict_chase_action(
+    state_before: GameState, act: Action, state_after: Optional[GameState] = None
+) -> bool:
+    """判定静步 act 是否构成单向‘捉’（对齐 libjunqi.so 0x57f18/0x57f88 + 铁路直瞄）：
+    1. 非吃子移动，移动子为非炸弹/地雷/军旗的己方明子（5 <= rank <= 13）；
+    2. 移动前自身在起点未处于敌方同级/更高阶明子或明炸弹的直接杀伤下（非逃命顺带瞄人）；
+    3. 移动后在落点新建立对敌方营外更低阶明子（5 <= t.rank < mover.rank）的一步直接吃子威胁。
+    """
+    if act.kind != "move" or act.to is None or act.to in state_before.board:
+        return False
+    mover = state_before.board.get(act.frm)
+    if mover is None or not mover.revealed or mover.rank in (Rank.ZHA, Rank.LEI, Rank.QI):
+        return False
+    opp = other(mover.color)
+    if not is_camp(act.frm):
+        for ep, epc in state_before.board.items():
+            if ep == act.frm or not epc.revealed or epc.color != opp or epc.rank in (Rank.LEI, Rank.QI):
+                continue
+            if epc.rank == Rank.ZHA or epc.rank >= mover.rank:
+                if act.frm in _direct_attack_squares(state_before.board, ep):
+                    return False
+    nxt = state_after if state_after is not None else state_before.apply(act)
+    prev_Reach = _direct_attack_squares(state_before.board, act.frm)
+    post_Reach = _direct_attack_squares(nxt.board, act.to)
+    for tp in post_Reach:
+        if tp in prev_Reach or is_camp(tp):
+            continue
+        tpc = nxt.board.get(tp)
+        if tpc is None or not tpc.revealed or tpc.color != opp:
+            continue
+        if tpc.rank in (Rank.ZHA, Rank.LEI, Rank.QI):
+            continue
+        if mover.rank > tpc.rank:
+            return True
+    return False
+
+
+def adjudicate_repetition(
+    recent_steps: list[tuple[GameState, Action, GameState]],
+    current_state: GameState,
+) -> tuple[int, str]:
+    """当可观察局面出现次数达 repetition_draw_count 时裁决胜负或和棋：
+    - 若启用 cfg.perpetual_chase_loss 且最近一个完整循环区间内某一方步步单向捉子而另一方未互捉，
+      裁定长捉方判负（返回 (1 - chaser_seat, 'perpetual_chase')，对应官方 code 22）；
+    - 双方互捉或双方闲着往返循环，裁定和棋（返回 (-1, 'repetition')，对应官方 code 42）。
+    """
+    cfg = current_state.cfg or RuleConfig()
+    if not getattr(cfg, "perpetual_chase_loss", True) or len(recent_steps) < 4:
+        return -1, "repetition"
+    target_pk = position_key(current_state)
+    start_idx = -1
+    for i in range(len(recent_steps) - 1, -1, -1):
+        if position_key(recent_steps[i][0]) == target_pk:
+            start_idx = i
+            break
+    if start_idx < 0 or (len(recent_steps) - start_idx) < 4:
+        return -1, "repetition"
+    cycle = recent_steps[start_idx:]
+    chase_by_seat = {0: True, 1: True}
+    count_by_seat = {0: 0, 1: 0}
+    for sb, ac, sa in cycle:
+        s = sb.turn
+        count_by_seat[s] += 1
+        if not is_strict_chase_action(sb, ac, sa):
+            chase_by_seat[s] = False
+    c0 = count_by_seat[0] > 0 and chase_by_seat[0]
+    c1 = count_by_seat[1] > 0 and chase_by_seat[1]
+    if c0 and not c1:
+        return 1, "perpetual_chase"
+    if c1 and not c0:
+        return 0, "perpetual_chase"
+    return -1, "repetition"
+
+
+def classify_root_repetition_move(
+    state: GameState,
+    act: Action,
+    nxt: Optional[GameState] = None,
+    recent_steps: Optional[list[tuple[GameState, Action, GameState]]] = None,
+) -> str:
+    """供搜索引擎根节点判定即将触发重复局面的候选着法性质（对齐 libjunqi.so 0x580b0）：
+    返回:
+      - 'loss_by_my_chase': 我方此步属长捉禁手，落子即判负（严禁选择）；
+      - 'win_by_opp_chase': 对手此前连续长捉，我方此步逃跑达成循环判对手负；
+      - 'flee_chase_exempt': 我方被捉被动逃跑，免除重复罚分；
+      - 'draw': 对称循环和棋。
+    """
+    cfg = state.cfg or RuleConfig()
+    if not getattr(cfg, "perpetual_chase_loss", True) or act.kind != "move":
+        return "draw"
+    sa = nxt if nxt is not None else state.apply(act)
+    if recent_steps is not None:
+        w, reason = adjudicate_repetition(list(recent_steps) + [(state, act, sa)], sa)
+        if reason == "perpetual_chase":
+            return "win_by_opp_chase" if w == state.turn else "loss_by_my_chase"
+        return "draw"
+    if is_strict_chase_action(state, act, sa):
+        return "loss_by_my_chase"
+    if is_fleeing_strict_chase(state, act, sa):
+        return "flee_chase_exempt"
+    return "draw"
+

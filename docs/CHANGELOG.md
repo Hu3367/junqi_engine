@@ -20,6 +20,28 @@
 > sha256 可复现），探针/重锚/审计脚本的默认路径都已迁移。
 > 详见第二十四批（根因与修复）与第二十五批（泄漏、认输、上限、稳健性）。
 
+## [2026-11-29] 第六十六批 — 官方 APK 长捉判负规则（`code 22`）全栈对齐 + `V7.1` 大局观胜和相变双脑体系（`20` 维 WDL 标量 / 951 局人类高手 `74ch` 蒸馏 / 四大战略沙盒 70 步 RL + 双向动态 Contempt 与自适应走廊护盾）正式装车（P0/P1/P2/P3/P4）
+
+阶段归属：**`P0/P1 官方 APK 长捉判负规则（perpetual_chase_loss=True）双端树内外全栈对齐与非对称攻城工兵火种/重兵围营评估 + P2 V7 20 维胜和相变宏观标量与 951 局人类高手谱 74ch 零泄漏蒸馏（models/v7_0_74ch_wdl_macro.pt）+ P3 四大宏观战略沙盒真实 70 步 Gumbel 联盟自博弈与轨迹 SWA（models/v7_1_74ch_wdl_rl.pt）+ P4 双向 WDL 动态求生效用与分阶段防恶手宽走廊融合引擎装车`**（全程 `world=None` / `ch35 == 0.0` 零底牌泄漏、零中间奖励塑造、单一统一模型；`models/best.pt`、`models/v6_1_74ch_rl.pt`、`models/nnue_v5_mb.jnnue` 及冻结 `junqi/jbs_v2_hard.py` SHA256 逐字节零改动）。
+
+1. **`P0 / P1` 官方 APK 长捉判负规则（`list.cfg code 22: %s长捉判负`）全栈实装与第一局第 59 手救军长验证**（`junqi/config.py`、`src_cpp/include/config.h`、`junqi/state.py`、`junqi/mcts.py`、`junqi/search.py`、`src_cpp/src/expert_search.cpp`、`junqi/hybrid_engine.py`、`junqi/selfplay.py`、`junqi/gui.py`、`tests/test_perpetual_chase_rule.py`）：
+   - 核验官方 `libjunqi.so`（`0x57f18..0x58146`）与 `list.cfg` 终局码体系：新增默认开启的 `RuleConfig(perpetual_chase_loss=True)`，精准区分**单方严格长捉判负（`code 22`）**与**双方互捉/闲步循环判和（`code 42`）**（攻击驻营免死敌子或同归于尽对兑不计长捉；优势或劣势单子长捉对方裸露无援低阶子达重复上限直接判长捉方负，被捉方逃跑循环完全合法免罚）；
+   - 打通对局环境、GUI 中文裁决提示、随机 `MCTS`（根层与树内 `_sim_once`/`_select_leaf` 同步追踪路径逐手追捉状态）及 Python/C++ 双端 `_negamax` 树内 `RootPathEntry` 循环长捉判负；在第一局（`game_20261129_145415.json`）`idx=59`（第 60 手）原盘复测中，AI 彻底屏弃底线自锁 `(11,1)->(11,0)`，改走 **`排(10,2)->(9,2)` 清空障碍打通 `(10,1..3)×(11,1..3)` `2×3` 矩形活路**，利用长捉禁手令单红司令永远无法抓死蓝军长（`V7.1` 根盘面 `P_draw = 71.84%`）。
+2. **`P1` 双端非对称攻城活工兵火种保护、重兵围营梯队协同与开局弃边角排长抢翻纪律**（`junqi/eval_expert.py`、`src_cpp/src/eval_expert.cpp`、`junqi/search.py`）：
+   - 揪出第二局（`game_20261129_150905.json`）第 143 手（`idx=142`）AI 净胜 `+250` 分却主动拿唯一活明工兵 `(8,0)` 飞撞红工兵 `(3,0)` 的真实根因：旧版 `!opp_has_gong && my_has_gong` 在大优时仍给己方后场废雷/军旗虚加 `+70` 分，且溃败红方丢失唯一工兵再扣 `-18` 分，形成兑死己方活工兵净赚假分的反激励；双端 `< 1e-11` 逐位一致将大优方护雷溢价与溃败方孤工拔旗溢价按 `cmat_diff` 平滑折减，并新增**优势方面对敌 `>=2` 雷铁桶时的已翻活工兵火种保护（`±38.0`）**与**多核重兵（`司+军+师 >= 2`）围营协同溢价（`±18.0 * (n-1)`）**，同步扩充 `eval_expert.cpp` 局部栈数组至 `[NUM_CELLS=60]`；
+   - 在 `compute_root_urgency_adjustment` 增补开局（`hidden >= 24, empty_camps >= 4`）无威胁弃营贪吃边路孤立排长的 `-10.5` 节奏修正；实测第二局 `idx=14` 改走 **`翻(4,4)`** 邻营争先，`idx=142` 改走 **`工(8,0)->(8,1)` 一步脱铁道入营圈保全唯一破雷活工兵（`+264.98`）**。
+3. **`P2` `V7.0` 20 维胜和相变宏观标量架构与 951 局人类高手谱 `74ch` 蒸馏**（`junqi/net.py`、`junqi/strategic_sandbox.py`、`scripts/train_v7_0_wdl_macro.py`、`models/v7_0_74ch_wdl_macro.pt`）：
+   - 在 `JunqiNet` 新增 `use_macro_wdl=True`（`macro_wdl_scalars` 提取无工兵撞雷死锁、唯一工兵攻雷相变、劣势双营抗炸守和护盾、行营饱和度与明炸弹威慑杠杆共 `20` 维纯公共标量，末层零初始化实现从 `V6.1` Step-0 `0.0` 误差无损继承，同步接入 `GPUInferenceServer / RemoteJunqiNet` 精确三分类 WDL 还原）；
+   - 按 `canonical_test.json` 零泄漏导出 951 局人类实战 `datasets/p1_v7_74ch`（`train=90,645 / val=11,360 / test=11,811`，`ch35 == 0.0`），结合教师软目标、错题库与四大战略对比沙盒训练产出 `models/v7_0_74ch_wdl_macro.pt`（宏观对比验证正确率 `26.92% -> 100.00%`、恶手率 `16.92% -> 0.00%`，冻结 `p1_v7_74ch/test` `BalAcc=0.4735, AUC=0.7725, MAE=0.5074`）。
+4. **`P3 / P4` 四大战略沙盒 70 步 Gumbel 自博弈（`models/v7_1_74ch_wdl_rl.pt`）+ 双向 WDL 动态求生 Contempt 与自适应走廊护盾装车**（`junqi/mcts.py`、`junqi/hybrid_engine.py`、`junqi/train_rl.py`、`scripts/run_v7_1_strategic_rl.py`、`junqi/ai.py`）：
+   - 在 `junqi/mcts.py` 新增 `compute_wdl_dynamic_contempt`：优势局增压破和（`+0.28 ~ +0.42`），明确劣势局（`P_loss >= 0.48, P_win <= 0.14`）平滑反转为**负向求生值（`-0.12 ~ -0.32`）**，通过 `draw_offset = -eff_contempt > 0` 主动奖励高 `P_draw` 拆核拖和分支；
+   - 在 `HybridDecisionEngine` 实装带 `36.0` 分 C++ 防送子护盾门控的 1-ply 后继胜和相变悬崖（`|ΔU| > 0.14`）与分阶段自适应战略走廊（劣势求生期 `28.0`、开中局翻棋争营期 `20.0/28.0`、少暗子非劣势战术期 `10.5`），并在 `load_net_cached` 补齐首帧 CUDA 预热；
+   - 在官方 `70` 步限步 + 长捉判负真实环境（零中间奖励，50 子守恒暗池发牌）下运行 `42%` 四大战略沙盒混合 Gumbel 联盟自博弈与轨迹 SWA，产出 **`models/v7_1_74ch_wdl_rl.pt`** 并通过五维空载权威门控（`reports/v7_1_macro_gate_eval.json`）：
+     * **门控 1（冻结人类谱 `p1_v7_74ch/test`）**：**`BalAcc = 0.486`（线 `0.45`）、`MAE = 0.498`（线 `0.55`）、`AUC = 0.779`（线 `0.70`）、`塌缩 = False`**（较 `V7.0` 全线提升）；
+     * **门控 2（三大标准靶场零恶手）**：**`JBS-L1 = 100.00 / 100.00`（`0.0%` 恶手）**、**`JBS-v2.1 Audited = 93.25`（Top-1 `85.0%`、`0.0%` 恶手）**、冻结 **`JBS-v2 Hard = 84.17`（`0.0%` 恶手）**；
+     * **门控 3（实战对抗赛）**：`JBS-L2` 64 局对阵同步增强后的 `expert2` 斩获 **`16胜45和3负 = 60.16%`（败局压至仅 `3` 局，`SPRT = accept_h1`）**；32 局 `360ms` 镜像同架构正面对决击败 `V6.1`（**`9胜15和8负 = 51.56%`**）；
+     * **门控 4（真人三局原盘全病灶复核）**：第一局 `idx=59` 移开排长借长捉救军长、第二局 `idx=14` 弃排长抢翻 `(4,4)`、`idx=142` 脱铁道保活工兵 `(8,0)->(8,1)`、第三局 `idx=180` 调动 `蓝炸弹(4,1)->(5,0)` 卡位威慑红军师梯队求拖和（`P_draw = 35.3%`）及 `idx=204` `师(9,2)->(9,1)*` 进营死守全数命中；现已将 `default_v3_model_path()` 升级至 `models/v7_1_74ch_wdl_rl.pt`。
+
 ## [2026-11-29] 第六十五批 — 三局真人实战（`game_145415 / 150905 / 152235`）全盘复盘诊断与五大根因治本修复（P1/P4）
 
 阶段归属：**`P1/P4 真人实战复盘根因治理（is_dead_draw 交火期假死和与盲返 acts[0] 自杀根治 + 双端逐位一致双格死棺口袋与尾盘少暗子重兵前压护航 + 根层腾笼救主/一步无护悬子/纯明劣势守营互倒豁免 + 深层 0/1-Ply 神经先验衰减与饱和 WDL 走廊收缩）`**（全程 `world=None` / `ch35 == 0.0` 零底牌泄漏，Python/C++ 跨三局 `2,292` 真实盘面最大误差 `1.14e-13 < 1e-11`，受保护基线与现役默认 `models/v6_1_74ch_rl.pt` / `models/nnue_v5_mb.jnnue` 及冻结 `junqi/jbs_v2_hard.py` SHA256 逐字节零改动）。

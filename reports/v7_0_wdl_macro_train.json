@@ -1,0 +1,273 @@
+{
+  "stage": "P2 V7.0-WDL-Macro (Human Master Advantage-Weighted 74ch + 4 Strategic Archetypes + Explicit WDL Phase Calibration)",
+  "model_out": "models/v7_0_74ch_wdl_macro.pt",
+  "base_model": "models/v6_1_74ch_rl.pt",
+  "p1_74_dir": "datasets/p1_v7_74ch",
+  "elapsed_sec": 213.19,
+  "base_v6_1_macro_val": {
+    "dpo_cases": 260,
+    "macro_good_rate": 0.2692,
+    "macro_bad_rate": 0.1692,
+    "macro_wdl_kl": 0.7406
+  },
+  "final_v7_0_macro_val": {
+    "dpo_cases": 260,
+    "macro_good_rate": 1.0,
+    "macro_bad_rate": 0.0,
+    "macro_wdl_kl": 0.0198
+  },
+  "base_v6_1_blunder_val": {
+    "samples": 907,
+    "top1_near_opt_rate": 0.3826,
+    "blunder_rate_25": 0.247,
+    "mean_regret": 31.22
+  },
+  "final_v7_0_blunder_val": {
+    "samples": 907,
+    "top1_near_opt_rate": 0.3693,
+    "blunder_rate_25": 0.2415,
+    "mean_regret": 32.13
+  },
+  "base_v6_1_p1_test_health": {
+    "n": 9381,
+    "mae": 0.49432915449142456,
+    "auc": 0.7946555578134525,
+    "class_acc": 0.5316064385459972,
+    "balanced_acc": 0.49080634294884934,
+    "per_class_recall": {
+      "0": 0.4107,
+      "1": 0.6174,
+      "2": 0.4443
+    },
+    "pred_counts": {
+      "Win": 2067,
+      "Draw": 5104,
+      "Loss": 2210
+    },
+    "true_counts": {
+      "Win": 2128,
+      "Draw": 5144,
+      "Loss": 2109
+    },
+    "max_pred_prop": 0.5441,
+    "collapse_warning": false,
+    "resign": {
+      "fired": 0,
+      "correct": 0,
+      "wrong": 0,
+      "precision": null,
+      "cut_share": 0.0,
+      "threshold": -0.95
+    }
+  },
+  "final_v7_0_p1_val_health": {
+    "n": 9345,
+    "mae": 0.5310746431350708,
+    "auc": 0.8624454716839464,
+    "class_acc": 0.5311931514178705,
+    "balanced_acc": 0.5195924591861325,
+    "per_class_recall": {
+      "0": 0.479,
+      "1": 0.587,
+      "2": 0.4928
+    },
+    "pred_counts": {
+      "Win": 2387,
+      "Draw": 4660,
+      "Loss": 2298
+    },
+    "true_counts": {
+      "Win": 2593,
+      "Draw": 4189,
+      "Loss": 2563
+    },
+    "max_pred_prop": 0.4987,
+    "collapse_warning": false,
+    "resign": {
+      "fired": 0,
+      "correct": 0,
+      "wrong": 0,
+      "precision": null,
+      "cut_share": 0.0,
+      "threshold": -0.95
+    }
+  },
+  "final_v7_0_p1_test_health": {
+    "n": 9381,
+    "mae": 0.5073991417884827,
+    "auc": 0.7724630299076283,
+    "class_acc": 0.5187080268628078,
+    "balanced_acc": 0.47354559171596905,
+    "per_class_recall": {
+      "0": 0.4112,
+      "1": 0.6135,
+      "2": 0.3959
+    },
+    "pred_counts": {
+      "Win": 2166,
+      "Draw": 5119,
+      "Loss": 2096
+    },
+    "true_counts": {
+      "Win": 2128,
+      "Draw": 5144,
+      "Loss": 2109
+    },
+    "max_pred_prop": 0.5457,
+    "collapse_warning": false,
+    "resign": {
+      "fired": 0,
+      "correct": 0,
+      "wrong": 0,
+      "precision": null,
+      "cut_share": 0.0,
+      "threshold": -0.95
+    }
+  },
+  "history": [
+    {
+      "stage": "WarmupMacro-1/2",
+      "ce": 2.4286,
+      "dpo": 0.2615,
+      "kl_v6_1": 0.1641,
+      "val_macro": {
+        "dpo_cases": 260,
+        "macro_good_rate": 0.9885,
+        "macro_bad_rate": 0.0038,
+        "macro_wdl_kl": 0.0952
+      },
+      "val_blunder": {
+        "samples": 907,
+        "top1_near_opt_rate": 0.3705,
+        "blunder_rate_25": 0.2492,
+        "mean_regret": 31.43
+      }
+    },
+    {
+      "stage": "WarmupMacro-2/2",
+      "ce": 2.3152,
+      "dpo": 0.1301,
+      "kl_v6_1": 0.2318,
+      "val_macro": {
+        "dpo_cases": 260,
+        "macro_good_rate": 0.9923,
+        "macro_bad_rate": 0.0,
+        "macro_wdl_kl": 0.0481
+      },
+      "val_blunder": {
+        "samples": 907,
+        "top1_near_opt_rate": 0.3738,
+        "blunder_rate_25": 0.247,
+        "mean_regret": 33.04
+      }
+    },
+    {
+      "stage": "JointMacro-1/6",
+      "ce": 2.2648,
+      "dpo": 0.1137,
+      "kl_v6_1": 0.2809,
+      "val_macro": {
+        "dpo_cases": 260,
+        "macro_good_rate": 1.0,
+        "macro_bad_rate": 0.0,
+        "macro_wdl_kl": 0.0265
+      },
+      "val_blunder": {
+        "samples": 907,
+        "top1_near_opt_rate": 0.3693,
+        "blunder_rate_25": 0.2415,
+        "mean_regret": 32.13
+      }
+    },
+    {
+      "stage": "JointMacro-2/6",
+      "ce": 2.2005,
+      "dpo": 0.0932,
+      "kl_v6_1": 0.3004,
+      "val_macro": {
+        "dpo_cases": 260,
+        "macro_good_rate": 1.0,
+        "macro_bad_rate": 0.0,
+        "macro_wdl_kl": 0.0225
+      },
+      "val_blunder": {
+        "samples": 907,
+        "top1_near_opt_rate": 0.3716,
+        "blunder_rate_25": 0.2536,
+        "mean_regret": 32.79
+      }
+    },
+    {
+      "stage": "JointMacro-3/6",
+      "ce": 2.1519,
+      "dpo": 0.0834,
+      "kl_v6_1": 0.3147,
+      "val_macro": {
+        "dpo_cases": 260,
+        "macro_good_rate": 0.9962,
+        "macro_bad_rate": 0.0,
+        "macro_wdl_kl": 0.0177
+      },
+      "val_blunder": {
+        "samples": 907,
+        "top1_near_opt_rate": 0.3782,
+        "blunder_rate_25": 0.2481,
+        "mean_regret": 31.24
+      }
+    },
+    {
+      "stage": "JointMacro-4/6",
+      "ce": 2.1122,
+      "dpo": 0.0747,
+      "kl_v6_1": 0.3237,
+      "val_macro": {
+        "dpo_cases": 260,
+        "macro_good_rate": 0.9923,
+        "macro_bad_rate": 0.0,
+        "macro_wdl_kl": 0.016
+      },
+      "val_blunder": {
+        "samples": 907,
+        "top1_near_opt_rate": 0.3649,
+        "blunder_rate_25": 0.258,
+        "mean_regret": 33.07
+      }
+    },
+    {
+      "stage": "JointMacro-5/6",
+      "ce": 2.0815,
+      "dpo": 0.0683,
+      "kl_v6_1": 0.3315,
+      "val_macro": {
+        "dpo_cases": 260,
+        "macro_good_rate": 0.9923,
+        "macro_bad_rate": 0.0,
+        "macro_wdl_kl": 0.0157
+      },
+      "val_blunder": {
+        "samples": 907,
+        "top1_near_opt_rate": 0.3716,
+        "blunder_rate_25": 0.2569,
+        "mean_regret": 32.3
+      }
+    },
+    {
+      "stage": "JointMacro-6/6",
+      "ce": 2.0616,
+      "dpo": 0.0648,
+      "kl_v6_1": 0.3355,
+      "val_macro": {
+        "dpo_cases": 260,
+        "macro_good_rate": 0.9923,
+        "macro_bad_rate": 0.0,
+        "macro_wdl_kl": 0.0149
+      },
+      "val_blunder": {
+        "samples": 907,
+        "top1_near_opt_rate": 0.3649,
+        "blunder_rate_25": 0.2613,
+        "mean_regret": 33.53
+      }
+    }
+  ]
+}

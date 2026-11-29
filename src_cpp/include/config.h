@@ -16,6 +16,7 @@ struct RuleConfig {
     int no_capture_draw_plies{70};
     int max_plies{1000};
     int repetition_draw_count{3};
+    bool perpetual_chase_loss{true};
 };
 
 struct LevelSpec {

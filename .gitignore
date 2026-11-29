@@ -50,6 +50,7 @@ env/
 
 # 模型检查点与评估子目录
 models_p3_*/
+models_v*_rl/
 models/rl_*/
 models/checkpoints/
 models/releases/

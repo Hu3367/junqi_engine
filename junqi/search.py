@@ -26,7 +26,8 @@ from .eval_expert import (DEFAULT_PIECE_VALUES, _get_alive_counts,
 from .rules import (ATTACKER_WINS, BOTH_DIE, CAMPS, COMPOSITION, DEFENDER_WINS,
                     HQS, NEIGHBORS, PLAY_POSITIONS, RANK_CN, Rank, battle,
                     is_camp, is_hq, is_rail, other)
-from .state import WIN_SCORE, Action, GameState, Piece
+from .state import (WIN_SCORE, Action, GameState, Piece,
+                    classify_root_repetition_move, is_strict_chase_action)
 from .tt import FLAG_EXACT, FLAG_LOWER_BOUND, FLAG_UPPER_BOUND, TranspositionTable
 from .zobrist import compute_zobrist
 
@@ -325,6 +326,7 @@ def compute_root_urgency_adjustment(state: GameState, act: Action) -> float:
                 sim_nb[nb] = pc
                 onward_ok = 0
                 bridge_camps: list[tuple[int, int]] = []
+                bridge_rail_corks: list[tuple[int, int]] = []
                 for nb2 in NEIGHBORS[nb]:
                     if nb2 == pos:
                         continue
@@ -337,18 +339,38 @@ def compute_root_urgency_adjustment(state: GameState, act: Action) -> float:
                             onward_ok += 1
                     elif (
                         t2 is not None and t2.revealed and t2.color == my
-                        and is_camp(nb2) and t2.rank not in (Rank.LEI, Rank.QI, Rank.ZHA)
+                        and t2.rank not in (Rank.LEI, Rank.QI, Rank.ZHA)
                         and t2.rank < pc.rank
                     ):
-                        bridge_camps.append(nb2)
+                        if is_camp(nb2):
+                            opp_can_steal = any(
+                                (ep := board_get(cnb)) is not None
+                                and ep.revealed and ep.color == opp
+                                and ep.rank not in (Rank.LEI, Rank.QI)
+                                for cnb in NEIGHBORS[nb2]
+                            )
+                            if not opp_can_steal:
+                                bridge_camps.append(nb2)
+                        elif is_rail(nb2):
+                            bridge_rail_corks.append(nb2)
                 if onward_ok > 0:
                     safe_open_escapes += 1
                     break
-                if t is None and bridge_camps:
-                    local_camps.extend(bridge_camps)
+                if t is None:
+                    if bridge_camps:
+                        local_camps.extend(bridge_camps)
+                    if bridge_rail_corks:
+                        local_rail_corks.extend(bridge_rail_corks)
             elif t is not None and t.revealed and t.color == my and t.rank not in (Rank.LEI, Rank.QI):
                 if is_camp(nb) and t.rank != Rank.ZHA and t.rank < pc.rank:
-                    local_camps.append(nb)
+                    opp_can_steal = any(
+                        (ep := board_get(cnb)) is not None
+                        and ep.revealed and ep.color == opp
+                        and ep.rank not in (Rank.LEI, Rank.QI)
+                        for cnb in NEIGHBORS[nb]
+                    )
+                    if not opp_can_steal:
+                        local_camps.append(nb)
                 elif not is_camp(nb) and is_rail(nb) and t.rank < pc.rank:
                     local_rail_corks.append(nb)
         if safe_open_escapes == 0:
@@ -565,7 +587,11 @@ def compute_root_urgency_adjustment(state: GameState, act: Action) -> float:
                         continue
                     tpc = nxt_board_act.get(tp)
                     if tpc is not None and tpc.revealed and tpc.color == opp and tpc.rank != Rank.QI:
-                        if battle(mover.rank, tpc.rank) == ATTACKER_WINS:
+                        res_bt = battle(mover.rank, tpc.rank)
+                        if res_bt == ATTACKER_WINS or (
+                            mover.rank == Rank.ZHA and res_bt == BOTH_DIE
+                            and tpc.rank in (Rank.SI, Rank.JUN, Rank.SHI, Rank.ZHA)
+                        ):
                             creates_threat = True
                             break
                 if not creates_threat:
@@ -599,6 +625,20 @@ def compute_root_urgency_adjustment(state: GameState, act: Action) -> float:
                         break
             if not creates_useful_threat:
                 adj -= 5.0
+
+    # 6. 开局抢营竞速期（hidden >= 24 且空行营 >= 4）：抑制驻营棋子为贪吃边路无害排长而弃营踏空耗费两步先手（Game 2 Ply 15 根治）
+    if (is_camp(act.frm) and not is_camp(act.to)
+            and dst_orig is not None and dst_orig.revealed and dst_orig.color == opp
+            and dst_orig.rank == Rank.PAI
+            and state.remaining_hidden_count() >= 24):
+        empty_camps_n = sum(1 for cp in CAMPS if cp not in state.board)
+        if empty_camps_n >= 4:
+            near_my_flag = any(
+                (p := board_get(nb)) is not None and p.revealed and p.color == my and p.rank == Rank.QI
+                for nb in NEIGHBORS[act.to]
+            )
+            if not near_my_flag:
+                adj -= 10.5
 
     return adj
 
@@ -1535,11 +1575,14 @@ class ExpertSearchEngine:
     # ------------------------------------------------------------- 核心 Negamax 搜索
 
     def _negamax(self, state: GameState, depth: int, ply_depth: int,
-                 alpha: float, beta: float, path_history: set[int]) -> float:
+                 alpha: float, beta: float,
+                 path_history: list[tuple[int, int, bool]] | set[int]) -> float:
         """带置换表、静态搜索、杀手/历史启发与 Star1 几率剪枝的 Negamax 搜索。
 
         切片 3：`use_cpp_search` 时整棵子树交由 C++（Python 只保留根循环）。
         """
+        if isinstance(path_history, set):
+            path_history = [(int(k), -1, False) for k in path_history]
         if self.use_cpp_search:
             cs = self._cpp_search_engine()
             if cs is not None:
@@ -1573,11 +1616,31 @@ class ExpertSearchEngine:
         if depth <= 0:
             return self._qsearch(state, alpha, beta, self.qsearch_depth)
 
-        # 3. 树内重复局面检测 (Repetition Detection)
+        # 3. 树内重复局面与长捉判负检测 (Repetition & Perpetual Chase Detection)
         zobrist_key = compute_zobrist(state)
-        if zobrist_key in path_history:
-            # 重复走子判和（0 分）
-            return 0.0
+        for idx in range(len(path_history) - 1, -1, -1):
+            if path_history[idx][0] == zobrist_key:
+                if getattr(state.cfg, "perpetual_chase_loss", True) and (len(path_history) - idx) >= 4:
+                    chase0, chase1 = True, True
+                    cnt0, cnt1 = 0, 0
+                    for _k, s_seat, s_ch in path_history[idx:]:
+                        if s_seat == 0:
+                            cnt0 += 1
+                            if not s_ch:
+                                chase0 = False
+                        else:
+                            cnt1 += 1
+                            if not s_ch:
+                                chase1 = False
+                    u0 = (cnt0 > 0 and chase0) and not (cnt1 > 0 and chase1)
+                    u1 = (cnt1 > 0 and chase1) and not (cnt0 > 0 and chase0)
+                    if u0:
+                        win = WIN_SCORE - state.ply
+                        return win if state.turn == 1 else -win
+                    if u1:
+                        win = WIN_SCORE - state.ply
+                        return win if state.turn == 0 else -win
+                return 0.0
 
         tb_sc = probe_endgame_tb_state(state)
         if tb_sc is not None:
@@ -1601,8 +1664,6 @@ class ExpertSearchEngine:
         best_act = ordered_acts[0]
         flag = FLAG_UPPER_BOUND
 
-        path_history.add(zobrist_key)
-
         for i, a in enumerate(ordered_acts):
             if self.stopped:
                 break
@@ -1610,7 +1671,9 @@ class ExpertSearchEngine:
             if a.kind == "flip":
                 if ply_depth < len(self._prev_move_stack):
                     self._prev_move_stack[ply_depth] = None
+                path_history.append((zobrist_key, state.turn, False))
                 score = self._evaluate_chance_flip(state, a, depth, ply_depth, alpha, beta, path_history)
+                path_history.pop()
             else:
                 mover_pc = state.board.get(a.frm)
                 dst_pc = state.board.get(a.to)
@@ -1638,6 +1701,12 @@ class ExpertSearchEngine:
                 if ply_depth < len(self._prev_move_stack):
                     self._prev_move_stack[ply_depth] = a
                 child = state.apply(a)
+                is_chase_step = (
+                    bool(getattr(state.cfg, "perpetual_chase_loss", True))
+                    and dst_pc is None
+                    and is_strict_chase_action(state, a, child)
+                )
+                path_history.append((zobrist_key, state.turn, is_chase_step))
                 if i == 0:
                     # 主变例走法 (PV move): 全窗口搜索
                     score = -self._negamax(child, next_d, ply_depth + 1, -beta, -alpha, path_history)
@@ -1670,6 +1739,7 @@ class ExpertSearchEngine:
                             # 探测击穿 (Fail-High): 该走法好于预期，触发全窗口重新搜索
                             self.stats.pvs_researches += 1
                             score = -self._negamax(child, next_d, ply_depth + 1, -beta, -alpha, path_history)
+                path_history.pop()
 
             if self.stopped:
                 break
@@ -1702,8 +1772,6 @@ class ExpertSearchEngine:
                             self.countermoves[(pm.frm, pm.to)] = a
 
                 break
-
-        path_history.discard(zobrist_key)
 
         # 6. 存入置换表 (TT Store)
         if not self.stopped:
@@ -1765,6 +1833,8 @@ class ExpertSearchEngine:
                     cs.qsearch_depth = self.qsearch_depth
                     if hasattr(cs, "use_lmr"):
                         cs.use_lmr = bool(self._active_lmr)
+                    if hasattr(cs, "perpetual_chase_loss"):
+                        cs.perpetual_chase_loss = bool(getattr(state.cfg, "perpetual_chase_loss", True))
             except Exception:  # noqa: BLE001
                 self.use_cpp_search = False
                 cs = None
@@ -1796,7 +1866,7 @@ class ExpertSearchEngine:
             ordered_acts: list[Action] = list(acts)   # 兜底路径的可用引用
 
             root_zobrist = compute_zobrist(state)
-            path_history: set[int] = {root_zobrist}
+            path_history: list[tuple[int, int, bool]] = []
 
             # 战术确定性优先准则 (用户核心原则：杜绝盲目翻暗棋赌概率)
             # 仅当移动走法属于【实质性吃子/战术制胜】或【进驻空行营】时，享有 0.5 分
@@ -1873,11 +1943,17 @@ class ExpertSearchEngine:
 
                     root_move_adj = 0.0
                     root_avoid_hit = False
+                    root_chase_forfeit = False
                     if a.kind == "move":
+                        nxt_root = state.apply(a)
                         if avoid:
                             from .state import position_key
-                            if position_key(state.apply(a)) in avoid:
-                                root_avoid_hit = True
+                            if position_key(nxt_root) in avoid:
+                                rep_kind = classify_root_repetition_move(state, a, nxt_root)
+                                if rep_kind == "loss_by_my_chase":
+                                    root_chase_forfeit = True
+                                elif rep_kind == "draw":
+                                    root_avoid_hit = True
                         root_move_adj = compute_root_urgency_adjustment(state, a)
                         shuttle_pen = idle_camp_shuttle_penalty(state, a)
                         if shuttle_pen > 0.0:
@@ -1891,25 +1967,44 @@ class ExpertSearchEngine:
                         and current_d_best_act.kind == "flip"
                         and _is_tactical(a)
                     )
-                    if exact_root_scores:
+                    if root_chase_forfeit:
+                        score = -(WIN_SCORE - (state.ply + 1))
+                        bounded = False
+                    elif exact_root_scores:
                         # C3 修复：多候选展示/蒸馏需要**可互相比较的精确分**。
                         # 默认路径用收窄后的 [alpha, beta) 窗口，fail-low 时返回的
                         # 只是上界；这里对每个根动作都用全窗口搜索。
                         if a.kind == "flip":
+                            path_history.append((root_zobrist, state.turn, False))
                             score = self._evaluate_chance_flip(
                                 state, a, d, 0, -math.inf, math.inf, path_history)
+                            path_history.pop()
                         else:
-                            child = state.apply(a)
+                            child = nxt_root
+                            r_ch = (
+                                bool(getattr(state.cfg, "perpetual_chase_loss", True))
+                                and a.to not in state.board
+                                and is_strict_chase_action(state, a, child)
+                            )
+                            path_history.append((root_zobrist, state.turn, r_ch))
                             score = -self._negamax(child, d - 1, 1, -math.inf,
                                                    math.inf, path_history)
+                            path_history.pop()
                         bounded = False
                     else:
                         if a.kind == "flip":
+                            path_history.append((root_zobrist, state.turn, False))
                             score = self._evaluate_chance_flip(
                                 state, a, d, 0, alpha, beta, path_history)
+                            path_history.pop()
                             bounded = False   # 机会节点走 Star1 期望，本身即精确估值
                         else:
-                            child = state.apply(a)
+                            child = nxt_root
+                            r_ch = (
+                                bool(getattr(state.cfg, "perpetual_chase_loss", True))
+                                and a.to not in state.board
+                                and is_strict_chase_action(state, a, child)
+                            )
                             s_alpha = alpha
                             if math.isfinite(s_alpha):
                                 if root_move_adj > 0.0:
@@ -1931,6 +2026,7 @@ class ExpertSearchEngine:
                                 and mover_pc is not None
                                 and mover_pc.rank != Rank.GONG
                             )
+                            path_history.append((root_zobrist, state.turn, r_ch))
                             if is_root_lmr_quiet:
                                 self._root_lmr_reductions += 1
                                 self.stats.lmr_reductions += 1
@@ -1946,6 +2042,7 @@ class ExpertSearchEngine:
                             else:
                                 score = -self._negamax(child, d - 1, 1, -beta, -s_alpha,
                                                        path_history)
+                            path_history.pop()
                             # fail-low（score <= s_alpha）时这个值只是上界，绝不得靠 -0.5 伪战胜当前最佳翻棋！
                             bounded = score <= s_alpha
 

@@ -124,9 +124,11 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
     my_rev_jun = False
     my_rev_zha_cnt = 0
     my_rev_shi = 0
+    my_rev_gong_cnt = 0
     opp_rev_jun = False
     opp_rev_zha_cnt = 0
     opp_rev_shi = 0
+    opp_rev_gong_cnt = 0
     hidden_total = 0
     my_half_combat_up = 0
     my_half_combat_dn = 0
@@ -150,6 +152,8 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
                     my_rev_shi += 1
                 elif pc.rank == Rank.ZHA:
                     my_rev_zha_cnt += 1
+                elif pc.rank == Rank.GONG:
+                    my_rev_gong_cnt += 1
             else:
                 revealed_opp.append((pos, pc))
                 if pc.rank not in (Rank.LEI, Rank.QI):
@@ -163,6 +167,8 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
                     opp_rev_shi += 1
                 elif pc.rank == Rank.ZHA:
                     opp_rev_zha_cnt += 1
+                elif pc.rank == Rank.GONG:
+                    opp_rev_gong_cnt += 1
         else:
             hidden_total += 1
     my_rev_zha = my_rev_zha_cnt > 0
@@ -220,13 +226,37 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
         )
         opp_echelon = min(1.0, opp_echelon_units / 2.0) * getattr(w, "echelon_si_compensation", 18.0)
 
-    # 敌方工兵全灭时：我方地雷与军旗安全系数飙升（敌方无法挖雷吃旗）
+    base_tbl = w.piece if w and w.piece else DEFAULT_PIECE_VALUES
+    _combat_order = (
+        Rank.SI, Rank.JUN, Rank.SHI, Rank.LV, Rank.TUAN,
+        Rank.YING, Rank.LIAN, Rank.PAI, Rank.GONG,
+    )
+    base_cmat_my = 0.0
+    base_cmat_opp = 0.0
+    for rk_c in _combat_order:
+        bv_c = float(base_tbl[rk_c])
+        base_cmat_my += bv_c * my_counts.get((my, rk_c), 0)
+        base_cmat_opp += bv_c * opp_counts.get((opp, rk_c), 0)
+    cmat_diff = base_cmat_my - base_cmat_opp
+    is_dyn_bomb = bool(getattr(w, "use_dynamic_bomb", False))
+
+    # 敌方工兵全灭时：我方地雷与军旗安全系数飙升（但若我方子力已压倒性占优，护雷价值归零折减，根治为贪护废雷而兑掉活工兵）
     if not opp_has_gong and my_has_gong:
-        my_piece_values[Rank.LEI] += 15.0
-        my_piece_values[Rank.QI] += 25.0
+        def_sc_my = (
+            max(0.0, min(1.0, 1.0 - (cmat_diff - 60.0) / 60.0))
+            if (not is_dyn_bomb and cmat_diff > 60.0)
+            else 1.0
+        )
+        my_piece_values[Rank.LEI] += 15.0 * def_sc_my
+        my_piece_values[Rank.QI] += 25.0 * def_sc_my
     elif not my_has_gong and opp_has_gong:
-        opp_piece_values[Rank.LEI] += 15.0
-        opp_piece_values[Rank.QI] += 25.0
+        def_sc_opp = (
+            max(0.0, min(1.0, 1.0 - (-cmat_diff - 60.0) / 60.0))
+            if (not is_dyn_bomb and -cmat_diff > 60.0)
+            else 1.0
+        )
+        opp_piece_values[Rank.LEI] += 15.0 * def_sc_opp
+        opp_piece_values[Rank.QI] += 25.0 * def_sc_opp
     elif not my_has_gong and not opp_has_gong:
         # 双无工兵：地雷与军旗无法移动也无法被拔，纯属死棋，不计入机动进攻物质分
         my_piece_values[Rank.LEI] = 10.0
@@ -234,12 +264,22 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
         my_piece_values[Rank.QI] = 10.0
         opp_piece_values[Rank.QI] = 10.0
 
-    # 唯一工兵火种非线性溢价：敌尚存地雷且受扛旗规则约束时，最后 1 枚工兵是唯一拔旗制胜火种
+    # 唯一工兵火种非线性溢价：敌尚存地雷且受扛旗规则约束时，最后 1 枚工兵是唯一拔旗制胜火种（溃败防守方进攻拔旗期权按需折减）
     if state.cfg.flag_needs_mines_cleared or state.cfg.flag_gong_only:
         if my_counts.get((my, Rank.GONG), 0) == 1 and opp_counts.get((opp, Rank.LEI), 0) > 0:
-            my_piece_values[Rank.GONG] += 18.0
+            atk_sc_my = (
+                max(0.20, min(1.0, 1.0 - (-cmat_diff - 60.0) / 80.0))
+                if (not is_dyn_bomb and -cmat_diff > 60.0)
+                else 1.0
+            )
+            my_piece_values[Rank.GONG] += 18.0 * atk_sc_my
         if opp_counts.get((opp, Rank.GONG), 0) == 1 and my_counts.get((my, Rank.LEI), 0) > 0:
-            opp_piece_values[Rank.GONG] += 18.0
+            atk_sc_opp = (
+                max(0.20, min(1.0, 1.0 - (cmat_diff - 60.0) / 80.0))
+                if (not is_dyn_bomb and cmat_diff > 60.0)
+                else 1.0
+            )
+            opp_piece_values[Rank.GONG] += 18.0 * atk_sc_opp
 
     # 炸弹联动价值：支持原版 APK 动态定价公式 (0x600ca) 或传统定额加成
     if getattr(w, "use_dynamic_bomb", False):
@@ -281,8 +321,8 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
     opp_material = sum(opp_piece_values[rk] * cnt for (clr, rk), cnt in opp_counts.items())
     score = my_material - opp_material + (my_echelon - opp_echelon)
 
-    # 2.3 已翻明炸弹活性威慑溢价（百元分制下驱动小子/冗余工兵主动排雷式拆弹，且仍严格低于军长/司令）
-    if not getattr(w, "use_dynamic_bomb", False):
+    # 2.3 已翻明炸弹活性威慑溢价 + 非对称攻城活工兵火种保护 + 重兵多核围营协同（零和严格反对称）
+    if not is_dyn_bomb:
         if my_rev_zha_cnt > 0:
             if opp_has_si or opp_has_jun:
                 score += 12.0 * my_rev_zha_cnt
@@ -293,6 +333,27 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
                 score -= 12.0 * opp_rev_zha_cnt
             elif my_counts.get((my, Rank.SHI), 0) > 0:
                 score -= 5.0 * opp_rev_zha_cnt
+
+        if state.cfg.flag_needs_mines_cleared or state.cfg.flag_gong_only:
+            if cmat_diff >= 65.0 and opp_counts.get((opp, Rank.LEI), 0) >= 2 and my_rev_gong_cnt >= 1:
+                score += 38.0
+            if -cmat_diff >= 65.0 and my_counts.get((my, Rank.LEI), 0) >= 2 and opp_rev_gong_cnt >= 1:
+                score -= 38.0
+
+        my_brass_cnt = (
+            my_counts.get((my, Rank.SI), 0)
+            + my_counts.get((my, Rank.JUN), 0)
+            + my_counts.get((my, Rank.SHI), 0)
+        )
+        opp_brass_cnt = (
+            opp_counts.get((opp, Rank.SI), 0)
+            + opp_counts.get((opp, Rank.JUN), 0)
+            + opp_counts.get((opp, Rank.SHI), 0)
+        )
+        if cmat_diff >= 65.0 and my_brass_cnt >= 2:
+            score += 18.0 * (my_brass_cnt - 1)
+        if -cmat_diff >= 65.0 and opp_brass_cnt >= 2:
+            score -= 18.0 * (opp_brass_cnt - 1)
 
     # 3. 明子位置与阵型结构特征
 

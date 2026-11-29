@@ -21,15 +21,16 @@ def _sha256(path: str) -> str:
     return h.hexdigest()
 
 
-def test_default_v3_model_points_to_v6_1():
+def test_default_v3_model_points_to_v7_1():
     mp = default_v3_model_path()
-    assert mp == "models/v6_1_74ch_rl.pt"
+    assert mp == "models/v7_1_74ch_wdl_rl.pt"
     assert os.path.isfile(mp)
     hyb = HybridDecisionEngine(model_path=mp, tactical_depth=2, time_limit_ms=60, device="cpu", seed=42)
     assert getattr(hyb.net, "in_channels", 0) == 74
     assert getattr(hyb.net, "attn_blocks", 0) == 3
     assert getattr(hyb.net, "use_pointer_policy", False) is True
     assert getattr(hyb.net, "use_card_scalars", False) is True
+    assert getattr(hyb.net, "use_macro_wdl", False) is True
     import random
     st = deal(random.Random(42), RuleConfig())
     acts = hyb.choose_actions(st, topn=2)

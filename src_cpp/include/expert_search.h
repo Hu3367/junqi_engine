@@ -66,6 +66,7 @@ class ExpertSearch : public ExpertQSearch {
 public:
     bool stopped{false};
     bool use_lmr{false};
+    bool perpetual_chase_loss{true};
 
     bool is_stopped() const {
         return stopped || atomic_stop_.load(std::memory_order_relaxed);
@@ -170,8 +171,16 @@ private:
     std::array<Action, MAX_SEARCH_DEPTH> prev_move_stack_{};
     std::array<bool, MAX_SEARCH_DEPTH> has_prev_stack_{};
 
+    struct PathStep {
+        uint64_t key{0};
+        int seat{0};
+        bool is_chase{false};
+    };
+
     std::vector<uint64_t> base_path_{}; // 根循环注入的初始局面哈希集合
-    std::vector<uint64_t> path_{};   // 树内重复局面（LIFO，等价于 Python 的 set）
+    std::vector<PathStep> path_{};      // 树内重复局面与单向捉子轨迹（LIFO）
+    JunqiBoard root_board_snap_{};
+    bool has_root_snap_{false};
 
     // 同节点相邻翻棋共享 null_b 基线缓存（纯缓存，零数值偏差）
     bool null_cache_valid_{false};
@@ -198,7 +207,7 @@ private:
                                       const OrderCtx& ctx);
     double score_action_ctx(const JunqiBoard& b, const Action& act, const OrderCtx& ctx) const;
 
-    bool in_path(uint64_t key) const;
+    bool check_path_repetition(uint64_t key, int cur_turn, int cur_ply, double* out_score) const;
     void tt_store(uint64_t key, int depth, double score, int flag, const Action& mv);
     bool tt_lookup(uint64_t key, int depth, double alpha, double beta,
                    bool* has_move, Action* mv, double* out_cut) ;

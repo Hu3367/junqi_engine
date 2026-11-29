@@ -33,11 +33,18 @@ _WORKER_ID: int = -1
 _REQ_QUEUE = None
 _RECV_CONN = None
 _SLOT_IN_CHANNELS: Dict[int, int] = {}
+_SLOT_MACRO_WDL: Dict[int, bool] = {}
 
 
-def init_gpu_worker(worker_id_queue, req_queue, recv_conns, slot_in_channels: Optional[Dict[int, int]] = None) -> None:
+def init_gpu_worker(
+    worker_id_queue,
+    req_queue,
+    recv_conns,
+    slot_in_channels: Optional[Dict[int, int]] = None,
+    slot_macro_wdl: Optional[Dict[int, bool]] = None,
+) -> None:
     """多进程 Pool 初始化钩子：绑定专属私有返回管道并锁死单进程 CPU 线程数为 1。"""
-    global _WORKER_ID, _REQ_QUEUE, _RECV_CONN, _SLOT_IN_CHANNELS
+    global _WORKER_ID, _REQ_QUEUE, _RECV_CONN, _SLOT_IN_CHANNELS, _SLOT_MACRO_WDL
     torch.set_num_threads(1)
     try:
         torch.set_num_interop_threads(1)
@@ -48,6 +55,7 @@ def init_gpu_worker(worker_id_queue, req_queue, recv_conns, slot_in_channels: Op
     _REQ_QUEUE = req_queue
     _RECV_CONN = recv_conns[wid]
     _SLOT_IN_CHANNELS = dict(slot_in_channels or {})
+    _SLOT_MACRO_WDL = dict(slot_macro_wdl or {})
 
 
 def is_gpu_worker_initialized() -> bool:
@@ -57,15 +65,22 @@ def is_gpu_worker_initialized() -> bool:
 class RemoteJunqiNet:
     """子进程侧轻量网络代理：外观与 `JunqiNet` 推理接口完全一致，底层走主进程 GPU 集中攒批队列。"""
 
-    def __init__(self, slot_id: int = 0, in_channels: Optional[int] = None):
+    def __init__(self, slot_id: int = 0, in_channels: Optional[int] = None, use_macro_wdl: Optional[bool] = None):
         self.slot_id = int(slot_id)
         self._explicit_in_channels = in_channels
+        self._explicit_macro_wdl = use_macro_wdl
 
     @property
     def in_channels(self) -> int:
         if self._explicit_in_channels is not None:
             return int(self._explicit_in_channels)
         return int(_SLOT_IN_CHANNELS.get(self.slot_id, 38))
+
+    @property
+    def use_macro_wdl(self) -> bool:
+        if self._explicit_macro_wdl is not None:
+            return bool(self._explicit_macro_wdl)
+        return bool(_SLOT_MACRO_WDL.get(self.slot_id, False))
 
     def eval(self):
         return self
@@ -85,6 +100,39 @@ class RemoteJunqiNet:
     ) -> Tuple[Dict[Action, float], float]:
         st_seat = state.turn if seat is None else seat
         return self.predict_batch([(state, st_seat, world, history_counts, acts, draw_offset)], device=device)[0]
+
+    def predict_root_wdl(
+        self,
+        state: GameState,
+        seat: int | None = None,
+        history_counts: Optional[dict] = None,
+        device: torch.device | str = "cpu",
+        acts: Optional[list] = None,
+    ) -> Tuple[Dict[Action, float], Tuple[float, float, float]]:
+        """远端单次根节点三分类 WDL 精确还原（基于服务端已回传的 `val = W - L` 与 `draw = D` 代数恒等解算）。"""
+        if not is_gpu_worker_initialized():
+            raise RuntimeError("RemoteJunqiNet 仅可在经 init_gpu_worker 初始化的子进程中调用")
+        st_seat = state.turn if seat is None else int(seat)
+        acts_use = acts if acts is not None else state.legal_actions()
+        if not acts_use:
+            return {}, (0.0, 1.0, 0.0)
+        idxs = np.fromiter((action_to_index(a) for a in acts_use), dtype=np.int16, count=len(acts_use))
+        x_np = encode_state_np(
+            state, seat=st_seat, world=None, history_counts=history_counts, in_channels=self.in_channels
+        ).astype(np.float16, copy=False)
+        _REQ_QUEUE.put((_WORKER_ID, self.slot_id, x_np[np.newaxis, ...], [idxs]))
+        status, payload = _RECV_CONN.recv()
+        if status != "OK":
+            raise RuntimeError(f"GPUInferenceServer 远端推理异常: {payload}")
+        item_out = payload[0]
+        probs_1d = item_out[0]
+        v = float(item_out[1])
+        d = max(0.0, min(1.0, float(item_out[2]))) if len(item_out) > 2 else max(0.0, 1.0 - abs(v))
+        w = max(0.0, 0.5 * ((1.0 - d) + v))
+        l = max(0.0, 0.5 * ((1.0 - d) - v))
+        z = max(1e-9, w + d + l)
+        pol = dict(zip(acts_use, probs_1d.tolist()))
+        return pol, (w / z, d / z, l / z)
 
     def predict_batch(
         self,
@@ -187,7 +235,8 @@ class GPUInferenceServer:
     def worker_initargs(self) -> tuple:
         """返回供 `multiprocessing.Pool(..., initializer=init_gpu_worker, initargs=...)` 使用的参数元组。"""
         slot_ch = {int(slot): int(getattr(m, "in_channels", 38)) for slot, m in self.models.items()}
-        return (self._worker_id_queue, self._req_queue, self._recv_conns, slot_ch)
+        slot_macro = {int(slot): bool(getattr(m, "use_macro_wdl", False)) for slot, m in self.models.items()}
+        return (self._worker_id_queue, self._req_queue, self._recv_conns, slot_ch, slot_macro)
 
     def start(self) -> "GPUInferenceServer":
         if self._running:

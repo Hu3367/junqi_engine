@@ -56,6 +56,8 @@ def state_to_cpp(st: GameState) -> Any:
     b.cfg.no_capture_draw_plies = cfg.no_capture_draw_plies
     b.cfg.max_plies = cfg.max_plies
     b.cfg.repetition_draw_count = cfg.repetition_draw_count
+    if hasattr(b.cfg, "perpetual_chase_loss"):
+        b.cfg.perpetual_chase_loss = getattr(cfg, "perpetual_chase_loss", True)
 
     b.first_flip_done = st.first_flip_done
 

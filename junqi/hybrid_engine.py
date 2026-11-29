@@ -40,7 +40,9 @@ from .mcts import MCTSNode
 from .net import JunqiNet
 from .rules import Rank, battle, is_camp
 from .search import ExpertSearchEngine
-from .state import WIN_SCORE, Action, GameState, Piece, position_key
+from .state import (WIN_SCORE, Action, GameState, Piece,
+                    classify_root_repetition_move, is_strict_chase_action,
+                    position_key)
 
 
 class MCTSTreeBank:
@@ -201,6 +203,7 @@ class HybridDecisionEngine:
         self.last_root_wdl: Tuple[float, float, float] = (0.33, 0.34, 0.33)
         self.last_analysis: List[dict] = []
         self._last_after_wdl: Dict[Action, Tuple[float, float, float]] = {}
+        self._last_macro_cliff: Dict[Action, float] = {}
         self._last_mcts_stats: Dict[Action, Tuple[int, float, float]] = {}
         self._last_corridor_ctx: Optional[dict] = None
         self.tree_bank: MCTSTreeBank = MCTSTreeBank()
@@ -232,6 +235,13 @@ class HybridDecisionEngine:
                       history_counts: Optional[dict] = None) -> Tuple[Dict[Action, float], Tuple[float, float, float, float]]:
         """纯公共状态（world=None）单次双头前向推理：返回 (policy_probs, (win, draw, loss, scalar_val))。"""
         if hasattr(self.net, "slot_id"):
+            if hasattr(self.net, "predict_root_wdl"):
+                pol_map, (mean_win, mean_draw, mean_loss) = self.net.predict_root_wdl(
+                    state, seat=state.turn, history_counts=history_counts, acts=acts
+                )
+                sv = float(mean_win - mean_loss)
+                self.last_root_wdl = (mean_win, mean_draw, mean_loss)
+                return dict(pol_map), (mean_win, mean_draw, mean_loss, sv)
             pol_map, scalar_val = self.net.predict_state(
                 state, seat=state.turn, world=None, history_counts=history_counts, acts=acts
             )
@@ -398,19 +408,25 @@ class HybridDecisionEngine:
     # ------------------------------------------------------------- 动作定价
 
     def _compute_prior_bonus(self, prob: float, p_group_max: float,
-                             class_log_term: float = 0.0) -> float:
+                             class_log_term: float = 0.0,
+                             prior_weight_override: Optional[float] = None,
+                             prior_band_override: Optional[float] = None) -> float:
         """计算同类分组相对对数先验加成（消除 46 暗子 vs 3 走子的概率稀释失真）。"""
-        if self.prior_weight == 0.0:
+        pw = self.prior_weight if prior_weight_override is None else float(prior_weight_override)
+        if pw == 0.0:
             return 0.0
+        pband = self.prior_band if prior_band_override is None else float(prior_band_override)
         p = max(float(prob), 1e-6)
         within_log = math.log(min(1.0, p / max(p_group_max, 1e-6)))
-        prior_term = max(-self.prior_band, min(0.0, (within_log + class_log_term) * self.prior_log_scale))
-        return self.prior_weight * prior_term
+        prior_term = max(-pband, min(0.0, (within_log + class_log_term) * self.prior_log_scale))
+        return pw * prior_term
 
     def _build_group_prior_map(self, policy_probs: Dict[Action, float],
                                moves: List[Action],
-                               flips: List[Action]) -> Dict[Action, float]:
+                               flips: List[Action],
+                               rem_hidden: int = 0) -> Dict[Action, float]:
         """按 move / flip 两类分别归一化最大概率，并温和融合大类总概率偏好。"""
+        is_macro = bool(getattr(self.net, "use_macro_wdl", False))
         p_max_move = max((float(policy_probs.get(a, 0.0)) for a in moves), default=1.0)
         p_max_flip = max((float(policy_probs.get(a, 0.0)) for a in flips), default=1.0)
         s_move = sum(float(policy_probs.get(a, 0.0)) for a in moves)
@@ -421,14 +437,23 @@ class HybridDecisionEngine:
         p_ref_move = p_max_move
         if both_present and len(moves) <= 2 and s_move < s_flip * 0.35:
             p_ref_move = max(p_max_move, p_max_flip * 0.85)
-        cls_move = 0.35 * math.log(min(1.0, max(s_move, 1e-6) / s_max_class)) if both_present else 0.0
-        cls_flip = 0.35 * math.log(min(1.0, max(s_flip, 1e-6) / s_max_class)) if both_present else 0.0
+        cls_coeff = 0.35
+        pw_ovr: Optional[float] = None
+        pb_ovr: Optional[float] = None
+        if is_macro and self.prior_weight > 0.0:
+            pw_ovr = max(self.prior_weight, 0.85)
+            pb_ovr = max(self.prior_band, 26.0)
+            if both_present and rem_hidden >= 8 and s_flip > s_move * 1.45:
+                # V7 开中局大局观：当人类蒸馏策略明确主张抢翻占营/跨界拓荒而非贪吃边角小子时，释放跨类对数权重
+                cls_coeff = 1.30
+        cls_move = cls_coeff * math.log(min(1.0, max(s_move, 1e-6) / s_max_class)) if both_present else 0.0
+        cls_flip = cls_coeff * math.log(min(1.0, max(s_flip, 1e-6) / s_max_class)) if both_present else 0.0
         out: Dict[Action, float] = {}
         for a, prob in policy_probs.items():
             if a.kind == "move":
-                out[a] = self._compute_prior_bonus(float(prob), p_ref_move, cls_move)
+                out[a] = self._compute_prior_bonus(float(prob), p_ref_move, cls_move, pw_ovr, pb_ovr)
             else:
-                out[a] = self._compute_prior_bonus(float(prob), p_max_flip, cls_flip)
+                out[a] = self._compute_prior_bonus(float(prob), p_max_flip, cls_flip, pw_ovr, pb_ovr)
         return out
 
     @torch.no_grad()
@@ -440,11 +465,13 @@ class HybridDecisionEngine:
         执行单次批处理 Value 推理，输出带 Contempt 战斗欲修正的零均值阵型评估分。
         """
         self._last_after_wdl = {}
+        self._last_macro_cliff = {}
         if self.value_weight <= 0.0 or self.prior_weight == 0.0:
             return {}
         from .state import Piece
         from .rules import other
 
+        is_macro = bool(getattr(self.net, "use_macro_wdl", False))
         in_ch = int(getattr(self.net, "in_channels", 38))
         is_remote = hasattr(self.net, "slot_id")
         arrs: List[np.ndarray] = []
@@ -473,7 +500,8 @@ class HybridDecisionEngine:
                     reverse=True,
                 )[:8]
                 top_cnt_sum = sum(cnt for _, cnt in top_rem) or 1
-                for fa in flip_cands[:6]:
+                max_fl_eval = 8 if is_macro else 6
+                for fa in flip_cands[:max_fl_eval]:
                     sub_indices: List[Tuple[int, float]] = []
                     for (clr, rk), cnt in top_rem:
                         b = dict(state.board)
@@ -547,10 +575,18 @@ class HybridDecisionEngine:
         if len(raw_map) < 2:
             return {}
         mean_u = sum(raw_map.values()) / len(raw_map)
+        eff_v_scale = max(self.value_scale, 20.0) if is_macro else self.value_scale
         out: Dict[Action, float] = {}
+        cliff_out: Dict[Action, float] = {}
         for a, u_val in raw_map.items():
-            centered = max(-1.0, min(1.0, u_val - mean_u))
-            out[a] = self.value_weight * centered * self.value_scale
+            u_diff = u_val - mean_u
+            centered = max(-1.0, min(1.0, u_diff))
+            out[a] = self.value_weight * centered * eff_v_scale
+            if is_macro and abs(u_diff) > 0.14:
+                # V7 胜和相变死区放大器：|ΔU|<=0.14 零触发防抖动；一旦跨越胜<->和/败<->和宏观断崖则释放强修正力
+                cliff_exc = math.copysign(abs(u_diff) - 0.14, u_diff)
+                cliff_out[a] = max(-36.0, min(36.0, 52.0 * cliff_exc))
+        self._last_macro_cliff = cliff_out
         return out
 
     def _run_strategic_corridor_mcts(
@@ -579,6 +615,7 @@ class HybridDecisionEngine:
             self.last_reused_sims = sum(
                 ch.visit_count for a, ch in reuse_root.children.items() if a in safe_corridor
             )
+        is_macro = bool(getattr(self.net, "use_macro_wdl", False))
         mcts = MCTS(
             self.net,
             simulations=max_sims,
@@ -590,6 +627,7 @@ class HybridDecisionEngine:
             balance_move_flip_priors=False,
             use_gumbel=self.use_corridor_gumbel,
             tactical_leaf_qsearch=True,
+            use_wdl_contempt=True if is_macro else None,
         )
         root_holder: list = []
         mcts.search(
@@ -631,17 +669,22 @@ class HybridDecisionEngine:
         if len(visited_qs) < 2:
             return {}
         hidden_cnt = state.remaining_hidden_count()
+        is_inf_mcts = (
+            float(self.last_root_wdl[2]) > float(self.last_root_wdl[0]) + 0.12
+            and float(self.last_root_wdl[0]) < 0.25
+        )
         if hidden_cnt == 0:
             endgame_mcts_scale = 0.25
         elif hidden_cnt <= 6:
-            endgame_mcts_scale = 0.35
+            endgame_mcts_scale = 0.55 if (is_macro and is_inf_mcts) else 0.35
         else:
             endgame_mcts_scale = 1.0
-        if abs(fb_q) >= 0.72:
+        if abs(fb_q) >= 0.72 and not (is_macro and is_inf_mcts):
             # 悬殊胜负区间（|W-L|>=0.72）神经网络 WDL 趋近饱和，收缩走廊 MCTS 权重防止饱和噪声翻转 C++ 精确分差
             endgame_mcts_scale *= 0.45
-        eff_sw = self.strategic_weight * endgame_mcts_scale
-        eff_vf = 1.2 * endgame_mcts_scale
+        base_sw = max(self.strategic_weight, 22.0) if is_macro else self.strategic_weight
+        eff_sw = base_sw * endgame_mcts_scale
+        eff_vf = (2.0 if is_macro else 1.2) * endgame_mcts_scale
         mean_q = sum(visited_qs) / len(visited_qs)
         bonuses: Dict[Action, float] = {}
         for a, ch in root_node.children.items():
@@ -713,6 +756,8 @@ class HybridDecisionEngine:
             else:
                 flips.append(a)
 
+        is_macro_net = bool(getattr(self.net, "use_macro_wdl", False))
+        rem_hidden = state.remaining_hidden_count()
         cand_set: Set[Action] = set(moves)
         top_nn_flip: Optional[Action] = None
         s_flip_mass = sum(float(policy_probs.get(a, 0.0)) for a in flips)
@@ -722,12 +767,12 @@ class HybridDecisionEngine:
             if self.candidate_k >= len(policy_probs):
                 cand_set.update(flips)
             else:
-                max_flips = 5 if moves else 8
+                max_flips = (7 if moves else 10) if is_macro_net else (5 if moves else 8)
                 by_heur = sorted(flips, key=lambda a: self.engine._score_action(a, state, 0, tt_move), reverse=True)
                 cand_set.update(by_heur[:max_flips])
-                cand_set.update(by_nn[:3])
+                cand_set.update(by_nn[:(5 if is_macro_net else 3)])
 
-        prior_map = self._build_group_prior_map(policy_probs, moves, flips)
+        prior_map = self._build_group_prior_map(policy_probs, moves, flips, rem_hidden=rem_hidden)
 
         ordered_cands = sorted(
             cand_set,
@@ -738,6 +783,7 @@ class HybridDecisionEngine:
         rep_cache: Dict[Action, Tuple[float, bool]] = {}
         urgency_map: Dict[Action, float] = {}
         bad_bomb_set: Set[Action] = set()
+        chase_forfeit_set: Set[Action] = set()
         for a in ordered_cands:
             if a.kind == "move":
                 nxt = state.apply(a)
@@ -745,15 +791,26 @@ class HybridDecisionEngine:
                 pkey = position_key(nxt)
                 rep_pen = 0.0
                 hit = False
-                if avoid and pkey in avoid:
-                    rep_pen += self.rep_penalty
-                    hit = True
-                if history_counts:
-                    c = history_counts.get(pkey, 0)
-                    if c >= 2:
-                        rep_pen += self.rep_penalty
+                is_rep_limit = bool(
+                    (avoid and pkey in avoid)
+                    or (history_counts and history_counts.get(pkey, 0) >= max(1, state.cfg.repetition_draw_count - 1))
+                )
+                if is_rep_limit:
+                    rep_kind = classify_root_repetition_move(state, a, nxt)
+                    if rep_kind == "loss_by_my_chase":
+                        chase_forfeit_set.add(a)
+                        rep_pen += float(WIN_SCORE)
                         hit = True
-                    elif c == 1:
+                    elif rep_kind == "draw":
+                        if avoid and pkey in avoid:
+                            rep_pen += self.rep_penalty
+                            hit = True
+                        if history_counts and history_counts.get(pkey, 0) >= 2:
+                            rep_pen += self.rep_penalty
+                            hit = True
+                elif history_counts and history_counts.get(pkey, 0) == 1:
+                    rep_kind_soft = classify_root_repetition_move(state, a, nxt)
+                    if rep_kind_soft in ("loss_by_my_chase", "draw"):
                         rep_pen += self.rep_penalty * 0.1
                 urg = compute_root_urgency_adjustment(state, a)
                 shuttle_pen = idle_camp_shuttle_penalty(state, a)
@@ -768,21 +825,29 @@ class HybridDecisionEngine:
                 urgency_map[a] = 0.0
                 rep_cache[a] = (0.0, False)
 
-        from .mcts import compute_effective_contempt
-        eff_contempt = compute_effective_contempt(self.contempt, root_scalar_val)
-        # 深度门控 Contempt：当战术搜索仅 <=2 层且无 MCTS 二阶段长线校验时，自动衰减和棋蔑视，杜绝浅层盲目拒和送困毙
-        if self.tactical_depth <= 2 and self.time_limit_ms < 350 and self.strategic_sims == 0:
+        from .mcts import compute_effective_contempt, compute_wdl_dynamic_contempt
+        if is_macro_net:
+            eff_contempt = compute_wdl_dynamic_contempt(self.contempt, self.last_root_wdl)
+        else:
+            eff_contempt = compute_effective_contempt(self.contempt, root_scalar_val)
+        # 深度门控 Contempt：当战术搜索仅 <=2 层且无 MCTS 二阶段长线校验时，自动衰减正向和棋蔑视，杜绝浅层盲目拒和送困毙
+        if eff_contempt > 0.0 and self.tactical_depth <= 2 and self.time_limit_ms < 350 and self.strategic_sims == 0:
             eff_contempt *= 0.25
         # 优势久攻不下动态增压：当客观胜率明确占优且连续无吃子步数持续攀升时，平滑提高和棋蔑视打破僵持
         mcts_contempt = self.contempt
-        if root_scalar_val > 0.18 and state.quiet >= 15 and self.contempt > 0.0:
+        if eff_contempt >= 0.0 and root_scalar_val > 0.18 and state.quiet >= 15 and self.contempt > 0.0:
             quiet_boost = min(0.22, ((state.quiet - 15) / 25.0) * 0.22)
             eff_contempt = min(0.55, eff_contempt + quiet_boost)
             mcts_contempt = min(0.55, self.contempt + quiet_boost)
         sel_flips = [a for a in ordered_cands if a.kind == "flip"]
+        is_struct_draw_root, _ = is_dead_draw(state)
         after_val_map = self._compute_afterstate_value_bonuses(
-            state, nxt_cache, flip_cands=sel_flips, eff_contempt=eff_contempt
+            state, nxt_cache, flip_cands=sel_flips, eff_contempt=(0.0 if is_struct_draw_root else eff_contempt)
         )
+        if is_struct_draw_root:
+            prior_map = {k: v * 0.20 for k, v in prior_map.items()}
+            after_val_map = {k: v * 0.20 for k, v in after_val_map.items()}
+        raw_cliff_map = dict(self._last_macro_cliff) if (is_macro_net and not is_struct_draw_root) else {}
 
         cs = self.engine._cpp_search_engine() if self.engine.use_cpp_search else None
         self.engine.stopped = False
@@ -795,10 +860,11 @@ class HybridDecisionEngine:
             if hasattr(cs, "use_lmr"):
                 eff_lmr = (self.time_limit_ms > 0) if self.engine.use_lmr is None else bool(self.engine.use_lmr)
                 cs.use_lmr = eff_lmr
+            if hasattr(cs, "perpetual_chase_loss"):
+                cs.perpetual_chase_loss = bool(getattr(state.cfg, "perpetual_chase_loss", True))
             root_blob = encode_state_blob(state)
             cs.set_root_blob(root_blob)
 
-        rem_hidden = state.remaining_hidden_count()
         mobile_cnt_all = sum(
             1 for pc in state.board.values()
             if pc.revealed and pc.rank not in (Rank.LEI, Rank.QI)
@@ -823,9 +889,9 @@ class HybridDecisionEngine:
             if pure_open_few_endgame:
                 tac_ratio = 0.92
             elif has_high_cap:
-                tac_ratio = 0.76
+                tac_ratio = 0.72 if is_macro_net else 0.76
             else:
-                tac_ratio = 0.65
+                tac_ratio = 0.62 if is_macro_net else 0.65
             tac_ms = int(self.time_limit_ms * tac_ratio) if use_dual_stage_budget else self.time_limit_ms
             self.engine.deadline = time.perf_counter() + tac_ms / 1000.0
             if cs is not None:
@@ -836,8 +902,24 @@ class HybridDecisionEngine:
                 cs.set_deadline_ms(0.0)
 
         need_corridor = (self.strategic_sims > 0 or use_dual_stage_budget)
-        win_margin = (self.tactical_corridor_margin + 0.25) if need_corridor else 0.25
-        corridor_prune_margin = max(self.tactical_corridor_margin + 7.5, 16.0)
+        is_inferior_root = (
+            float(self.last_root_wdl[2]) > float(self.last_root_wdl[0]) + 0.12
+            and float(self.last_root_wdl[0]) < 0.25
+        )
+        if is_macro_net:
+            if is_inferior_root:
+                eff_base_corridor = max(self.tactical_corridor_margin, 28.0)
+            elif rem_hidden <= 6:
+                eff_base_corridor = max(self.tactical_corridor_margin, 10.5)
+            else:
+                eff_base_corridor = max(self.tactical_corridor_margin, 20.0)
+        else:
+            eff_base_corridor = self.tactical_corridor_margin
+        if need_corridor:
+            win_margin = eff_base_corridor + 0.25
+        else:
+            win_margin = 0.25
+        corridor_prune_margin = max(eff_base_corridor + 7.5, 34.0 if is_macro_net else 16.0)
         eff_threads = default_search_threads(self.time_limit_ms, self.search_threads)
 
         # 纯明/极少暗子残局自适应加深（2v1/3v2 围杀与少子排雷收官）：暗子归零或极少且可动子少时，
@@ -876,6 +958,8 @@ class HybridDecisionEngine:
         def _depth_prior_scale(depth_cur: int) -> float:
             if rem_hidden == 0 or depth_cur <= 4:
                 return 1.0
+            if is_macro_net:
+                return 0.90 if depth_cur == 5 else 0.82
             if depth_cur == 5:
                 return 0.55
             return 0.40
@@ -922,13 +1006,14 @@ class HybridDecisionEngine:
                 best_total_so_far = -math.inf
                 aborted = False
                 if d >= 3 and self.time_limit_ms > 0 and moves and val_map:
-                    # 深层（d>=3）限时模式：100% 保留全部合法 move，翻棋保留 d-1 前 3 候选及网络首选翻棋
+                    # 深层（d>=3）限时模式：100% 保留全部合法 move，翻棋保留 d-1 高分候选及网络首选翻棋
                     layer_cands: List[Action] = []
                     kept_flips = 0
+                    max_kept_flips = 5 if is_macro_net else 3
                     for cand_a in ordered_cands:
                         if cand_a.kind == "move":
                             layer_cands.append(cand_a)
-                        elif kept_flips < 3 or (top_nn_flip is not None and cand_a == top_nn_flip and s_flip_mass >= 0.18):
+                        elif kept_flips < max_kept_flips or (top_nn_flip is not None and cand_a == top_nn_flip and s_flip_mass >= 0.18):
                             layer_cands.append(cand_a)
                             kept_flips += 1
                 else:
@@ -954,7 +1039,12 @@ class HybridDecisionEngine:
                         )
                         if a.kind == "move":
                             nxt = nxt_cache[a]
-                            if nxt.is_terminal():
+                            if a in chase_forfeit_set:
+                                sp.is_terminal_move = True
+                                sp.terminal_val = -float(WIN_SCORE - nxt.ply)
+                                sp.r_pen = 0.0
+                                sp.adj_offset = 0.0
+                            elif nxt.is_terminal():
                                 sp.is_terminal_move = True
                                 if nxt.winner == state.turn:
                                     sp.terminal_val = float(WIN_SCORE)
@@ -1046,7 +1136,17 @@ class HybridDecisionEngine:
 
                         if a.kind == "move":
                             nxt = nxt_cache[a]
-                            if nxt.is_terminal():
+                            r_ch = (
+                                bool(getattr(state.cfg, "perpetual_chase_loss", True))
+                                and a.to not in state.board
+                                and is_strict_chase_action(state, a, nxt)
+                            )
+                            py_root_path = [(root_zkey, state.turn, r_ch)]
+                            if a in chase_forfeit_set:
+                                is_exact_eval = True
+                                val = -float(WIN_SCORE - nxt.ply)
+                                r_pen = 0.0
+                            elif nxt.is_terminal():
                                 is_exact_eval = True
                                 if nxt.winner == state.turn:
                                     val = float(WIN_SCORE)
@@ -1057,21 +1157,21 @@ class HybridDecisionEngine:
                             elif use_window and alpha_needed > -WIN_SCORE + 2.0:
                                 # PVS 走廊边界零窗口快速截断探测：跌破走廊下界直接淘汰，进入走廊则精确重搜
                                 val = -self.engine._negamax(
-                                    nxt, d - 1, 1, -alpha_needed - 0.05, -alpha_needed, set(root_path)
+                                    nxt, d - 1, 1, -alpha_needed - 0.05, -alpha_needed, list(py_root_path)
                                 )
                                 if val > alpha_needed and not (self.engine.stopped or (cs is not None and cs.stopped)):
                                     val = -self.engine._negamax(
-                                        nxt, d - 1, 1, -WIN_SCORE, -alpha_needed, set(root_path)
+                                        nxt, d - 1, 1, -WIN_SCORE, -alpha_needed, list(py_root_path)
                                     )
                                     is_exact_eval = True
                             else:
                                 is_exact_eval = True
                                 val = -self.engine._negamax(
-                                    nxt, d - 1, 1, -WIN_SCORE, WIN_SCORE, set(root_path)
+                                    nxt, d - 1, 1, -WIN_SCORE, WIN_SCORE, list(py_root_path)
                                 )
                         else:
                             val = self.engine._evaluate_chance_flip(
-                                state, a, d, 0, alpha_needed, WIN_SCORE, set(root_path)
+                                state, a, d, 0, alpha_needed, WIN_SCORE, [(root_zkey, state.turn, False)]
                             )
                             is_exact_eval = (not use_window) or (val > alpha_needed)
 
@@ -1134,22 +1234,26 @@ class HybridDecisionEngine:
             else rem_hidden
         )
         flip_corridor_margin = (
-            max(self.tactical_corridor_margin, 16.0)
+            max(eff_base_corridor, (28.0 if rem_hidden > 6 else 16.0) if is_macro_net else 16.0)
             if (my_hidden_cnt > 0 and s_flip_mass >= 0.18)
-            else self.tactical_corridor_margin
+            else eff_base_corridor
         )
         from .rules import NEIGHBORS, is_camp
 
         def _eff_corridor_margin(act: Action) -> float:
-            if act.kind != "flip" or flip_corridor_margin <= self.tactical_corridor_margin:
-                return self.tactical_corridor_margin
+            if act.kind != "flip":
+                if urgency_map.get(act, 0.0) <= -8.0:
+                    mv_pc = state.board.get(act.frm)
+                    if mv_pc is None or mv_pc.rank != Rank.ZHA:
+                        return self.tactical_corridor_margin
+                return eff_base_corridor
             if my_clr is not None:
                 for nb in NEIGHBORS[act.frm]:
                     if is_camp(nb):
                         continue
                     pc = state.board.get(nb)
                     if pc is not None and pc.revealed and pc.color == my_clr and pc.rank in (Rank.SI, Rank.JUN, Rank.SHI):
-                        return self.tactical_corridor_margin
+                        return min(eff_base_corridor, 14.0) if is_macro_net else self.tactical_corridor_margin
             return flip_corridor_margin
 
         if best_tac is not None and need_corridor:
@@ -1188,8 +1292,30 @@ class HybridDecisionEngine:
         if final_pri_scale != 1.0:
             prior_map = {k: v * final_pri_scale for k, v in prior_map.items()}
             after_val_map = {k: v * final_pri_scale for k, v in after_val_map.items()}
+        if is_macro_net:
+            for act_k, urg_v in urgency_map.items():
+                if urg_v <= -8.0 and act_k.kind == "move":
+                    mv_pc = state.board.get(act_k.frm)
+                    if mv_pc is None or mv_pc.rank != Rank.ZHA:
+                        if prior_map.get(act_k, 0.0) > -6.0:
+                            prior_map[act_k] = min(prior_map.get(act_k, 0.0), -4.5)
 
         best_exact_tac = max(non_rep_tacs) if non_rep_tacs else None
+
+        # V7 战术防恶手护盾门控下的胜和相变加成：绝不允许正向相变补偿拯救 >36 分真实掉大子/自杀昏招
+        shielded_cliff_map: Dict[Action, float] = {}
+        if raw_cliff_map:
+            for a, cv in raw_cliff_map.items():
+                if a in chase_forfeit_set:
+                    continue
+                if cv > 0.0:
+                    if a in bad_bomb_set:
+                        continue
+                    tac_adj_a = val_map.get(a, 0.0) - rep_cache[a][0] + urgency_map.get(a, 0.0)
+                    if best_exact_tac is not None and tac_adj_a < best_exact_tac - 36.0:
+                        continue
+                shielded_cliff_map[a] = cv
+
         # 先结算全部经全窗口精确验证 (exact == True) 候选的综合总分，确定零窗口 fail-low 候选的严格上界天花板
         exact_non_rep_totals: List[float] = []
         for a in ordered_cands:
@@ -1205,6 +1331,7 @@ class HybridDecisionEngine:
                     urgency_map.get(a, 0.0)
                     + prior_map.get(a, 0.0)
                     + after_val_map.get(a, 0.0)
+                    + shielded_cliff_map.get(a, 0.0)
                     + strat_mcts_map.get(a, 0.0)
                 )
             )
@@ -1224,7 +1351,7 @@ class HybridDecisionEngine:
             r_pen, rep_hit = rep_cache[a]
             is_exact_a = bool(exact_mask.get(a, True))
             if best_exact_tac is not None and not is_exact_a:
-                val = min(val, best_exact_tac + r_pen - self.tactical_corridor_margin - 0.5)
+                val = min(val, best_exact_tac + r_pen - eff_base_corridor - 0.5)
             clamped_tac_map[a] = val - r_pen
             # 强制杀棋/必败区间 (|val| >= WIN_SCORE*0.5) 内每 1.0 分代表快 1 步杀棋 (WIN_SCORE - ply)，
             # 一步即达规则终局和棋（is_imm_draw）时所有达成终局和棋着法客观终局等价，仅保留极微弱入营/先验平局打破
@@ -1236,6 +1363,7 @@ class HybridDecisionEngine:
                     urgency_map.get(a, 0.0)
                     + prior_map.get(a, 0.0)
                     + after_val_map.get(a, 0.0)
+                    + shielded_cliff_map.get(a, 0.0)
                     + strat_mcts_map.get(a, 0.0)
                 )
             )
@@ -1275,6 +1403,7 @@ class HybridDecisionEngine:
             "policy_probs": dict(policy_probs),
             "prior_map": dict(prior_map),
             "after_val_map": dict(after_val_map),
+            "cliff_map": dict(shielded_cliff_map),
             "urgency_map": dict(urgency_map),
             "clamped_tac_map": dict(clamped_tac_map),
             "exact_mask": dict(exact_mask),
@@ -1337,6 +1466,7 @@ class HybridDecisionEngine:
         clamped_tac_map = ctx["clamped_tac_map"]
         prior_map = ctx["prior_map"]
         after_val_map = ctx["after_val_map"]
+        cliff_map = ctx.get("cliff_map") or {}
         urg_map = ctx.get("urgency_map") or {}
         policy_probs = ctx["policy_probs"]
         exact_mask = ctx["exact_mask"]
@@ -1351,6 +1481,7 @@ class HybridDecisionEngine:
                 urg_map.get(a, 0.0)
                 + prior_map.get(a, 0.0)
                 + after_val_map.get(a, 0.0)
+                + cliff_map.get(a, 0.0)
                 + mcts_b
             )
             raw_pond_tots[a] = tot

@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from .ai import Agent, evaluate
 from .config import EvalWeights, RuleConfig, SearchConfig
 from .rules import CAMPS, COMPOSITION, CORNER_JUNCTIONS, HQS, RANK_CN, Rank, battle
-from .state import Action, GameState, deal, position_key
+from .state import Action, GameState, adjudicate_repetition, deal, position_key
 
 VALUE_DEFAULT = EvalWeights().piece
 
@@ -294,6 +294,7 @@ def play_game(spec0: str, spec1: str, seed: int, cfg: RuleConfig | None = None,
         return 0 if st.seat_color[0] == color else 1
 
     seen = Counter()
+    recent_quiet_steps: list[tuple[GameState, Action, GameState]] = []
     first_flip = True
     last_live_eval = None                  # 对局期间最后一次有效估值（评测裁决用）
     # 镜像对称化口径（P1）：同一次采样顺带记录，抵消 evaluate_expert 的座位标签偏差
@@ -320,7 +321,8 @@ def play_game(spec0: str, spec1: str, seed: int, cfg: RuleConfig | None = None,
                           flush=True)
         seen[position_key(st)] += 1
         if seen[position_key(st)] >= cfg.repetition_draw_count:
-            rec.update(winner=-1, reason="repetition")
+            rep_w, rep_reason = adjudicate_repetition(recent_quiet_steps, st)
+            rec.update(winner=rep_w, reason=rep_reason)
             break
         avoid = {k for k, n in seen.items() if n >= cfg.repetition_draw_count - 1}
         acts = st.legal_actions()
@@ -357,12 +359,18 @@ def play_game(spec0: str, spec1: str, seed: int, cfg: RuleConfig | None = None,
             rec[f"flips{mover_seat}"] += 1
             if st.ply < 12:
                 rec[f"early_flips{mover_seat}"] += 1
+            recent_quiet_steps.clear()
             st = st.apply(act)
             continue
 
+        st_prev = st
         mover = st.board[act.frm]
         target = st.board.get(act.to)
         st = st.apply(act)
+        if target is None:
+            recent_quiet_steps.append((st_prev, act, st))
+        else:
+            recent_quiet_steps.clear()
 
         if target is None and act.to in CAMPS:
             rec[f"camp_enter{mover_seat}"] += 1

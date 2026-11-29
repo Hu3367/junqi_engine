@@ -39,7 +39,7 @@ from .eval_gate import run_gate            # P0 修复 R3：统一门控实现�
 from .mcts import MCTS
 from .net import JunqiNet, state_scalars
 from .selfplay import play_game
-from .state import GameState, deal, position_key
+from .state import GameState, adjudicate_repetition, deal, position_key
 
 # S2：温度表上调（AlphaZero 前中期高温探索；原尾盘 0.2 在趋和局面下等于关闭探索，
 # 导致破死区/围猎暗子的决胜样本永远采不到）。
@@ -744,6 +744,17 @@ def infer_v5_flags(payload) -> Tuple[bool, bool, int]:
     return use_ptr, use_card, ptr_dim
 
 
+def infer_macro_wdl(payload) -> bool:
+    """推断 V7 宏观胜和相变扩展开关 `use_macro_wdl`（旧模型恒为 `False`）。"""
+    if isinstance(payload, dict):
+        if payload.get("use_macro_wdl", False):
+            return True
+        sd = JunqiNet.unwrap_state_dict(payload)
+        if isinstance(sd, dict):
+            return any(str(k).startswith("macro_value_head.") for k in sd)
+    return False
+
+
 def build_opponent_net(payload, device: torch.device | str = "cpu"):
     """自博弈 Worker：由主进程传来的权重 payload 构造对手网络。
 
@@ -755,9 +766,11 @@ def build_opponent_net(payload, device: torch.device | str = "cpu"):
     in_c, channels, num_blocks, val_out = infer_net_architecture(payload)
     attn_b = infer_attn_blocks(payload)
     use_ptr, use_card, ptr_dim = infer_v5_flags(payload)
+    use_macro = infer_macro_wdl(payload)
     net = JunqiNet(in_channels=in_c, num_blocks=num_blocks, channels=channels,
                    scalar_skip=infer_scalar_skip(payload), attn_blocks=attn_b,
-                   use_pointer_policy=use_ptr, use_card_scalars=use_card, ptr_dim=ptr_dim)
+                   use_pointer_policy=use_ptr, use_card_scalars=use_card,
+                   ptr_dim=ptr_dim, use_macro_wdl=use_macro)
     if val_out == 1:
         net.value_head[6] = nn.Linear(128, 1)
     if not load_weights_into_net(net, payload, role="对手"):
@@ -785,7 +798,7 @@ def _build_rl_optimizer(net: JunqiNet, lr: float, weight_decay: float = 1e-4,
     for name, p in net.named_parameters():
         if name.startswith("value_scalar"):
             p.requires_grad = False
-        elif name.startswith(("value_head", "card_value_head")):
+        elif name.startswith(("value_head", "card_value_head", "macro_value_head")):
             p.requires_grad = True
             val_head_params.append(p)
         else:
@@ -814,7 +827,8 @@ def warmstart_candidate(net: JunqiNet, optimizer, path: str, *, device,
                  and tmp.scalar_skip == net.scalar_skip
                  and int(getattr(tmp, "attn_blocks", 0)) == int(getattr(net, "attn_blocks", 0))
                  and bool(getattr(tmp, "use_pointer_policy", False)) == bool(getattr(net, "use_pointer_policy", False))
-                 and bool(getattr(tmp, "use_card_scalars", False)) == bool(getattr(net, "use_card_scalars", False)))
+                 and bool(getattr(tmp, "use_card_scalars", False)) == bool(getattr(net, "use_card_scalars", False))
+                 and bool(getattr(tmp, "use_macro_wdl", False)) == bool(getattr(net, "use_macro_wdl", False)))
     if same_arch and not (tmp.scalar_skip and freeze_scalar_skip):
         missing, unexpected = JunqiNet.load_state_dict_into(net, tmp.state_dict())
         real_missing = [k for k in missing
@@ -1152,6 +1166,7 @@ def _selfplay_worker_chunk(job_args):
     early_dead_draw = bool(extra_args[6]) if len(extra_args) > 6 else True
     use_gumbel = bool(extra_args[7]) if len(extra_args) > 7 else False
     tactical_leaf_qsearch = bool(extra_args[8]) if len(extra_args) > 8 else False
+    strategic_prob = float(extra_args[9]) if len(extra_args) > 9 else 0.0
     torch.set_num_threads(1)
     random.seed(base_seed)
     np.random.seed(base_seed % (2 ** 32))
@@ -1237,6 +1252,7 @@ def _selfplay_worker_chunk(job_args):
             early_dead_draw=early_dead_draw,
             use_gumbel=use_gumbel,
             tactical_leaf_qsearch=tactical_leaf_qsearch,
+            strategic_prob=strategic_prob,
         )
         all_p_samples.extend(p_samples)
         all_v_samples.extend(v_samples)
@@ -1618,6 +1634,7 @@ def save_checkpoint(path: str, net: JunqiNet, optimizer, epoch: int, elo: float,
         "attn_blocks": int(getattr(net, "attn_blocks", 0)),
         "use_pointer_policy": bool(getattr(net, "use_pointer_policy", False)),
         "use_card_scalars": bool(getattr(net, "use_card_scalars", False)),
+        "use_macro_wdl": bool(getattr(net, "use_macro_wdl", False)),
         "ptr_dim": int(getattr(net, "ptr_dim", 64)),
     }
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
@@ -1697,7 +1714,8 @@ def play_selfplay_game(net0: JunqiNet, net1: Optional[JunqiNet] = None,
                        early_dead_draw: bool = True,
                        dead_draw_min_quiet: int = EARLY_DEAD_DRAW_MIN_QUIET,
                        use_gumbel: bool = False,
-                       tactical_leaf_qsearch: bool = False) -> Tuple[List, List, List, dict]:
+                       tactical_leaf_qsearch: bool = False,
+                       strategic_prob: float = 0.0) -> Tuple[List, List, List, dict]:
     """执行一局自对弈（支持混合对手、课程采样与认输加速），返回
     (policy_samples, value_samples, public_value_samples, game_record)。
     - curriculum_prob > 0 时按概率从残局生成器开始对弈；S2 决胜课程：
@@ -1727,7 +1745,14 @@ def play_selfplay_game(net0: JunqiNet, net1: Optional[JunqiNet] = None,
         st = gen_micro_scenario(track, rng, cfg=cfg)
         if rng.random() < 0.5:
             st = mirror_state(st)
-    elif curriculum_prob > 0 and r_start < micro_prob + curriculum_prob:
+    elif strategic_prob > 0 and r_start < micro_prob + strategic_prob:
+        # V7 四大宏观大局观沙盒（保工破雷/劣势持炸求拖和/开局抢营翻棋/满营跨界拓荒）：
+        # 严格按官方实战规则 RuleConfig()（70 步无吃子判和 + 3 次重复长捉禁手）推演终局，对齐真实胜/和/负物理标尺！
+        from .strategic_sandbox import sample_strategic_curriculum_state
+        official_cfg = RuleConfig()
+        st, _strat_tag = sample_strategic_curriculum_state(rng, cfg=official_cfg)
+        cfg = official_cfg
+    elif curriculum_prob > 0 and r_start < micro_prob + strategic_prob + curriculum_prob:
         # S2 决胜课程：扩大子力失衡幅度；失衡大时不筑堡垒，避免课程局面自带和棋答案
         mb = rng.uniform(-0.6, 0.6)
         fortress_flag = rng.random() < 0.5 and abs(mb) < 0.3
@@ -1739,7 +1764,7 @@ def play_selfplay_game(net0: JunqiNet, net1: Optional[JunqiNet] = None,
             opp_engineers=0 if fortress_flag else rng.randint(0, 1),
             fortress=fortress_flag
         )
-    elif midgame_prob > 0 and r_start < micro_prob + curriculum_prob + midgame_prob:
+    elif midgame_prob > 0 and r_start < micro_prob + strategic_prob + curriculum_prob + midgame_prob:
         starts = _load_midgame_starts()
         st = None
         if starts:
@@ -1782,12 +1807,14 @@ def play_selfplay_game(net0: JunqiNet, net1: Optional[JunqiNet] = None,
     root_value_records = []
     leaf_records = []
     seen = Counter()
+    recent_quiet_steps = []
     dead_draw_detail: Optional[str] = None
 
     while not st.is_terminal():
         seen[position_key(st)] += 1
         if seen[position_key(st)] >= cfg.repetition_draw_count:
-            st.winner, st.win_reason = -1, "repetition"
+            rep_w, rep_reason = adjudicate_repetition(recent_quiet_steps, st)
+            st.winner, st.win_reason = rep_w, rep_reason
             break
 
         acts = st.legal_actions()
@@ -1853,7 +1880,13 @@ def play_selfplay_game(net0: JunqiNet, net1: Optional[JunqiNet] = None,
                 resigned_seat = st.turn
                 break
 
+        st_prev = st
+        is_quiet_move = (act.kind == "move" and act.to is not None and act.to not in st.board)
         st = st.apply(act)
+        if is_quiet_move:
+            recent_quiet_steps.append((st_prev, act, st))
+        else:
+            recent_quiet_steps.clear()
 
     final_winner = st.winner
 
@@ -2045,12 +2078,13 @@ def train_epoch(net: JunqiNet, buffer: StratifiedReplayBuffer,
                     al_vs = net._align_channels(v_states)
                     with torch.no_grad():
                         vs_part = net.value_scalar(state_scalars(al_vs))
+                    vh_part = v_out - vs_part
                     if getattr(net, "use_card_scalars", False):
                         from .net import card_counting_scalars
-                        card_part = net.card_value_head(card_counting_scalars(al_vs)) + net.value_logit_adj
-                        vh_part = v_out - vs_part - card_part
-                    else:
-                        vh_part = v_out - vs_part
+                        vh_part = vh_part - (net.card_value_head(card_counting_scalars(al_vs)) + net.value_logit_adj)
+                    if getattr(net, "use_macro_wdl", False):
+                        from .net import macro_wdl_scalars
+                        vh_part = vh_part - net.macro_value_head(macro_wdl_scalars(al_vs))
                     v_loss = v_loss + float(spatial_l2_weight) * (vh_part ** 2).mean()
             else:
                 v_loss = F.cross_entropy(v_out, v_targets)
@@ -2119,7 +2153,8 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
                  blunder_anchor_npz: Optional[str] = None,
                  blunder_policy_mix: float = 0.22,
                  tactical_leaf_qsearch: bool = False,
-                 snapshot_every: int = 0) -> JunqiNet:
+                 snapshot_every: int = 0,
+                 strategic_prob: float = 0.0) -> JunqiNet:
     """深度强化学习自对弈训练主闭环（V2.3 + S0/S1/S2 整改）。
 
     candidate/best 分离（§3.1.3）：net 是持续训练的候选模型，门控失败不回滚；
@@ -2217,16 +2252,19 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
         ck_skip = infer_scalar_skip(ckpt_peek)
         ck_attn = infer_attn_blocks(ckpt_peek)
         ck_ptr, ck_card, ck_pdim = infer_v5_flags(ckpt_peek)
+        ck_macro = infer_macro_wdl(ckpt_peek)
         if (ck_in != net.in_channels or ck_blocks != len(net.blocks)
                 or ck_ch != net.in_conv[0].out_channels
                 or ck_skip != getattr(net, "scalar_skip", False)
                 or int(ck_attn) != int(getattr(net, "attn_blocks", 0))
                 or bool(ck_ptr) != bool(getattr(net, "use_pointer_policy", False))
-                or bool(ck_card) != bool(getattr(net, "use_card_scalars", False))):
+                or bool(ck_card) != bool(getattr(net, "use_card_scalars", False))
+                or bool(ck_macro) != bool(getattr(net, "use_macro_wdl", False))):
             net = JunqiNet(in_channels=ck_in, num_blocks=ck_blocks,
                            channels=ck_ch, scalar_skip=ck_skip,
                            attn_blocks=ck_attn, use_pointer_policy=ck_ptr,
-                           use_card_scalars=ck_card, ptr_dim=ck_pdim).to(device)
+                           use_card_scalars=ck_card, ptr_dim=ck_pdim,
+                           use_macro_wdl=ck_macro).to(device)
             optimizer = _build_rl_optimizer(net, lr=lr, weight_decay=1e-4, freeze_scalar_skip=True)
         del ckpt_peek
         try:
@@ -2304,12 +2342,12 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
         except Exception:
             anchor_net = None
 
-    eff_anchor_dir = (
-        "datasets/p1_v6_62ch"
-        if (getattr(net, "in_channels", NUM_CHANNELS) >= 62
-            and os.path.exists("datasets/p1_v6_62ch/test.npz"))
-        else ANCHOR_VAL_DIR
-    )
+    if getattr(net, "in_channels", NUM_CHANNELS) >= 74 and os.path.exists("datasets/p1_v7_74ch/test.npz"):
+        eff_anchor_dir = "datasets/p1_v7_74ch"
+    elif getattr(net, "in_channels", NUM_CHANNELS) >= 62 and os.path.exists("datasets/p1_v6_62ch/test.npz"):
+        eff_anchor_dir = "datasets/p1_v6_62ch"
+    else:
+        eff_anchor_dir = ANCHOR_VAL_DIR
 
     p1_tr_cache: Optional[dict] = None
     try:
@@ -2414,7 +2452,7 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
                     curriculum_prob, midgame_prob, resign_enabled, opp_mix,
                     mcts_batch_size, opp_tag, contempt, focal_sims, focal_prob, micro_prob,
                     draw_policy_max_quiet, asym_prob, early_dead_draw, use_gumbel,
-                    tactical_leaf_qsearch,
+                    tactical_leaf_qsearch, strategic_prob,
                 ))
 
             ctx = mp.get_context("spawn")
@@ -2434,6 +2472,10 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
                 "channels": net.in_conv[0].out_channels,
                 "scalar_skip": bool(getattr(net, "scalar_skip", False)),
                 "attn_blocks": int(getattr(net, "attn_blocks", 0)),
+                "use_pointer_policy": bool(getattr(net, "use_pointer_policy", False)),
+                "use_card_scalars": bool(getattr(net, "use_card_scalars", False)),
+                "use_macro_wdl": bool(getattr(net, "use_macro_wdl", False)),
+                "ptr_dim": int(getattr(net, "ptr_dim", 64)),
             }
             jobs = []
             for n_g, opp_path, opp_tag, w_seed in worker_specs:
@@ -2443,7 +2485,7 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
                     curriculum_prob, midgame_prob, resign_enabled, opp_mix,
                     mcts_batch_size, opp_tag, contempt, focal_sims, focal_prob, micro_prob,
                     draw_policy_max_quiet, asym_prob, early_dead_draw, use_gumbel,
-                    tactical_leaf_qsearch,
+                    tactical_leaf_qsearch, strategic_prob,
                 ))
             if workers > 1 and len(jobs) > 1:
                 with Pool(len(jobs)) as pool:
@@ -2723,6 +2765,8 @@ def main():
                         help="S2：中盘评测集起始局面注入概率（开局多样性）")
     parser.add_argument("--micro-prob", type=float, default=0.0,
                         help="原生 12×5 四大微战区快战采样概率（如 0.50，单局 30~50 手高密度终局信号）")
+    parser.add_argument("--strategic-prob", type=float, default=0.0,
+                        help="V7 四大宏观大局观沙盒（保工破雷/持炸求拖和/抢营翻棋/满营跨界）实战推演概率")
     parser.add_argument("--batch-size", type=int, default=128, help="批处理大小")
     parser.add_argument("--lr", type=float, default=DEFAULT_LR,
                         help="学习率（P3 修订：默认 1e-4。受控实验证据——1e-3 微调一轮即把 "
@@ -2778,6 +2822,7 @@ def main():
         curriculum_prob=args.curriculum_prob,
         midgame_prob=args.midgame_prob,
         micro_prob=args.micro_prob,
+        strategic_prob=args.strategic_prob,
         batch_size=args.batch_size,
         lr=args.lr,
         seed=args.seed,

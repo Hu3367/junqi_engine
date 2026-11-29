@@ -94,7 +94,8 @@ PYBIND11_MODULE(junqi_core, m) {
         .def_readwrite("engineer_can_fly_over_pieces", &RuleConfig::engineer_can_fly_over_pieces)
         .def_readwrite("no_capture_draw_plies", &RuleConfig::no_capture_draw_plies)
         .def_readwrite("max_plies", &RuleConfig::max_plies)
-        .def_readwrite("repetition_draw_count", &RuleConfig::repetition_draw_count);
+        .def_readwrite("repetition_draw_count", &RuleConfig::repetition_draw_count)
+        .def_readwrite("perpetual_chase_loss", &RuleConfig::perpetual_chase_loss);
 
     py::class_<ApkSearchStats>(m, "ApkSearchStats")
         .def_readonly("nodes", &ApkSearchStats::nodes)
@@ -268,6 +269,7 @@ PYBIND11_MODULE(junqi_core, m) {
         .def(py::init<>())
         .def_property("stopped", &ExpertSearch::is_stopped, &ExpertSearch::set_stopped)
         .def_readwrite("use_lmr", &ExpertSearch::use_lmr)
+        .def_readwrite("perpetual_chase_loss", &ExpertSearch::perpetual_chase_loss)
         .def("reset_stats", &ExpertSearch::reset_stats)
         .def("clear_heuristics", &ExpertSearch::clear_heuristics)
         .def("clear_tt", &ExpertSearch::clear_tt)

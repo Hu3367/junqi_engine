@@ -587,11 +587,12 @@ def train_value_head_only(net: JunqiNet, train: dict, val: dict, *,
         for name, p in net.named_parameters():
             saved_flags[name] = p.requires_grad
             if freeze_scalar_skip:
-                # P3/V5 防漂移模式：锁死 17 维 value_scalar，同步协同重锚空间残差头与 28 维公共记牌头
-                p.requires_grad = name.startswith(("value_head", "card_value_head"))
+                # P3/V5/V7 防漂移模式：锁死 17 维 value_scalar，同步协同重锚空间残差头、记牌头与宏观胜和头
+                p.requires_grad = name.startswith(("value_head", "card_value_head", "macro_value_head"))
             else:
-                p.requires_grad = name.startswith(("value_head", "value_scalar", "card_value_head"))
-    if getattr(net, "use_card_scalars", False) and not scalar_only:
+                p.requires_grad = name.startswith(("value_head", "value_scalar", "card_value_head", "macro_value_head"))
+    has_macro = bool(getattr(net, "use_macro_wdl", False))
+    if (getattr(net, "use_card_scalars", False) or has_macro) and not scalar_only:
         vh_p = [p for n, p in net.named_parameters() if p.requires_grad and n.startswith("value_head")]
         cd_p = [p for n, p in net.named_parameters() if p.requires_grad and not n.startswith("value_head")]
         optimizer = torch.optim.AdamW([
@@ -629,16 +630,20 @@ def train_value_head_only(net: JunqiNet, train: dict, val: dict, *,
             best["scalar_state"] = {k: t.detach().clone() for k, t in net.value_scalar.state_dict().items()}
         if has_card:
             best["card_state"] = {k: t.detach().clone() for k, t in net.card_value_head.state_dict().items()}
+        if has_macro:
+            best["macro_state"] = {k: t.detach().clone() for k, t in net.macro_value_head.state_dict().items()}
     history = []
     stale = 0
     try:
         for epoch in range(1, epochs + 1):
-            # A1 修复：仅让 value_head / card_value_head 处于 train 模式，主干与策略头保持 eval 模式，
+            # A1 修复：仅让 value_head / card_value_head / macro_value_head 处于 train 模式，主干与策略头保持 eval 模式，
             # 杜绝冻结模块的 BatchNorm running_mean / running_var 在前向时被篡改更新。
             net.eval()
             net.value_head.train()
             if has_card and not scalar_only:
                 net.card_value_head.train()
+            if has_macro and not scalar_only:
+                net.macro_value_head.train()
             order = rng.permutation(len(y_tr))
             # 新增 2 修复：遍历全部批次，保留尾批（避开单样本批次防止 BatchNorm 出错）
             for b in range(0, len(y_tr), batch_size):
@@ -656,12 +661,13 @@ def train_value_head_only(net: JunqiNet, train: dict, val: dict, *,
                     al_xs = net._align_channels(xs)
                     with torch.no_grad():
                         vs_part = net.value_scalar(state_scalars(al_xs))
+                    vh_part = v_logits - vs_part
                     if has_card:
                         from .net import card_counting_scalars
-                        card_part = net.card_value_head(card_counting_scalars(al_xs)) + net.value_logit_adj
-                        vh_part = v_logits - vs_part - card_part
-                    else:
-                        vh_part = v_logits - vs_part
+                        vh_part = vh_part - (net.card_value_head(card_counting_scalars(al_xs)) + net.value_logit_adj)
+                    if has_macro:
+                        from .net import macro_wdl_scalars
+                        vh_part = vh_part - net.macro_value_head(macro_wdl_scalars(al_xs))
                     loss = loss + float(spatial_l2_weight) * (vh_part ** 2).mean()
                 optimizer.zero_grad()
                 loss.backward()
@@ -710,6 +716,9 @@ def train_value_head_only(net: JunqiNet, train: dict, val: dict, *,
                 if has_card:
                     best["card_state"] = {k: t.detach().clone()
                                           for k, t in net.card_value_head.state_dict().items()}
+                if has_macro:
+                    best["macro_state"] = {k: t.detach().clone()
+                                           for k, t in net.macro_value_head.state_dict().items()}
                 stale = 0
             else:
                 stale += 1
@@ -730,6 +739,8 @@ def train_value_head_only(net: JunqiNet, train: dict, val: dict, *,
             net.value_scalar.load_state_dict(best["scalar_state"])
         if best.get("card_state") is not None and has_card:
             net.card_value_head.load_state_dict(best["card_state"])
+        if best.get("macro_state") is not None and has_macro:
+            net.macro_value_head.load_state_dict(best["macro_state"])
     return {
         "best_epoch": best["epoch"],
         "val_balanced_acc": round(best["balanced_acc"], 4),

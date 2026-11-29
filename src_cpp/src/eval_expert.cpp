@@ -381,6 +381,7 @@ double eval_expert_cpp(const ExpertState& st, int seat,
     bool my_rev_jun = false, opp_rev_jun = false;
     int my_rev_zha_cnt = 0, opp_rev_zha_cnt = 0;
     int my_rev_shi = 0, opp_rev_shi = 0;
+    int my_rev_gong_cnt = 0, opp_rev_gong_cnt = 0;
     for (int i = 0; i < NUM_CELLS; ++i) {
         if (!st.occupied[i] || !st.revealed[i]) continue;
         if (st.color[i] == my) {
@@ -388,11 +389,13 @@ double eval_expert_cpp(const ExpertState& st, int seat,
             if (st.rank[i] == 12) my_rev_jun = true;
             else if (st.rank[i] == 11) my_rev_shi++;
             else if (st.rank[i] == 20) my_rev_zha_cnt++;
+            else if (st.rank[i] == 5) my_rev_gong_cnt++;
         } else {
             rev_opp.push_back(i);
             if (st.rank[i] == 12) opp_rev_jun = true;
             else if (st.rank[i] == 11) opp_rev_shi++;
             else if (st.rank[i] == 20) opp_rev_zha_cnt++;
+            else if (st.rank[i] == 5) opp_rev_gong_cnt++;
         }
     }
     bool my_rev_zha = my_rev_zha_cnt > 0;
@@ -438,13 +441,27 @@ double eval_expert_cpp(const ExpertState& st, int seat,
         opp_echelon = std::min(1.0, units / 2.0) * w.echelon_si_compensation;
     }
 
+    double base_cmat_my = 0.0, base_cmat_opp = 0.0;
+    for (int k = 0; k <= R_GONG; ++k) {
+        double bv_c = w.piece[RANK_VALS[k]];
+        base_cmat_my += bv_c * my_cnt[k];
+        base_cmat_opp += bv_c * opp_cnt[k];
+    }
+    double cmat_diff = base_cmat_my - base_cmat_opp;
+
     // 工兵全灭联动
     if (!opp_has_gong && my_has_gong) {
-        mpv[21] += 15.0;
-        mpv[22] += 25.0;
+        double def_sc_my = (!w.use_dynamic_bomb && cmat_diff > 60.0)
+                               ? std::max(0.0, std::min(1.0, 1.0 - (cmat_diff - 60.0) / 60.0))
+                               : 1.0;
+        mpv[21] += 15.0 * def_sc_my;
+        mpv[22] += 25.0 * def_sc_my;
     } else if (!my_has_gong && opp_has_gong) {
-        opv[21] += 15.0;
-        opv[22] += 25.0;
+        double def_sc_opp = (!w.use_dynamic_bomb && -cmat_diff > 60.0)
+                                ? std::max(0.0, std::min(1.0, 1.0 - (-cmat_diff - 60.0) / 60.0))
+                                : 1.0;
+        opv[21] += 15.0 * def_sc_opp;
+        opv[22] += 25.0 * def_sc_opp;
     } else if (!my_has_gong && !opp_has_gong) {
         mpv[21] = 10.0;
         opv[21] = 10.0;
@@ -454,8 +471,18 @@ double eval_expert_cpp(const ExpertState& st, int seat,
 
     // 唯一工兵火种非线性溢价
     if (st.flag_needs_mines_cleared || st.flag_gong_only) {
-        if (my_cnt[R_GONG] == 1 && opp_cnt[R_LEI] > 0) mpv[5] += 18.0;
-        if (opp_cnt[R_GONG] == 1 && my_cnt[R_LEI] > 0) opv[5] += 18.0;
+        if (my_cnt[R_GONG] == 1 && opp_cnt[R_LEI] > 0) {
+            double atk_sc_my = (!w.use_dynamic_bomb && -cmat_diff > 60.0)
+                                   ? std::max(0.20, std::min(1.0, 1.0 - (-cmat_diff - 60.0) / 80.0))
+                                   : 1.0;
+            mpv[5] += 18.0 * atk_sc_my;
+        }
+        if (opp_cnt[R_GONG] == 1 && my_cnt[R_LEI] > 0) {
+            double atk_sc_opp = (!w.use_dynamic_bomb && cmat_diff > 60.0)
+                                    ? std::max(0.20, std::min(1.0, 1.0 - (cmat_diff - 60.0) / 80.0))
+                                    : 1.0;
+            opv[5] += 18.0 * atk_sc_opp;
+        }
     }
 
     // 炸弹联动定价
@@ -511,7 +538,7 @@ double eval_expert_cpp(const ExpertState& st, int seat,
     }
     double score = (my_material - opp_material) + (my_echelon - opp_echelon);
 
-    // 2.3 已翻明炸弹活性威慑溢价（与 Python eval_expert.py 逐位对齐）
+    // 2.3 已翻明炸弹活性威慑溢价 + 非对称攻城活工兵火种保护 + 重兵多核围营协同（与 Python eval_expert.py 逐位对齐）
     if (!w.use_dynamic_bomb) {
         if (my_rev_zha_cnt > 0) {
             if (opp_has_si || opp_has_jun) score += 12.0 * my_rev_zha_cnt;
@@ -520,6 +547,24 @@ double eval_expert_cpp(const ExpertState& st, int seat,
         if (opp_rev_zha_cnt > 0) {
             if (my_has_si || my_has_jun) score -= 12.0 * opp_rev_zha_cnt;
             else if (my_cnt[R_SHI] > 0) score -= 5.0 * opp_rev_zha_cnt;
+        }
+
+        if (st.flag_needs_mines_cleared || st.flag_gong_only) {
+            if (cmat_diff >= 65.0 && opp_cnt[R_LEI] >= 2 && my_rev_gong_cnt >= 1) {
+                score += 38.0;
+            }
+            if (-cmat_diff >= 65.0 && my_cnt[R_LEI] >= 2 && opp_rev_gong_cnt >= 1) {
+                score -= 38.0;
+            }
+        }
+
+        int my_brass_cnt = my_cnt[R_SI] + my_cnt[R_JUN] + my_cnt[R_SHI];
+        int opp_brass_cnt = opp_cnt[R_SI] + opp_cnt[R_JUN] + opp_cnt[R_SHI];
+        if (cmat_diff >= 65.0 && my_brass_cnt >= 2) {
+            score += 18.0 * (my_brass_cnt - 1);
+        }
+        if (-cmat_diff >= 65.0 && opp_brass_cnt >= 2) {
+            score -= 18.0 * (opp_brass_cnt - 1);
         }
     }
 
@@ -1185,15 +1230,15 @@ double eval_expert_cpp(const ExpertState& st, int seat,
                                         int def_flag_idx,
                                         bool allow_part_a,
                                         double part_b_scale) -> double {
-            int atk_c[32], atk_r[32], n_atk = 0;
-            int def_c[32], def_r[32], n_def = 0;
+            int atk_c[NUM_CELLS], atk_r[NUM_CELLS], n_atk = 0;
+            int def_c[NUM_CELLS], def_r[NUM_CELLS], n_def = 0;
             for (int idx : atk_rev) {
                 int rk = st.rank[idx];
-                if (rk != 21 && rk != 22) { atk_c[n_atk] = idx; atk_r[n_atk] = rk; n_atk++; }
+                if (rk != 21 && rk != 22 && n_atk < NUM_CELLS) { atk_c[n_atk] = idx; atk_r[n_atk] = rk; n_atk++; }
             }
             for (int idx : def_rev) {
                 int rk = st.rank[idx];
-                if (rk != 21 && rk != 22) { def_c[n_def] = idx; def_r[n_def] = rk; n_def++; }
+                if (rk != 21 && rk != 22 && n_def < NUM_CELLS) { def_c[n_def] = idx; def_r[n_def] = rk; n_def++; }
             }
             if (n_atk == 0) return 0.0;
             double total = 0.0;
@@ -1215,8 +1260,8 @@ double eval_expert_cpp(const ExpertState& st, int seat,
                 }
 
                 int best_t_idx = -1, best_t_rk = -1;
-                int best_h[32], n_best_h = 0;
-                int cur_h[32];
+                int best_h[NUM_CELLS], n_best_h = 0;
+                int cur_h[NUM_CELLS];
                 for (int i = 0; i < n_def; ++i) {
                     int t_idx = def_c[i], t_rk = def_r[i];
                     int nh = 0;
@@ -1476,15 +1521,15 @@ double eval_expert_cpp(const ExpertState& st, int seat,
         auto eval_late_heavy_push = [&](const std::vector<int>& atk_rev,
                                         const std::vector<int>& def_rev,
                                         int def_clr) -> double {
-            int atk_c[32], atk_r[32], n_atk = 0;
-            int def_c[32], def_r[32], n_def = 0;
+            int atk_c[NUM_CELLS], atk_r[NUM_CELLS], n_atk = 0;
+            int def_c[NUM_CELLS], def_r[NUM_CELLS], n_def = 0;
             for (int idx : atk_rev) {
                 int rk = st.rank[idx];
-                if (rk != 21 && rk != 22) { atk_c[n_atk] = idx; atk_r[n_atk] = rk; n_atk++; }
+                if (rk != 21 && rk != 22 && n_atk < NUM_CELLS) { atk_c[n_atk] = idx; atk_r[n_atk] = rk; n_atk++; }
             }
             for (int idx : def_rev) {
                 int rk = st.rank[idx];
-                if (rk != 21 && rk != 22) { def_c[n_def] = idx; def_r[n_def] = rk; n_def++; }
+                if (rk != 21 && rk != 22 && n_def < NUM_CELLS) { def_c[n_def] = idx; def_r[n_def] = rk; n_def++; }
             }
             if (n_atk < 2 || (st.hidden_count == 0 && n_def <= 3)) return 0.0;
             int atk_max_rk = 0, def_max_rk = 0;
@@ -1492,7 +1537,7 @@ double eval_expert_cpp(const ExpertState& st, int seat,
             for (int i = 0; i < n_def; ++i) if (def_r[i] != 20 && def_r[i] > def_max_rk) def_max_rk = def_r[i];
             if (atk_max_rk <= def_max_rk) return 0.0;
 
-            int targets[32], n_tgt = 0;
+            int targets[NUM_CELLS], n_tgt = 0;
             if (st.hidden_count > 0) {
                 int def_unrev_zha = RANK_COMP[R_ZHA] - st.dead_count[def_clr][R_ZHA] - st.revealed_count[def_clr][R_ZHA];
                 if (def_unrev_zha > 0) return 0.0;

@@ -287,6 +287,96 @@ def card_counting_scalars(x: torch.Tensor) -> torch.Tensor:
     return torch.cat([diff_10, extra_18], dim=1)
 
 
+MACRO_SCALAR_DIM = 20
+
+
+def macro_wdl_scalars(x: torch.Tensor) -> torch.Tensor:
+    """V7 宏观战略与胜和相变标量提取器 (`[B, 20]`，100% 纯公共信息，零暗子泄漏)。
+
+    专门编码线性子力分无法区分的四类全局胜/和/负（WDL）相变信号：
+      1. 强攻雷阵唯一工兵死锁（如无工兵对敌残存地雷 -> 胜率塌缩为铁桶和棋）；
+      2. 劣势驻营高阶子对敌有限炸弹的守和护盾（如双师驻营对单炸弹 -> 和率跃升）；
+      3. 开局空营争夺密度与己方行营饱和度（驱动开局弃边角小子抢翻占营、满营跨界拓荒）；
+      4. 明炸弹对敌主帅群的威慑杠杆与 70 步限步衰减。
+    """
+    b, c, _h, _w = x.shape
+    if c < 62:
+        return torch.zeros((b, MACRO_SCALAR_DIM), dtype=x.dtype, device=x.device)
+
+    comp = x.new_tensor(_COMP_COUNTS).unsqueeze(0)
+    my_rev_ratio = x[:, 0:12].sum(dim=(-2, -1)) / comp
+    opp_rev_ratio = x[:, 12:24].sum(dim=(-2, -1)) / comp
+    my_hid_ratio = x[:, 38:50, 0, 0]
+    opp_hid_ratio = x[:, 50:62, 0, 0]
+    my_alive = (my_rev_ratio + my_hid_ratio).clamp(0.0, 1.0)
+    opp_alive = (opp_rev_ratio + opp_hid_ratio).clamp(0.0, 1.0)
+
+    md = x[:, 25, 0, 0].clamp(-1.0, 1.0)
+    q_lin = x[:, 31, 0, 0].clamp(0.0, 1.0)
+    hid_frac = x[:, 33, 0, 0].clamp(0.0, 1.0)
+    camp_mask = (x[:, 29] > 0.75).to(x.dtype)
+
+    my_gong, opp_gong = my_alive[:, 8], opp_alive[:, 8]
+    my_lei, opp_lei = my_alive[:, 10], opp_alive[:, 10]
+    my_zha, opp_zha = my_alive[:, 9], opp_alive[:, 9]
+
+    # 1. 强攻雷阵与唯一工兵相变
+    my_no_sap_vs_mines = (my_gong < 0.05).to(x.dtype) * (opp_lei > 0.05).to(x.dtype)
+    opp_no_sap_vs_mines = (opp_gong < 0.05).to(x.dtype) * (my_lei > 0.05).to(x.dtype)
+    my_sole_sap = ((my_gong >= 0.05) & (my_gong <= 0.36)).to(x.dtype) * (opp_lei > 0.05).to(x.dtype)
+    opp_sole_sap = ((opp_gong >= 0.05) & (opp_gong <= 0.36)).to(x.dtype) * (my_lei > 0.05).to(x.dtype)
+    my_sole_sap_adv = my_sole_sap * md.clamp(min=0.0)
+    opp_sole_sap_def = opp_sole_sap * (-md).clamp(min=0.0)
+
+    # 2. 行营占领饱和度与劣势双营抗炸守和护盾
+    my_camp_cnt = (x[:, 0:10].sum(dim=1) * camp_mask).sum(dim=(-2, -1))
+    opp_camp_cnt = (x[:, 12:22].sum(dim=1) * camp_mask).sum(dim=(-2, -1))
+    my_camp_occ = (my_camp_cnt / 5.0).clamp(0.0, 1.0)
+    opp_camp_occ = (opp_camp_cnt / 5.0).clamp(0.0, 1.0)
+    empty_camp_ratio = (1.0 - (my_camp_cnt + opp_camp_cnt) / 10.0).clamp(0.0, 1.0)
+
+    my_high_camp = (x[:, 0:4].sum(dim=1) * camp_mask).sum(dim=(-2, -1))
+    opp_high_camp = (x[:, 12:16].sum(dim=1) * camp_mask).sum(dim=(-2, -1))
+    my_high_shield = ((my_high_camp - opp_zha * 2.0) / 3.0).clamp(-1.0, 1.0)
+    opp_high_shield = ((opp_high_camp - my_zha * 2.0) / 3.0).clamp(-1.0, 1.0)
+    my_draw_fort = (my_camp_cnt >= 1.9).to(x.dtype) * (opp_zha <= 0.52).to(x.dtype) * (-md).clamp(0.0, 1.0)
+    opp_draw_fort = (opp_camp_cnt >= 1.9).to(x.dtype) * (my_zha <= 0.52).to(x.dtype) * md.clamp(0.0, 1.0)
+
+    # 3. 满营跨界拓荒与开局抢营节奏
+    my_camp_sat = ((my_camp_cnt - 3.0) / 2.0).clamp(0.0, 1.0)
+    open_flip_race = (hid_frac > 0.44).to(x.dtype) * empty_camp_ratio
+
+    # 4. 明炸弹威慑杠杆与工兵走廊/限步交互
+    my_rev_zha = (x[:, 9].sum(dim=(-2, -1)) / 2.0).clamp(0.0, 1.0)
+    opp_rev_zha = (x[:, 21].sum(dim=(-2, -1)) / 2.0).clamp(0.0, 1.0)
+    opp_brass_mass = ((opp_alive[:, 0] + opp_alive[:, 1] + opp_alive[:, 2] * 2.0) / 4.0).clamp(0.0, 1.0)
+    my_brass_mass = ((my_alive[:, 0] + my_alive[:, 1] + my_alive[:, 2] * 2.0) / 4.0).clamp(0.0, 1.0)
+    my_zha_lev = my_rev_zha * opp_brass_mass
+    opp_zha_lev = opp_rev_zha * my_brass_mass
+
+    if c >= 74:
+        my_sap_corr = x[:, 70].mean(dim=(-2, -1)).clamp(0.0, 1.0)
+        opp_sap_corr = x[:, 71].mean(dim=(-2, -1)).clamp(0.0, 1.0)
+    else:
+        my_sap_corr = torch.zeros(b, dtype=x.dtype, device=x.device)
+        opp_sap_corr = torch.zeros(b, dtype=x.dtype, device=x.device)
+
+    stalled_adv = md * q_lin
+
+    return torch.stack([
+        my_no_sap_vs_mines, opp_no_sap_vs_mines,
+        my_sole_sap, opp_sole_sap,
+        my_sole_sap_adv, opp_sole_sap_def,
+        my_camp_occ, opp_camp_occ, empty_camp_ratio,
+        my_high_shield, opp_high_shield,
+        my_draw_fort, opp_draw_fort,
+        my_camp_sat, open_flip_race,
+        my_zha_lev, opp_zha_lev,
+        my_sap_corr, opp_sap_corr,
+        stalled_adv,
+    ], dim=1)
+
+
 class BilinearPointerPolicyHead(nn.Module):
     """V5 关系型双线性起终点指针策略头 (`~21K` 参数解耦替代坐标死记硬背)。
 
@@ -342,7 +432,8 @@ class JunqiNet(nn.Module):
                  channels: int = 128, action_size: int = ACTION_SPACE_SIZE,
                  scalar_skip: bool = False, attn_blocks: int = 0,
                  attn_heads: int = 4, use_pointer_policy: bool = False,
-                 use_card_scalars: bool = False, ptr_dim: int = 64):
+                 use_card_scalars: bool = False, ptr_dim: int = 64,
+                 use_macro_wdl: bool = False):
         super().__init__()
         self.in_channels = in_channels
         self.action_size = action_size
@@ -358,6 +449,7 @@ class JunqiNet(nn.Module):
         self.use_pointer_policy = bool(use_pointer_policy)
         self.use_card_scalars = bool(use_card_scalars)
         self.ptr_dim = int(ptr_dim)
+        self.use_macro_wdl = bool(use_macro_wdl)
 
         # 特征提取主干 (Backbone)
         self.in_conv = nn.Sequential(
@@ -440,6 +532,24 @@ class JunqiNet(nn.Module):
             nn.init.zeros_(self.card_value_head[-1].bias)
             self.register_buffer("value_logit_adj", torch.zeros(3))
 
+        # V7 宏观大局观双头注入层（20 维胜和相变标量同时调制指针策略上下文与三分类 WDL，Step-0 零扰动）
+        if self.use_macro_wdl:
+            self.macro_value_head = nn.Sequential(
+                nn.Linear(MACRO_SCALAR_DIM, 64),
+                nn.LayerNorm(64),
+                nn.GELU(),
+                nn.Linear(64, 3),
+            )
+            nn.init.zeros_(self.macro_value_head[-1].weight)
+            nn.init.zeros_(self.macro_value_head[-1].bias)
+            self.macro_policy_ctx = nn.Sequential(
+                nn.Linear(MACRO_SCALAR_DIM, 64),
+                nn.GELU(),
+                nn.Linear(64, channels),
+            )
+            nn.init.zeros_(self.macro_policy_ctx[-1].weight)
+            nn.init.zeros_(self.macro_policy_ctx[-1].bias)
+
     def _align_channels(self, x: torch.Tensor) -> torch.Tensor:
         """输入通道数对齐（裁剪/补零；62ch 喂入 74ch V6 模型时在 GPU 上原位无损合成 12 维显式攻防平面）。"""
         if x.shape[1] == self.in_channels:
@@ -478,10 +588,12 @@ class JunqiNet(nn.Module):
         """
         x = self._align_channels(x)
         feat = self._extract_features(x)
+        m_sc = macro_wdl_scalars(x) if self.use_macro_wdl else None
 
         logits = self.policy_head(feat)
         if self.use_pointer_policy:
-            logits = logits + self.pointer_policy_head(feat)
+            feat_ptr = feat + self.macro_policy_ctx(m_sc).unsqueeze(-1).unsqueeze(-1) if m_sc is not None else feat
+            logits = logits + self.pointer_policy_head(feat_ptr)
         if legal_mask is not None:
             # 过滤非法走法
             inv_mask = ~legal_mask.bool()
@@ -492,6 +604,8 @@ class JunqiNet(nn.Module):
             value_logits = value_logits + self.value_scalar(state_scalars(x))
         if self.use_card_scalars:
             value_logits = value_logits + self.card_value_head(card_counting_scalars(x)) + self.value_logit_adj
+        if m_sc is not None:
+            value_logits = value_logits + self.macro_value_head(m_sc)
         return logits, value_logits
 
     def forward_with_aux(self, x: torch.Tensor,
@@ -501,10 +615,12 @@ class JunqiNet(nn.Module):
         推理链路仍用 forward（保持 2 元组接口不变）。"""
         x = self._align_channels(x)
         feat = self._extract_features(x)
+        m_sc = macro_wdl_scalars(x) if self.use_macro_wdl else None
 
         logits = self.policy_head(feat)
         if self.use_pointer_policy:
-            logits = logits + self.pointer_policy_head(feat)
+            feat_ptr = feat + self.macro_policy_ctx(m_sc).unsqueeze(-1).unsqueeze(-1) if m_sc is not None else feat
+            logits = logits + self.pointer_policy_head(feat_ptr)
         if legal_mask is not None:
             inv_mask = ~legal_mask.bool()
             logits = logits.masked_fill(inv_mask, -1e9)
@@ -514,6 +630,8 @@ class JunqiNet(nn.Module):
             value_logits = value_logits + self.value_scalar(state_scalars(x))
         if self.use_card_scalars:
             value_logits = value_logits + self.card_value_head(card_counting_scalars(x)) + self.value_logit_adj
+        if m_sc is not None:
+            value_logits = value_logits + self.macro_value_head(m_sc)
         aux = self.aux_head(feat).squeeze(-1)
         return logits, value_logits, aux
 
@@ -531,7 +649,8 @@ class JunqiNet(nn.Module):
                 and self.aux_head.training == mode
                 and (len(self.attn_layers) == 0 or self.attn_layers[0].training == mode)
                 and (not self.use_pointer_policy or self.pointer_policy_head.training == mode)
-                and (not self.use_card_scalars or self.card_value_head.training == mode)):
+                and (not self.use_card_scalars or self.card_value_head.training == mode)
+                and (not self.use_macro_wdl or self.macro_value_head.training == mode)):
             return self
         return super().train(mode)
 
@@ -628,6 +747,34 @@ class JunqiNet(nn.Module):
         return policy, v_dict
 
     @torch.no_grad()
+    def predict_root_wdl(self, state: GameState, seat: int | None = None,
+                         history_counts: Optional[dict] = None,
+                         device: torch.device | str = "cpu",
+                         acts: Optional[list] = None
+                         ) -> Tuple[dict[Action, float], Tuple[float, float, float]]:
+        """纯公共态单次根节点推理：返回 `(policy_map, (p_win, p_draw, p_loss))`。"""
+        self.eval()
+        if acts is None:
+            acts = state.legal_actions()
+        mask_np = _mask_from_actions(acts)
+        mask_t = torch.from_numpy(mask_np).unsqueeze(0).to(device)
+        tensor = encode_state(state, seat=seat, world=None,
+                              history_counts=history_counts, device=device,
+                              in_channels=self.in_channels)
+        logits, val_out = self.forward(tensor, legal_mask=mask_t)
+        probs = F.softmax(logits, dim=-1).squeeze(0).cpu().numpy()
+        if val_out.shape[-1] == 3:
+            vp = F.softmax(val_out, dim=-1).squeeze(0).cpu().numpy()
+            wdl = (float(vp[0]), float(vp[1]), float(vp[2]))
+        else:
+            vv = float(val_out.squeeze().item())
+            pw = max(0.0, vv)
+            pl = max(0.0, -vv)
+            wdl = (pw, max(0.0, 1.0 - pw - pl), pl)
+        policy = {act: float(probs[action_to_index(act)]) for act in acts}
+        return policy, wdl
+
+    @torch.no_grad()
     def predict_batch(self, items: List[Tuple],
                       device: torch.device | str = "cpu") -> List[Tuple[dict[Action, float], float]]:
         """批量状态推理：items 为 [(state, seat, world), ...] 或 [(state, seat, world, history_counts), ...] 列表。
@@ -714,6 +861,8 @@ class JunqiNet(nn.Module):
             payload["ptr_dim"] = self.ptr_dim
         if self.use_card_scalars:
             payload["use_card_scalars"] = True
+        if self.use_macro_wdl:
+            payload["use_macro_wdl"] = True
         torch.save(payload, path)
 
     # ------------------------------------------------- 权重读取与就地载入
@@ -788,6 +937,7 @@ class JunqiNet(nn.Module):
         inferred_heads = 4
         use_ptr = False
         use_card = False
+        use_macro = False
         ptr_dim = 64
         if isinstance(obj, dict) and "model_state" in obj:
             b = obj.get("num_blocks", num_blocks)
@@ -798,6 +948,7 @@ class JunqiNet(nn.Module):
             scalar_skip = bool(obj.get("scalar_skip", False))
             use_ptr = bool(obj.get("use_pointer_policy", False))
             use_card = bool(obj.get("use_card_scalars", False))
+            use_macro = bool(obj.get("use_macro_wdl", False))
             ptr_dim = int(obj.get("ptr_dim", 64))
             sd = obj["model_state"]
         elif isinstance(obj, dict) and isinstance(obj.get("net"), dict):
@@ -810,6 +961,7 @@ class JunqiNet(nn.Module):
             scalar_skip = bool(obj.get("scalar_skip", False))
             use_ptr = bool(obj.get("use_pointer_policy", False))
             use_card = bool(obj.get("use_card_scalars", False))
+            use_macro = bool(obj.get("use_macro_wdl", False))
             ptr_dim = int(obj.get("ptr_dim", 64))
             sd = obj["net"]
         elif isinstance(obj, dict):
@@ -828,6 +980,8 @@ class JunqiNet(nn.Module):
             use_ptr = any(str(k).startswith("pointer_policy_head.") for k in sd)
         if not use_card and isinstance(sd, dict):
             use_card = any(str(k).startswith("card_value_head.") for k in sd)
+        if not use_macro and isinstance(sd, dict):
+            use_macro = any(str(k).startswith("macro_value_head.") for k in sd)
         if use_ptr and "pointer_policy_head.q_proj.weight" in sd:
             ptr_dim = int(sd["pointer_policy_head.q_proj.weight"].shape[0])
 
@@ -859,7 +1013,8 @@ class JunqiNet(nn.Module):
         net = cls(in_channels=eff_in, num_blocks=b, channels=c,
                   scalar_skip=scalar_skip, attn_blocks=eff_attn,
                   attn_heads=inferred_heads, use_pointer_policy=use_ptr,
-                  use_card_scalars=use_card, ptr_dim=ptr_dim)
+                  use_card_scalars=use_card, ptr_dim=ptr_dim,
+                  use_macro_wdl=use_macro)
         adapted = cls.adapt_state_dict(sd, eff_in)
         res = net.load_state_dict(adapted, strict=False)
         # 兜底告警：若绝大多数权重都没载入，说明给错了文件（例如把检查点/日志
