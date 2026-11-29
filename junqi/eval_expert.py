@@ -358,6 +358,11 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
     # 3. 明子位置与阵型结构特征
 
 
+    my_unrev_zha = (my_counts.get((my, Rank.ZHA), 0) - my_rev_zha_cnt) > 0
+    opp_unrev_zha = (opp_counts.get((opp, Rank.ZHA), 0) - opp_rev_zha_cnt) > 0
+    high_nuke_opp = (1 <= hidden_total <= 6) and opp_unrev_zha
+    high_nuke_my = (1 <= hidden_total <= 6) and my_unrev_zha
+
     # 3.1 行营控制与营内围杀（每枚被围敌子仅计一次围杀，杜绝多营叠刷“养肥不吃”假分）
     my_camps = 0
     opp_camps = 0
@@ -401,9 +406,9 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
             if pc.rank == Rank.ZHA:
                 score += 6.0 if (opp_has_si or opp_has_jun) else 4.0  # 炸弹驻营避险（与明炸弹活性溢价协同，总值仍严控低于军长）
             elif pc.rank == Rank.SI and opp_has_zha:
-                score += 10.0  # 司令驻营免遭敌炸弹暗算
+                score += 16.0 if high_nuke_opp else 10.0  # 司令驻营免遭敌炸弹暗算（高密核残池额外避险）
             elif pc.rank == Rank.JUN and (opp_has_zha or opp_has_si):
-                score += 6.0   # 军长驻营规避敌司令/炸弹扑杀
+                score += 9.0 if high_nuke_opp else 6.0   # 军长驻营规避敌司令/炸弹扑杀
             # 行营辐射拓荒与友军联防协同：营内子邻接暗子享 4% 期权，翻出己方机动子享 10% 联防加分
             if pc.rank not in (Rank.LEI, Rank.QI):
                 adjacent_hidden = 0
@@ -463,9 +468,9 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
             if pc.rank == Rank.ZHA:
                 score -= 6.0 if (my_has_si or my_has_jun) else 4.0
             elif pc.rank == Rank.SI and my_has_zha:
-                score -= 10.0
+                score -= 16.0 if high_nuke_my else 10.0
             elif pc.rank == Rank.JUN and (my_has_zha or my_has_si):
-                score -= 6.0
+                score -= 9.0 if high_nuke_my else 6.0
             if pc.rank not in (Rank.LEI, Rank.QI):
                 adjacent_hidden = 0
                 adjacent_friendly = 0

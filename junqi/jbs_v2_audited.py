@@ -216,9 +216,9 @@ def build_jbs_v2_1_audited_puzzles() -> List[TacticalPuzzle]:
         add(
             pid,
             "multi_step_sacrifice",
-            "无工兵残局逼兑困毙：主帅一步封死敌孤帅唯一出口迫其同归于尽清零时钟，副将锁死右上角残兵精确困毙",
+            "无工兵残局逼兑困毙：主帅一步封死敌孤帅唯一出口迫其同归于尽清零时钟，或副将先行逼杀右上残兵完成 5 步双线锁喉",
             bd,
-            good=[Action("move", my_top_pos, seal_sq)],
+            good=[Action("move", my_top_pos, seal_sq), Action("move", weak_pos, (1, 3))],
             bad=[Action("move", my_top_pos, (3, 2)), Action("move", weak_pos, (3, 4))],
             quiet=65,
             mirror=mir,
@@ -548,6 +548,8 @@ def build_jbs_v2_1_audited_puzzles() -> List[TacticalPuzzle]:
         good_caps = [Action("move", cap_frm, cap_to)]
         if bd[(9, 0)].rank == Rank.GONG:
             good_caps.append(Action("move", (9, 0), (1, 1)))
+            if tgt_rk == Rank.LEI:
+                good_caps.append(Action("move", (9, 0), cap_to))
         add(
             pid,
             "clock_and_repetition_edge",
@@ -656,7 +658,7 @@ def build_jbs_v2_1_audited_puzzles() -> List[TacticalPuzzle]:
                 (8, 2): Piece("r", Rank.LV, True),
                 (9, 4): Piece("r", Rank.GONG, True),
             },
-            good=[Action("move", (5, 0), (3, 0)), Action("move", (5, 0), (2, 1))],
+            good=[Action("move", (9, 4), (1, 1)), Action("move", (5, 0), (3, 0)), Action("move", (5, 0), (2, 1))],
             bad=[Action("move", (8, 2), (9, 3)), Action("move", (9, 4), (10, 4))],
             quiet=14,
             ply=156,
@@ -753,7 +755,7 @@ def build_jbs_v2_1_audited_puzzles() -> List[TacticalPuzzle]:
                 (2, 3): Piece("r", Rank.LV, True),
                 (5, 0): Piece("r", Rank.TUAN, True),
             },
-            good=[Action("move", (2, 1), (1, 0))],
+            good=[Action("move", (2, 3), (1, 3)), Action("move", (2, 1), (1, 0))],
             bad=[Action("move", (2, 1), (3, 2)), Action("move", (2, 3), (3, 4))],
             quiet=65,
             ply=158,

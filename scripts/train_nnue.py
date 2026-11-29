@@ -191,6 +191,7 @@ def train_nnue_pipeline(
         os.path.abspath("models/nnue_v2.jnnue"),
         os.path.abspath("models/nnue_v4_v5co.jnnue"),
         os.path.abspath("models/nnue_v5_mb.jnnue"),
+        os.path.abspath("models/nnue_v6_mb.jnnue"),
     }
     if os.path.abspath(out_path) in protected_nnue:
         raise ValueError(f"硬约束拦截：禁止覆盖受保护或历史基线 NNUE 权重 {out_path}！")
@@ -251,18 +252,33 @@ def train_nnue_pipeline(
             has_s_parts.append(hs)
             search_s_parts.append(np.clip(tb, -400.0, 400.0))
 
-    p1_tr_npz = "datasets/p1_v6_62ch/train.npz"
+    p1_tr_npz = "datasets/p1_v7_74ch/train.npz" if os.path.isfile("datasets/p1_v7_74ch/train.npz") else "datasets/p1_v6_62ch/train.npz"
     if os.path.isfile(p1_tr_npz):
         with np.load(p1_tr_npz) as d:
             hv_all = np.where(d["has_values"].astype(bool))[0]
             sel = rng.choice(hv_all, size=min(p1_sample_limit, len(hv_all)), replace=False)
-            st = d["states"][sel].copy()
+            st = d["states"][sel, :62].astype(np.float32).copy()
             assert float(np.abs(st[:, 35]).max()) == 0.0
             states_parts.append(st)
             has_v_parts.append(np.ones(len(sel), dtype=bool))
             val_z_parts.append(d["values"][sel].astype(np.float32).copy())
             has_s_parts.append(np.zeros(len(sel), dtype=bool))
             search_s_parts.append(np.zeros(len(sel), dtype=np.float32))
+
+    # 注入 V7 四大宏观战略相变纯公共沙盒态（无旧版线性搜索标签，专由 V7.1 WDL 教师校准无工兵死锁/活工兵破雷/双营守和）
+    if getattr(v4_net, "use_macro_wdl", False):
+        from junqi.strategic_sandbox import build_macro_contrastive_tensors
+        sb_d = build_macro_contrastive_tensors(n_groups=1200, seed=seed + 17)
+        sb_st = sb_d["states"][:, :62].astype(np.float32).copy()
+        assert float(np.abs(sb_st[:, 35]).max()) == 0.0
+        sb_wdl = sb_d["soft_wdl"].astype(np.float32)
+        sb_z = (sb_wdl[:, 0] - sb_wdl[:, 2]).astype(np.float32)
+        for _ in range(2):
+            states_parts.append(sb_st)
+            has_v_parts.append(np.ones(len(sb_st), dtype=bool))
+            val_z_parts.append(sb_z)
+            has_s_parts.append(np.zeros(len(sb_st), dtype=bool))
+            search_s_parts.append(np.zeros(len(sb_st), dtype=np.float32))
 
     tr_states = np.concatenate(states_parts, axis=0)
     tr_has_v = np.concatenate(has_v_parts, axis=0)
@@ -285,7 +301,9 @@ def train_nnue_pipeline(
     tr_v4 = _batch_v4_values(v4_net, tr_states, device=device)
 
     # 按 5 个阶段桶分别剥离根节点先手权常数偏置（消除开局翻棋先手与残局明子先手的跨阶段偏置混叠）
-    tr_has_s = tr_has_s_raw & (np.abs(tr_search_s - tr_exp) <= 85.0)
+    # 同时屏蔽旧教师集在“无工兵对敌雷死锁 (1636) / 单方独有工兵 (1635)”上的历史未修正搜索分，交由新版 V7 WDL 纯净监督
+    legacy_sapper_shift = (tr_xu[:, 1635] > 0) | (tr_xt[:, 1635] > 0) | (tr_xu[:, 1636] > 0) | (tr_xt[:, 1636] > 0)
+    tr_has_s = tr_has_s_raw & (~legacy_sapper_shift) & (np.abs(tr_search_s - tr_exp) <= 75.0)
     tempo_offset = float(np.median(tr_search_s[tr_has_s] - tr_exp[tr_has_s])) if tr_has_s.any() else 0.0
     tr_hb_all = tr_xu[:, 1616:1625].argmax(axis=1)
     tr_pb_all = np.clip((tr_hb_all + 1) >> 1, 0, NNUE_NUM_BUCKETS - 1)
@@ -320,7 +338,8 @@ def train_nnue_pipeline(
             if is_teacher_npz:
                 deg = d["teacher_degraded"].astype(bool)[vm]
                 tb = np.clip(d["teacher_best_score"].astype(np.float32)[vm] - tempo_offset, -400.0, 400.0)
-                hs = (~deg) & (np.abs(tb - exp) <= 85.0)
+                v_shift = (xu[:, 1635] > 0) | (xt[:, 1635] > 0) | (xu[:, 1636] > 0) | (xt[:, 1636] > 0)
+                hs = (~deg) & (~v_shift) & (np.abs(tb - exp) <= 75.0)
             else:
                 tb = np.zeros(len(st), dtype=np.float32)
                 hs = np.zeros(len(st), dtype=bool)

@@ -46,15 +46,23 @@ def test_ms_19_to_24_audited_are_true_tablebase_forced_wins():
     p_aud = {pz.puzzle_id: pz for pz in build_jbs_v2_1_audited_puzzles()}
     for idx in range(19, 25):
         pz = p_aud[f"MS_{idx:02d}"]
-        good_act = next(iter(pz.good_actions))
-        s1 = pz.state.apply(good_act)
-        for b_reply in s1.legal_actions():
-            s2 = s1.apply(b_reply)
-            assert not s2.is_terminal() or s2.winner == 0
-            if not s2.is_terminal():
-                tb_sc = probe_endgame_tb_state(s2)
-                if tb_sc is not None:
-                    assert tb_sc > WIN_SCORE * 0.5, f"{pz.puzzle_id} reply {b_reply} not TB win: {tb_sc}"
+        for good_act in pz.good_actions:
+            s1 = pz.state.apply(good_act)
+            tb_s1 = probe_endgame_tb_state(s1)
+            assert tb_s1 is not None and tb_s1 < -WIN_SCORE * 0.5, f"{pz.puzzle_id} {good_act} Zugzwang TB probe failed: {tb_s1}"
+            for b_reply in s1.legal_actions():
+                s2 = s1.apply(b_reply)
+                assert not s2.is_terminal() or s2.winner == 0
+                if not s2.is_terminal():
+                    tb_sc = probe_endgame_tb_state(s2)
+                    assert tb_sc is not None and tb_sc > WIN_SCORE * 0.5, f"{pz.puzzle_id} reply {b_reply} not TB win: {tb_sc}"
+
+    for pid in ("FB_09", "FB_10"):
+        pz = p_aud[pid]
+        for good_act in pz.good_actions:
+            s1 = pz.state.apply(good_act)
+            tb_s1 = probe_endgame_tb_state(s1)
+            assert tb_s1 is not None and tb_s1 < -WIN_SCORE * 0.5, f"{pid} {good_act} 3v2 Zugzwang TB probe failed: {tb_s1}"
 
 
 def test_jbs_v2_1_unclipped_oracle_strict_dominance():

@@ -1,0 +1,13 @@
+{
+  "stage": "Plan A Step 1 — P2/P3 Counterfactual Fork Rollout Mining",
+  "elapsed_sec": 278.03,
+  "raw_snapshots": 1173,
+  "midgame_starts_exported": 420,
+  "forks_evaluated": 240,
+  "total_rollout_trajectories": 2880,
+  "significant_counterfactual_anchors": 209,
+  "cpp_move_empirically_better": 73,
+  "nn_or_alt_empirically_better": 136,
+  "output_npz": "datasets/v7_2_counterfactual_forks_74ch.npz",
+  "output_midgame_jsonl": "datasets/v7_2_real_midgame_forks.jsonl"
+}

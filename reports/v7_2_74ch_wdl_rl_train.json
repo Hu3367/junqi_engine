@@ -1,0 +1,67 @@
+{
+  "stage": "Plan A Step 2 — P3 V7.2-74ch-WDL-RL (12-Epoch Counterfactual + Full-Board Gumbel League RL + SWA)",
+  "base_model": "models/v7_1_74ch_wdl_rl.pt",
+  "out_model": "models/v7_2_74ch_wdl_rl.pt",
+  "epochs": 12,
+  "games_per_epoch": 32,
+  "total_selfplay_games": 384,
+  "snapshots_averaged": [
+    "models_v7_2_rl\\traj_ep08.pt",
+    "models_v7_2_rl\\traj_ep09.pt",
+    "models_v7_2_rl\\traj_ep10.pt",
+    "models_v7_2_rl\\traj_ep11.pt",
+    "models_v7_2_rl\\traj_ep12.pt"
+  ],
+  "anchor_pool": {
+    "total": 7858,
+    "blunder": 5831,
+    "macro": 1400,
+    "counterfactual_raw": 209,
+    "counterfactual_3x": 627
+  },
+  "elapsed_sec": 21.58,
+  "p1_v7_test_value_health": {
+    "n": 9381,
+    "mae": 0.5030375123023987,
+    "auc": 0.7839638213599432,
+    "class_acc": 0.5217993817290267,
+    "balanced_acc": 0.49197868266072403,
+    "per_class_recall": {
+      "0": 0.4572,
+      "1": 0.5844,
+      "2": 0.4343
+    },
+    "pred_counts": {
+      "Win": 2403,
+      "Draw": 4808,
+      "Loss": 2170
+    },
+    "true_counts": {
+      "Win": 2128,
+      "Draw": 5144,
+      "Loss": 2109
+    },
+    "max_pred_prop": 0.5125,
+    "collapse_warning": false,
+    "resign": {
+      "fired": 0,
+      "correct": 0,
+      "wrong": 0,
+      "precision": null,
+      "cut_share": 0.0,
+      "threshold": -0.95
+    }
+  },
+  "macro_val": {
+    "dpo_cases": 225,
+    "macro_good_rate": 1.0,
+    "macro_bad_rate": 0.0,
+    "macro_wdl_kl": 0.1773
+  },
+  "blunder_val": {
+    "samples": 907,
+    "top1_near_opt_rate": 0.3671,
+    "blunder_rate_25": 0.258,
+    "mean_regret": 32.87
+  }
+}

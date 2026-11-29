@@ -568,6 +568,11 @@ double eval_expert_cpp(const ExpertState& st, int seat,
         }
     }
 
+    bool my_unrev_zha = (my_cnt[R_ZHA] - my_rev_zha_cnt) > 0;
+    bool opp_unrev_zha = (opp_cnt[R_ZHA] - opp_rev_zha_cnt) > 0;
+    bool high_nuke_opp = (st.hidden_count >= 1 && st.hidden_count <= 6) && opp_unrev_zha;
+    bool high_nuke_my = (st.hidden_count >= 1 && st.hidden_count <= 6) && my_unrev_zha;
+
     // 3.1 行营控制与营内围杀
     int my_half_c[2] = {0, 0};
     int opp_half_c[2] = {0, 0};
@@ -626,8 +631,8 @@ double eval_expert_cpp(const ExpertState& st, int seat,
                 score += w.camp_occ * 0.35 + (w.camp_occ * 0.10) * lock_ctrl;
             }
             if (pr == 20) score += (opp_has_si || opp_has_jun) ? 6.0 : 4.0;
-            else if (pr == 13 && opp_has_zha) score += 10.0;
-            else if (pr == 12 && (opp_has_zha || opp_has_si)) score += 6.0;
+            else if (pr == 13 && opp_has_zha) score += high_nuke_opp ? 16.0 : 10.0;
+            else if (pr == 12 && (opp_has_zha || opp_has_si)) score += high_nuke_opp ? 9.0 : 6.0;
             if (pr != 21 && pr != 22) {
                 int adj_hidden = 0, adj_friendly = 0;
                 const CellNeighbors& nb = nb_of(pos);
@@ -698,8 +703,8 @@ double eval_expert_cpp(const ExpertState& st, int seat,
                 score -= w.camp_occ * 0.35 + (w.camp_occ * 0.10) * lock_ctrl;
             }
             if (pr == 20) score -= (my_has_si || my_has_jun) ? 6.0 : 4.0;
-            else if (pr == 13 && my_has_zha) score -= 10.0;
-            else if (pr == 12 && (my_has_zha || my_has_si)) score -= 6.0;
+            else if (pr == 13 && my_has_zha) score -= high_nuke_my ? 16.0 : 10.0;
+            else if (pr == 12 && (my_has_zha || my_has_si)) score -= high_nuke_my ? 9.0 : 6.0;
             if (pr != 21 && pr != 22) {
                 int adj_hidden = 0, adj_friendly = 0;
                 const CellNeighbors& nb = nb_of(pos);

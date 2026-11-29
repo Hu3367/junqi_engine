@@ -1017,7 +1017,7 @@ std::shared_ptr<const Table2v1Gen> get_2v1_general_cached(const Key2v1Gen& key) 
 bool probe_endgame_tb_impl(const JunqiBoard& b,
                            double* out_score,
                            EndgameTBProbeResult* detail,
-                           bool allow_3piece_bridge) {
+                           int bridge_depth) {
     if (b.is_terminal() || b.cfg.allow_suicide_attack || b.cfg.engineer_can_fly_over_pieces) {
         return false;
     }
@@ -1054,48 +1054,102 @@ bool probe_endgame_tb_impl(const JunqiBoard& b,
     if (cnt[0] == 0 || cnt[1] == 0) return false;
 
     const int turn_c = (turn_color == Color::RED) ? 0 : 1;
+    const int opp_c = 1 - turn_c;
 
-    // 3v2 / 3v1 一步吃子/对兑入表精确前瞻桥接（仅在 3 子优势方行棋时触发，深度上限为 1）
+    // 2v2 / 3v2 / 3v1 精确入表前瞻桥接：
+    // bridge_depth >= 1：行棋方一步吃子/同归于尽直接转入 1v1 / 2v1 逆推必胜态；
+    // bridge_depth >= 2：守方 (<=2 子, <=8 合法步) 处于强制逼兑 Zugzwang，所有应着均转入逆推必败态。
     if (cnt[0] + cnt[1] > 3) {
-        if (!allow_3piece_bridge) return false;
-        const bool is_atk_turn =
-            (cnt[0] == 3 && cnt[1] <= 2 && turn_c == 0) ||
-            (cnt[1] == 3 && cnt[0] <= 2 && turn_c == 1);
-        if (!is_atk_turn) return false;
+        if (bridge_depth <= 0) return false;
 
-        int best_dtm = 9999;
+        // A) 进攻方一步吃子/对兑入表必胜
+        const bool can_atk_cap =
+            (cnt[turn_c] == 3 && cnt[opp_c] <= 2) ||
+            (cnt[turn_c] == 2 && cnt[opp_c] == 2);
         std::vector<Action> acts = b.legal_actions();
-        for (const Action& a : acts) {
-            if (a.kind != ActionKind::MOVE || b.cells[a.to].is_empty()) continue;
-            JunqiBoard child = b;
-            apply_expert(child, a);
-            if (child.is_terminal()) {
-                if (child.winner == static_cast<int>(b.turn)) {
-                    if (b.cfg.max_plies <= 0 || b.ply + 1 <= b.cfg.max_plies) {
-                        best_dtm = std::min(best_dtm, 1);
+        if (can_atk_cap) {
+            int best_dtm = 9999;
+            for (const Action& a : acts) {
+                if (a.kind != ActionKind::MOVE || b.cells[a.to].is_empty()) continue;
+                JunqiBoard child = b;
+                apply_expert(child, a);
+                if (child.is_terminal()) {
+                    if (child.winner == static_cast<int>(b.turn)) {
+                        if (b.cfg.max_plies <= 0 || b.ply + 1 <= b.cfg.max_plies) {
+                            best_dtm = std::min(best_dtm, 1);
+                        }
+                    }
+                    continue;
+                }
+                EndgameTBProbeResult cdet{};
+                // 吃子严格减少盘面总子数 (5->4 或 4->3/2)，若由 3v2 吃成 3v1 (总子数由 5 降为 4)，允许守方单子 <=4 步强制受困递推，严格 DAG 零环
+                int sub_bd = (cnt[0] + cnt[1] == 5) ? 2 : 0;
+                probe_endgame_tb_impl(child, nullptr, &cdet, sub_bd);
+                if (cdet.hit && cdet.outcome == -1) {
+                    int cand_dtm = 1 + cdet.dtm;
+                    if (b.cfg.max_plies <= 0 || b.ply + cand_dtm <= b.cfg.max_plies) {
+                        best_dtm = std::min(best_dtm, cand_dtm);
                     }
                 }
-                continue;
             }
-            EndgameTBProbeResult cdet{};
-            probe_endgame_tb_impl(child, nullptr, &cdet, false);
-            if (cdet.hit && cdet.outcome == -1) {
-                int cand_dtm = 1 + cdet.dtm;
-                if (b.cfg.max_plies <= 0 || b.ply + cand_dtm <= b.cfg.max_plies) {
-                    best_dtm = std::min(best_dtm, cand_dtm);
+            if (best_dtm < 9999) {
+                double sc = static_cast<double>(EXPERT_WIN_SCORE - (b.ply + best_dtm));
+                if (detail != nullptr) {
+                    detail->hit = true;
+                    detail->outcome = 1;
+                    detail->dtm = best_dtm;
+                    detail->score = sc;
                 }
+                if (out_score != nullptr) *out_score = sc;
+                return true;
             }
         }
-        if (best_dtm < 9999) {
-            double sc = static_cast<double>(EXPERT_WIN_SCORE - (b.ply + best_dtm));
-            if (detail != nullptr) {
-                detail->hit = true;
-                detail->outcome = 1;
-                detail->dtm = best_dtm;
-                detail->score = sc;
+
+        // B) 防守方 Zugzwang 逼兑必败：守方 <=2 子且合法步 <=8，每一步均落入终局败或攻方 1-ply 入表必胜
+        if (bridge_depth >= 2 && cnt[turn_c] <= 2 && cnt[opp_c] >= cnt[turn_c] &&
+            cnt[opp_c] <= 3 && !acts.empty() && acts.size() <= 8) {
+            const int opp_seat = 1 - static_cast<int>(b.turn);
+            bool all_lose = true;
+            int worst_dtm = 0;
+            for (const Action& d_act : acts) {
+                JunqiBoard child = b;
+                apply_expert(child, d_act);
+                if (child.is_terminal()) {
+                    if (child.winner == opp_seat &&
+                        (b.cfg.max_plies <= 0 || b.ply + 1 <= b.cfg.max_plies)) {
+                        worst_dtm = std::max(worst_dtm, 1);
+                    } else {
+                        all_lose = false;
+                        break;
+                    }
+                    continue;
+                }
+                EndgameTBProbeResult cdet{};
+                probe_endgame_tb_impl(child, nullptr, &cdet, 1);
+                if (cdet.hit && cdet.outcome == 1) {
+                    int cand_dtm = 1 + cdet.dtm;
+                    if (b.cfg.max_plies <= 0 || b.ply + cand_dtm <= b.cfg.max_plies) {
+                        worst_dtm = std::max(worst_dtm, cand_dtm);
+                    } else {
+                        all_lose = false;
+                        break;
+                    }
+                } else {
+                    all_lose = false;
+                    break;
+                }
             }
-            if (out_score != nullptr) *out_score = sc;
-            return true;
+            if (all_lose && worst_dtm > 0) {
+                double sc = -static_cast<double>(EXPERT_WIN_SCORE - (b.ply + worst_dtm));
+                if (detail != nullptr) {
+                    detail->hit = true;
+                    detail->outcome = -1;
+                    detail->dtm = worst_dtm;
+                    detail->score = sc;
+                }
+                if (out_score != nullptr) *out_score = sc;
+                return true;
+            }
         }
         return false;
     }
@@ -1213,7 +1267,7 @@ bool probe_endgame_tb_impl(const JunqiBoard& b,
 }
 
 bool probe_endgame_tb(const JunqiBoard& b, double* out_score, EndgameTBProbeResult* detail) {
-    return probe_endgame_tb_impl(b, out_score, detail, true);
+    return probe_endgame_tb_impl(b, out_score, detail, 2);
 }
 
 EndgameTBProbeResult probe_endgame_tb_blob(const std::string& blob) {

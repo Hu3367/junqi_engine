@@ -488,6 +488,13 @@ def compute_root_urgency_adjustment(state: GameState, act: Action) -> float:
                 adj += 6.5
             elif under_camp_ambush:
                 adj += 8.5
+            elif mover.rank in (Rank.SI, Rank.JUN) and opp_nemesis_for_si:
+                rem_hid_n = sum(1 for pc_h in state.board.values() if not pc_h.revealed)
+                if 1 <= rem_hid_n <= 6 and any(
+                    (nh := board_get(nb)) is not None and not nh.revealed
+                    for nb in NEIGHBORS[act.frm]
+                ):
+                    adj += 6.0
 
     # 2.5 营外棋子一步无保护白送与炸弹空走挨吃时效折现（根治“3 步后受困故第 1 步破罐破摔撞枪口送吃” γ=1 平局；
     # 严禁拦截从行营主动跃出的弃子诱杀/断轨护工战术如 MS_25..30 / CR_17..18）

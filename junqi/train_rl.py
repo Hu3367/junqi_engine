@@ -1402,13 +1402,15 @@ def check_circuit_breaker(
     health: Dict[str, Any],
     baseline_health: Optional[Dict[str, Any]] = None,
     prev_state: Optional[Dict[str, Any]] = None,
+    rep_trip_limit: float = 0.10,
+    rep_consec_limit: float = 0.05,
 ) -> Tuple[bool, List[str], List[str], Dict[str, Any]]:
     """P4.4 长期挂机训练自动熔断纯判定函数（对齐 docs/05-ExecutionPlans/P4_EXECUTION_PLAN.md 熔断表）。
 
     返回: `(tripped, triggers, warnings, next_state)`
     监控 7 项指标：
       1. 工程正确性：Loss 含 NaN / Inf 立即熔断；
-      2. repetition 占比：单轮 >=5% 告警；单轮 >=10% 或连续两轮 >=5% 熔断；
+      2. repetition 占比：单轮 >=rep_consec_limit 告警；单轮 >=rep_trip_limit 或连续两轮 >=rep_consec_limit 熔断；
       3. Value 单类预测占比：>=80% 告警；>=90% 熔断；
       4. Value MAE 恶化（相对启动基线）：上升 >0.02 告警；上升 >0.05 熔断；
       5. Value 平衡准确率退化（相对启动基线）：下降 >2pp 告警；下降 >5pp 熔断；
@@ -1424,12 +1426,12 @@ def check_circuit_breaker(
 
     rep_rate = float(reason_mix.get("repetition", 0.0))
     prev_rep_high = bool(prev.get("rep_ge_5pct", False))
-    if rep_rate >= 0.10:
-        triggers.append(f"循环判和率单轮超限 ({rep_rate:.1%} >= 10.0%)")
-    elif rep_rate >= 0.05 and prev_rep_high:
-        triggers.append(f"循环判和率连续两轮 >= 5.0% (本轮 {rep_rate:.1%})")
-    elif rep_rate >= 0.05:
-        warnings.append(f"循环判和率告警 ({rep_rate:.1%} >= 5.0%)")
+    if rep_rate >= rep_trip_limit:
+        triggers.append(f"循环判和率单轮超限 ({rep_rate:.1%} >= {rep_trip_limit:.1%})")
+    elif rep_rate >= rep_consec_limit and prev_rep_high:
+        triggers.append(f"循环判和率连续两轮 >= {rep_consec_limit:.1%} (本轮 {rep_rate:.1%})")
+    elif rep_rate >= rep_consec_limit:
+        warnings.append(f"循环判和率告警 ({rep_rate:.1%} >= {rep_consec_limit:.1%})")
 
     pred_counts = health.get("pred_counts") or {}
     tot_preds = sum(int(v) for v in pred_counts.values())
@@ -1477,7 +1479,7 @@ def check_circuit_breaker(
             warnings.append(f"对手实际占比轻微偏差 (最大偏差 {max_dev:.1f}pp > 5.0pp)")
 
     next_state = {
-        "rep_ge_5pct": rep_rate >= 0.05,
+        "rep_ge_5pct": rep_rate >= rep_consec_limit,
         "zero_decisive": decisive_games <= 0,
     }
     return bool(triggers), triggers, warnings, next_state
@@ -1675,13 +1677,16 @@ def load_checkpoint(path: str, net: JunqiNet,
 # ------------------------------------------------------------- 单局自对弈
 
 _MIDGAME_STARTS_CACHE: Optional[List[str]] = None
+_MIDGAME_STARTS_SRC: Optional[str] = None
 
 
 def _load_midgame_starts() -> List[str]:
-    """S2：缓存加载中盘评测集（供自对弈起始局面注入，Lc0 开局多样性类比）。"""
-    global _MIDGAME_STARTS_CACHE
-    if _MIDGAME_STARTS_CACHE is None:
-        path = os.path.join(_EVAL_SET_DIR, "midgame.jsonl")
+    """S2 / V7.2：缓存加载中盘起始局面集（优先读取 JUNQI_MIDGAME_STARTS_JSONL 指定之零泄漏实盘分水岭库）。"""
+    global _MIDGAME_STARTS_CACHE, _MIDGAME_STARTS_SRC
+    env_p = os.environ.get("JUNQI_MIDGAME_STARTS_JSONL", "").strip()
+    path = env_p if (env_p and os.path.isfile(env_p)) else os.path.join(_EVAL_SET_DIR, "midgame.jsonl")
+    if _MIDGAME_STARTS_CACHE is None or _MIDGAME_STARTS_SRC != path:
+        _MIDGAME_STARTS_SRC = path
         try:
             with open(path, "r", encoding="utf-8") as f:
                 _MIDGAME_STARTS_CACHE = [ln.strip() for ln in f if ln.strip()]
@@ -1771,6 +1776,8 @@ def play_selfplay_game(net0: JunqiNet, net1: Optional[JunqiNet] = None,
             try:
                 cand = GameState.from_json(rng.choice(starts), cfg)
                 if not cand.is_terminal() and cand.legal_actions():
+                    if cand.hidden_positions():
+                        cand = cand.instantiate(cand.sample_world(rng, reveal=False))
                     st = cand
             except (ValueError, KeyError):
                 st = None
@@ -2154,7 +2161,9 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
                  blunder_policy_mix: float = 0.22,
                  tactical_leaf_qsearch: bool = False,
                  snapshot_every: int = 0,
-                 strategic_prob: float = 0.0) -> JunqiNet:
+                 strategic_prob: float = 0.0,
+                 rep_trip_limit: float = 0.10,
+                 rep_consec_limit: float = 0.05) -> JunqiNet:
     """深度强化学习自对弈训练主闭环（V2.3 + S0/S1/S2 整改）。
 
     candidate/best 分离（§3.1.3）：net 是持续训练的候选模型，门控失败不回滚；
@@ -2651,6 +2660,8 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
                 health=health,
                 baseline_health=baseline_health,
                 prev_state=cb_state,
+                rep_trip_limit=rep_trip_limit,
+                rep_consec_limit=rep_consec_limit,
             )
             for w_msg in cb_warnings:
                 print(f"⚠️ [P4.4 熔断预警] {w_msg}", flush=True)
