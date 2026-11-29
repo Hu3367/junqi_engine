@@ -1,0 +1,175 @@
+{
+  "stage": "Batch 64 (P1/P3/P4: Action 2 MCTS Exact Low-Hidden Quota & EndgameTB Leaf + GUI Deep Depth Unlock)",
+  "elapsed_sec": 583.85,
+  "gumbel_mcts_48_v6_1": {
+    "jbs_l1": {
+      "score_100": 83.33,
+      "top1_rate": 0.7778,
+      "blunder_rate": 0.1111
+    },
+    "jbs_v2_hard_frozen": {
+      "score_100": 75.11,
+      "top1_rate": 0.6,
+      "blunder_rate": 0.0556,
+      "dimensions": {
+        "multi_step_sacrifice": 60.67,
+        "imperfect_info_risk_flip": 80.67,
+        "clock_and_repetition_edge": 84.0
+      }
+    },
+    "jbs_v2_1_audited": {
+      "score_100": 85.65,
+      "top1_rate": 0.8,
+      "blunder_rate": 0.07,
+      "dimensions": {
+        "multi_step_sacrifice": 73.17,
+        "imperfect_info_risk_flip": 91.67,
+        "clock_and_repetition_edge": 95.5,
+        "endgame_3v2_fortress_break": 75.5
+      }
+    }
+  },
+  "p4_hybrid_v6_1": {
+    "jbs_l1": 100.0,
+    "jbs_v2_hard_frozen": 85.17,
+    "jbs_v2_1_audited": {
+      "score_100": 95.5,
+      "top1_rate": 0.9,
+      "blunder_rate": 0.0,
+      "dimensions": {
+        "multi_step_sacrifice": 91.0,
+        "imperfect_info_risk_flip": 100.0,
+        "clock_and_repetition_edge": 100.0,
+        "endgame_3v2_fortress_break": 82.0
+      }
+    }
+  },
+  "gui_depth_and_mate_early_exit": {
+    "fast_400ms": {
+      "open_3v3_depth": 5,
+      "open_3v3_sec": 0.074,
+      "dark_4hid_depth": 5,
+      "dark_4hid_mcts_sims": 0,
+      "dark_4hid_sec": 0.113,
+      "mate_lock_depth": 3,
+      "mate_lock_sec": 0.047
+    },
+    "std_1800ms": {
+      "open_3v3_depth": 7,
+      "open_3v3_sec": 1.832,
+      "dark_4hid_depth": 8,
+      "dark_4hid_mcts_sims": 0,
+      "dark_4hid_sec": 0.675,
+      "mate_lock_depth": 6,
+      "mate_lock_sec": 0.06
+    },
+    "deep_5000ms": {
+      "open_3v3_depth": 8,
+      "open_3v3_sec": 5.027,
+      "dark_4hid_depth": 10,
+      "dark_4hid_mcts_sims": 0,
+      "dark_4hid_sec": 3.282,
+      "mate_lock_depth": 9,
+      "mate_lock_sec": 0.246
+    }
+  },
+  "jbs_l2_64g_dual_stage_360ms": {
+    "agent_a": "p4_hybrid(v6_1_74ch_rl.pt,360ms)",
+    "agent_b": "expert2",
+    "spec_a": "p4_hybrid",
+    "spec_b": "expert2",
+    "total_games": 64,
+    "boards_per_track": 8,
+    "elapsed_sec": 496.17,
+    "wins_a": 22,
+    "draws": 37,
+    "losses_a": 5,
+    "score_rate_a": 0.6328,
+    "decisive_win_rate_a": 0.8148,
+    "elo_diff_a": 94.6,
+    "wilson_95_ci": [
+      0.5103,
+      0.7402
+    ],
+    "paired_z": {
+      "n": 32,
+      "mean": 1.265625,
+      "sd": 0.28353684974142307,
+      "se": 0.05012270729210786,
+      "z": 5.299494268176219,
+      "p_two_sided": 1.1612388150771183e-07
+    },
+    "paired_delta": {
+      "n": 32,
+      "mean": 103.59767085193451,
+      "sd": 170.69978343470618,
+      "se": 30.175743603438956,
+      "t": 3.4331439255776313,
+      "p_two_sided": 0.0005966252985845484,
+      "pos": 18,
+      "neg": 8,
+      "sign_p": 0.0775561667436655
+    },
+    "sprt": {
+      "llr": 5.112597587001546,
+      "lower": -2.9444389791664403,
+      "upper": 2.9444389791664403,
+      "decision": "accept_h1",
+      "elo0": 0.0,
+      "elo1": 65.0
+    },
+    "end_reasons": {
+      "flag": 22,
+      "micro_ply_cap": 3,
+      "immobilized": 5,
+      "no_capture": 27,
+      "repetition": 7
+    },
+    "loop_or_limit_draw_rate": 0.5781,
+    "avg_plies": 70.6,
+    "quality_metrics": {
+      "adv_conversion_rate_a": 1.0,
+      "adv_conversion_rate_b": 0.25,
+      "fortress_hold_rate_a": 0.75,
+      "fortress_hold_rate_b": 0.0,
+      "ping_pong_per_100_moves_a": 8.89,
+      "ping_pong_per_100_moves_b": 41.39,
+      "avg_win_plies_a": 31.8,
+      "avg_win_plies_b": 64.2
+    },
+    "tracks": {
+      "half_board_brawl": {
+        "games": 16,
+        "wins_a": 7,
+        "draws": 6,
+        "losses_a": 3,
+        "score_rate_a": 0.625,
+        "avg_plies": 59.3
+      },
+      "fortress_breaker": {
+        "games": 16,
+        "wins_a": 8,
+        "draws": 6,
+        "losses_a": 2,
+        "score_rate_a": 0.6875,
+        "avg_plies": 75.5
+      },
+      "bomb_commander_duel": {
+        "games": 16,
+        "wins_a": 4,
+        "draws": 12,
+        "losses_a": 0,
+        "score_rate_a": 0.625,
+        "avg_plies": 75.8
+      },
+      "open_endgame_sprint": {
+        "games": 16,
+        "wins_a": 3,
+        "draws": 13,
+        "losses_a": 0,
+        "score_rate_a": 0.5938,
+        "avg_plies": 72.0
+      }
+    }
+  }
+}

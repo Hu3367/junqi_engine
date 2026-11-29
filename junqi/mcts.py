@@ -26,17 +26,100 @@ from typing import Dict, List, Optional, Sequence, Set, Tuple
 import numpy as np
 import torch
 
+from .analysis import is_dead_draw
 from .config import EvalWeights
 from .core_bridge import HAS_CPP_CORE, make_cpp_qsearch, probe_endgame_tb_state
 from .encoder import action_to_index
 from .net import JunqiNet
 from .rules import Rank
-from .state import Action, GameState, Piece, position_key
+from .state import WIN_SCORE, Action, GameState, Piece, position_key
 
 
 _PUB_COLOR_BITS = {"r": 0, "orange": 0, "b": 1, "purple": 1}
 _PUB_BLOB_HEADER = struct.Struct("<8hi")
 _TAC_TLS = threading.local()
+_FLIP_IMPORTANCE = {
+    Rank.ZHA: 6,
+    Rank.SI: 5,
+    Rank.JUN: 4,
+    Rank.SHI: 3,
+    Rank.QI: 3,
+    Rank.GONG: 2,
+    Rank.LV: 2,
+    Rank.TUAN: 2,
+    Rank.YING: 2,
+    Rank.LIAN: 1,
+    Rank.PAI: 1,
+    Rank.LEI: 1,
+}
+
+
+def _probe_exact_public_endgame_value(
+    state: GameState,
+    acts_curr: Sequence[Action],
+    *,
+    root_turn: Optional[int] = None,
+    eff_contempt: float = 0.0,
+) -> Tuple[Optional[float], Optional[Action], bool]:
+    """纯公共态精确终局与强制杀棋捷径探测（100% 零暗子泄漏、零启发式估值扰动）：
+    返回值 `(exact_v, best_act, immediate_flag)`：
+    1. 存在一步合法吃敌军旗 (`target.rank == Rank.QI`) -> 直接返回 `(+0.995, flag_act, True)`；
+    2. `remaining_hidden_count() == 0` 纯明盘面：
+       - 若命中结构性死和 `is_dead_draw(state)` -> 返回带视角感知 Contempt 的精确和棋值；
+       - 若在盘总子数 `<= 13`（含双旗与地雷，覆盖全部 1v1 / 2v1 / 3v2 桥接）且命中 C++ `EndgameTB`，
+         返回带精确步距斜率 `±(0.995 - min(0.280, 0.018 * dtm))` 的必胜/必败值，杜绝树内杀棋绕圈；
+    3. 存在合法吃子交锋时，通过纯公共态 `_encode_public_state_blob` 调用 3-ply `QSearch`：
+       仅在触发 `|qs_ev| >= 5000.0`（100% 规则级拔旗/全灭/兑子入 `EndgameTB` 必胜必败，绝不触碰子力分启发）时，
+       返回精确胜负值与致胜吃子着法，彻底消除纯树搜索在 2~3 层战术弃子破阵与吃子入表上的叶盲区。
+    """
+    board = state.board
+    capture_acts: List[Tuple[int, Action]] = []
+    for a in acts_curr:
+        if a.kind == "move":
+            tgt = board.get(a.to)
+            if tgt is not None:
+                if tgt.revealed and tgt.rank == Rank.QI:
+                    return 0.995, a, True
+                capture_acts.append((int(tgt.rank), a))
+
+    if state.remaining_hidden_count() == 0:
+        dead_draw, _ = is_dead_draw(state)
+        if dead_draw:
+            if eff_contempt != 0.0 and root_turn is not None:
+                return (-eff_contempt if state.turn == root_turn else eff_contempt), None, False
+            return 0.0, None, False
+        if HAS_CPP_CORE and len(board) <= 13:
+            tb_sc = probe_endgame_tb_state(state)
+            if tb_sc is not None:
+                dtm_est = max(0.0, float(WIN_SCORE - state.ply) - abs(float(tb_sc)))
+                mag = 0.995 - min(0.280, 0.018 * dtm_est)
+                return (mag if tb_sc > 0.0 else -mag), None, False
+
+    if capture_acts and HAS_CPP_CORE:
+        qs = _get_tls_tactical_qsearch()
+        if qs is not None:
+            qs_ev = float(qs.qsearch_blob(_encode_public_state_blob(state), -1e9, 1e9, 3))
+            if qs_ev <= -5000.0:
+                dtm_est = max(0.0, float(WIN_SCORE - state.ply) - abs(qs_ev))
+                mag = 0.994 - min(0.270, 0.018 * dtm_est)
+                return -mag, None, False
+            if qs_ev >= 5000.0:
+                dtm_est = max(0.0, float(WIN_SCORE - state.ply) - abs(qs_ev))
+                mag = 0.994 - min(0.270, 0.018 * dtm_est)
+                capture_acts.sort(key=lambda item: item[0], reverse=True)
+                win_act: Optional[Action] = None
+                for _, cand_a in capture_acts[:4]:
+                    nxt = state.apply(cand_a)
+                    if nxt.is_terminal():
+                        cand_ev = 9900.0 if nxt.winner == state.turn else -9900.0
+                    else:
+                        cand_ev = -float(qs.qsearch_blob(_encode_public_state_blob(nxt), -1e9, 1e9, 2))
+                    if cand_ev >= 5000.0:
+                        win_act = cand_a
+                        break
+                return mag, win_act, False
+
+    return None, None, False
 
 
 def _encode_public_state_blob(state: GameState) -> bytes:
@@ -150,10 +233,12 @@ def _calibrate_tactical_leaf(
                 capture_acts.append((int(tgt.rank), a))
 
     if not capture_acts:
-        if HAS_CPP_CORE and state.remaining_hidden_count() == 0 and (50 - len(state.dead)) <= 5:
+        if HAS_CPP_CORE and state.remaining_hidden_count() == 0 and len(board) <= 13:
             tb_sc = probe_endgame_tb_state(state)
             if tb_sc is not None:
-                return pol_leaf, (0.99 if tb_sc > 0.0 else -0.99)
+                dtm_est = max(0.0, float(WIN_SCORE - state.ply) - abs(float(tb_sc)))
+                mag = 0.995 - min(0.280, 0.018 * dtm_est)
+                return pol_leaf, (mag if tb_sc > 0.0 else -mag)
         return pol_leaf, float(raw_v)
 
     qs = _get_tls_tactical_qsearch()
@@ -245,9 +330,18 @@ class MCTSNode:
             return 0.0
         return self.value_sum / self.visit_count
 
-    def exact_flip_q(self, rem_pool: Dict[Tuple[str, Rank], int]) -> float:
-        """基于公开暗池 `remaining_types()` 精确计数的后验加权期望值（消除抽牌频率涨落噪声）。"""
+    def exact_flip_q(
+        self,
+        rem_pool: Dict[Tuple[str, Rank], int],
+        fallback_q: Optional[float] = None,
+    ) -> float:
+        """基于公开暗池 `remaining_types()` 精确计数的后验加权期望值（消除抽牌频率涨落噪声，
+        并在仅部分结果被访问时将未覆盖概率质量平滑收缩至 `fallback_q`，根除 N=1 单次好签外推乐观偏置）。
+        """
         if not self.outcomes or not rem_pool:
+            return self.q_value
+        total_pool = float(sum(cnt for cnt in rem_pool.values() if cnt > 0))
+        if total_pool <= 0.0:
             return self.q_value
         w_sum = 0.0
         wq_sum = 0.0
@@ -263,7 +357,11 @@ class MCTSNode:
             wq_sum += w_f * q_o
         if w_sum <= 0.0:
             return self.q_value
-        return wq_sum / w_sum
+        vis_ev = wq_sum / w_sum
+        if fallback_q is not None and w_sum < total_pool:
+            p_cov = min(1.0, w_sum / total_pool)
+            return p_cov * vis_ev + (1.0 - p_cov) * float(fallback_q)
+        return vis_ev
 
     def ucb_score(self, parent_visits: int, c_puct: float = 0.6) -> float:
         u = c_puct * self.prior * math.sqrt(max(1, parent_visits)) / (1 + self.visit_count)
@@ -408,11 +506,24 @@ def _step_stochastic(
                 for c, nv in zip(counts, n_cur_list)
             ]
             d_sum = sum(deficits)
-            weights = deficits if d_sum > 1e-9 else [float(c) for c in counts]
+            if total_rem <= 8.0 and d_sum > 1e-9:
+                # 少暗子残池（<=8 暗子）：按最大欠采样配额 + 战术关键度 (ZHA/SI/JUN 优先) 确定性轮询，
+                # 确保第 1~2 次访问必先验明核弹/主帅风险并在 K 次访问内达成 0 方差精确全覆盖
+                best_k_idx = max(
+                    range(len(keys)),
+                    key=lambda idx: (
+                        round(deficits[idx], 6),
+                        _FLIP_IMPORTANCE.get(keys[idx][1], 1),
+                        counts[idx],
+                    ),
+                )
+                chosen_key = keys[best_k_idx]
+            else:
+                weights = deficits if d_sum > 1e-9 else [float(c) for c in counts]
+                chosen_key = rng.choices(keys, weights=weights, k=1)[0]
         else:
             weights = [float(c) for c in counts]
-
-        chosen_key = rng.choices(keys, weights=weights, k=1)[0]
+            chosen_key = rng.choices(keys, weights=weights, k=1)[0]
         if virtual_outcomes is not None:
             ek = (id(edge_node), chosen_key)
             virtual_outcomes[ek] = virtual_outcomes.get(ek, 0) + 1
@@ -578,6 +689,12 @@ class MCTS:
             acts_curr = state.legal_actions()
             if not acts_curr:
                 return 0.0
+            exact_v, exact_act, immediate_flag = _probe_exact_public_endgame_value(
+                state, acts_curr, root_turn=root_turn, eff_contempt=eff_contempt
+            )
+            if exact_v is not None and immediate_flag and exact_act is not None:
+                _expand_node(node, acts_curr, _boost_tactical_prior({}, acts_curr, exact_act, 0.92))
+                return float(exact_v)
             d_off = (-eff_contempt if state.turn == root_turn else eff_contempt) if eff_contempt != 0.0 else 0.0
             kw_extra: dict = {}
             if self._predict_accepts_acts:
@@ -589,9 +706,14 @@ class MCTS:
                 history_counts=sim_history, device=self.device,
                 **kw_extra,
             )
-            vf = float(v)
-            if self.tactical_leaf_qsearch:
-                pol_leaf, vf = _calibrate_tactical_leaf(state, acts_curr, pol_leaf, vf)
+            if exact_v is not None:
+                vf = float(exact_v)
+                if exact_act is not None:
+                    pol_leaf = _boost_tactical_prior(pol_leaf, acts_curr, exact_act, 0.75)
+            else:
+                vf = float(v)
+                if self.tactical_leaf_qsearch:
+                    pol_leaf, vf = _calibrate_tactical_leaf(state, acts_curr, pol_leaf, vf)
             _expand_node(node, acts_curr, pol_leaf)
             return vf
 
@@ -703,14 +825,24 @@ class MCTS:
             picked = [_select_leaf(virtual, virtual_outcomes, fa) for fa in forced_acts]
 
             pending = []
+            exact_overrides: Dict[int, Tuple[float, Optional[Action]]] = {}
             values = [0.0] * len(picked)
-            for k, (_path, state, _hist, _node) in enumerate(picked):
+            for k, (_path, state, _hist, node_k) in enumerate(picked):
                 if state.is_terminal():
                     values[k] = _terminal_value(state, root_turn=root_turn, eff_contempt=eff_contempt)
                     continue
                 acts_curr = state.legal_actions()
                 if not acts_curr:
                     continue
+                exact_v, exact_act, immediate_flag = _probe_exact_public_endgame_value(
+                    state, acts_curr, root_turn=root_turn, eff_contempt=eff_contempt
+                )
+                if exact_v is not None and immediate_flag and exact_act is not None:
+                    values[k] = float(exact_v)
+                    _expand_node(node_k, acts_curr, _boost_tactical_prior({}, acts_curr, exact_act, 0.92))
+                    continue
+                if exact_v is not None:
+                    exact_overrides[k] = (float(exact_v), exact_act)
                 pending.append((k, state, acts_curr))
 
             if pending:
@@ -733,9 +865,14 @@ class MCTS:
                         for it in items
                     ]
                 for (k, st_leaf, acts_curr), (pol_leaf, v) in zip(pending, results):
-                    vf = float(v)
-                    if self.tactical_leaf_qsearch:
-                        pol_leaf, vf = _calibrate_tactical_leaf(st_leaf, acts_curr, pol_leaf, vf)
+                    if k in exact_overrides:
+                        vf, ex_act = exact_overrides[k]
+                        if ex_act is not None:
+                            pol_leaf = _boost_tactical_prior(pol_leaf, acts_curr, ex_act, 0.75)
+                    else:
+                        vf = float(v)
+                        if self.tactical_leaf_qsearch:
+                            pol_leaf, vf = _calibrate_tactical_leaf(st_leaf, acts_curr, pol_leaf, vf)
                     values[k] = vf
                     _expand_node(picked[k][3], acts_curr, pol_leaf)
 
@@ -784,7 +921,7 @@ class MCTS:
                     if visits_i[i] > 0:
                         ch = root.children[acts_list[i]]
                         qi = (
-                            ch.exact_flip_q(rem_pool)
+                            ch.exact_flip_q(rem_pool, fallback_q=float(root_raw_v))
                             if (self.stratified_flip and acts_list[i].kind == "flip")
                             else ch.q_value
                         )

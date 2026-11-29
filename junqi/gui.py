@@ -736,7 +736,7 @@ class GuiApp:
                 agent.time_limit_ms = budget_ms
                 agent.engine.qsearch_depth = qdepth
         elif engine_type == "p4_hybrid":
-            p4_depth = {1: 3, 2: 5, 3: 7, 4: 10}.get(diff_level, 5)
+            p4_depth = {1: 3, 2: 6, 3: 9, 4: 12}.get(diff_level, 6)
             p4_mp = default_v3_model_path()
             p4_w = resolve_gui_expert_weights(self.weights, default_nnue_weight=0.25)
             if agent is None:
@@ -888,8 +888,8 @@ class GuiApp:
             analyzer.strategic_sims = 0
         else:
             analyzer.candidate_k = 10
-            analyzer.tactical_depth = {1: 3, 2: 5, 3: 6, 4: 8}.get(diff_level, 5)
-            analyzer.time_limit_ms = min(1400, max(420, int(spec.get("time_ms", 1000) * 0.72)))
+            analyzer.tactical_depth = {1: 3, 2: 6, 3: 8, 4: 10}.get(diff_level, 6)
+            analyzer.time_limit_ms = {1: 420, 2: 1200, 3: 2200, 4: 3200}.get(diff_level, 1200)
             analyzer.strategic_sims = 0
 
         seen = pos_seen if pos_seen is not None else self.pos_seen

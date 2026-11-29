@@ -402,7 +402,8 @@ class NNAgent:
     def __init__(self, model_path: str | None = None, net=None,
                  simulations: int = 100, c_puct: float = 0.6,
                  device: str | None = None, seed: int | None = None,
-                 batch_size: int = 1, use_gumbel: bool = False):
+                 batch_size: int = 1, use_gumbel: bool = False,
+                 tactical_leaf_qsearch: bool | None = None):
         import torch
         from .net import JunqiNet
         from .mcts import MCTS
@@ -431,9 +432,11 @@ class NNAgent:
             self.net.eval()
 
         self.use_gumbel = bool(use_gumbel)
+        eff_tac_qs = False if tactical_leaf_qsearch is None else bool(tactical_leaf_qsearch)
         self.mcts = MCTS(self.net, simulations=simulations, c_puct=c_puct,
                          device=device, batch_size=batch_size,
-                         use_gumbel=self.use_gumbel)
+                         use_gumbel=self.use_gumbel,
+                         tactical_leaf_qsearch=eff_tac_qs)
 
     def choose_actions(self, state: GameState, topn: int = 1,
                        avoid: set | None = None,
