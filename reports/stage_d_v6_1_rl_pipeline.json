@@ -1,0 +1,151 @@
+{
+  "stage": "P3_P4_stage_d_v6_1_tactical_league_rl",
+  "elapsed_sec": 7524.09,
+  "merged_anchor": {
+    "path": "datasets/blunder_anchor_v6_merged_74ch/train.npz",
+    "w3_rows": 3801,
+    "disagree_rows": 1015,
+    "disagree_repeat": 2,
+    "total_rows": 5831,
+    "cached": false
+  },
+  "candidates_eval": [
+    {
+      "model_path": "models/v6_0_distill.pt",
+      "strict_healthy": true,
+      "test_accept_detail": "平衡acc=0.492 (线 0.45)，MAE=0.503 (线 0.55)，AUC=0.798 (线 0.7)，塌缩=False",
+      "p1_val": {
+        "balanced_acc": 0.5162,
+        "auc": 0.8686,
+        "mae": 0.5382
+      },
+      "p1_test": {
+        "balanced_acc": 0.4924,
+        "auc": 0.7978,
+        "mae": 0.5032,
+        "collapse": false
+      },
+      "disagree_val": {
+        "top1_acc": 0.1444,
+        "blunder_rate": 0.5455
+      },
+      "jbs_l1_bare": 73.61,
+      "jbs_l1_gumbel48": 78.61,
+      "jbs_v2_bare": 65.72,
+      "jbs_v2_gumbel48": 72.17,
+      "jbs_v2_gumbel48_blunder": 0.0667,
+      "jbs_l2_32g_score": 0.625,
+      "selection_score": 140.89
+    },
+    {
+      "model_path": "models/rl_stage_d_v6_1\\traj_ep08.pt",
+      "strict_healthy": true,
+      "test_accept_detail": "平衡acc=0.492 (线 0.45)，MAE=0.494 (线 0.55)，AUC=0.795 (线 0.7)，塌缩=False",
+      "p1_val": {
+        "balanced_acc": 0.5085,
+        "auc": 0.8638,
+        "mae": 0.5388
+      },
+      "p1_test": {
+        "balanced_acc": 0.4922,
+        "auc": 0.7952,
+        "mae": 0.494,
+        "collapse": false
+      },
+      "disagree_val": {
+        "top1_acc": 0.1283,
+        "blunder_rate": 0.5722
+      },
+      "jbs_l1_bare": 68.33,
+      "jbs_l1_gumbel48": 81.11,
+      "jbs_v2_bare": 66.0,
+      "jbs_v2_gumbel48": 66.89,
+      "jbs_v2_gumbel48_blunder": 0.0778,
+      "jbs_l2_32g_score": 0.6406,
+      "selection_score": 138.305
+    },
+    {
+      "model_path": "models/rl_stage_d_v6_1\\v6_1_rl_final.pt",
+      "strict_healthy": true,
+      "test_accept_detail": "平衡acc=0.490 (线 0.45)，MAE=0.494 (线 0.55)，AUC=0.796 (线 0.7)，塌缩=False",
+      "p1_val": {
+        "balanced_acc": 0.511,
+        "auc": 0.8642,
+        "mae": 0.5384
+      },
+      "p1_test": {
+        "balanced_acc": 0.4898,
+        "auc": 0.7956,
+        "mae": 0.4941,
+        "collapse": false
+      },
+      "disagree_val": {
+        "top1_acc": 0.1444,
+        "blunder_rate": 0.5668
+      },
+      "jbs_l1_bare": 68.33,
+      "jbs_l1_gumbel48": 77.78,
+      "jbs_v2_bare": 66.78,
+      "jbs_v2_gumbel48": 69.61,
+      "jbs_v2_gumbel48_blunder": 0.0889,
+      "jbs_l2_32g_score": 0.6094,
+      "selection_score": 137.804
+    },
+    {
+      "model_path": "models/rl_stage_d_v6_1\\v6_1_rl_swa_traj.pt",
+      "strict_healthy": true,
+      "test_accept_detail": "平衡acc=0.491 (线 0.45)，MAE=0.494 (线 0.55)，AUC=0.795 (线 0.7)，塌缩=False",
+      "p1_val": {
+        "balanced_acc": 0.5109,
+        "auc": 0.8636,
+        "mae": 0.5391
+      },
+      "p1_test": {
+        "balanced_acc": 0.4908,
+        "auc": 0.7947,
+        "mae": 0.4943,
+        "collapse": false
+      },
+      "disagree_val": {
+        "top1_acc": 0.1444,
+        "blunder_rate": 0.5668
+      },
+      "jbs_l1_bare": 68.33,
+      "jbs_l1_gumbel48": 82.36,
+      "jbs_v2_bare": 67.28,
+      "jbs_v2_gumbel48": 72.33,
+      "jbs_v2_gumbel48_blunder": 0.0667,
+      "jbs_l2_32g_score": 0.6562,
+      "selection_score": 142.161
+    },
+    {
+      "model_path": "models/rl_stage_d_v6_1\\v6_1_rl_swa_anchor.pt",
+      "strict_healthy": true,
+      "test_accept_detail": "平衡acc=0.491 (线 0.45)，MAE=0.496 (线 0.55)，AUC=0.796 (线 0.7)，塌缩=False",
+      "p1_val": {
+        "balanced_acc": 0.5131,
+        "auc": 0.866,
+        "mae": 0.5383
+      },
+      "p1_test": {
+        "balanced_acc": 0.4908,
+        "auc": 0.7965,
+        "mae": 0.4962,
+        "collapse": false
+      },
+      "disagree_val": {
+        "top1_acc": 0.1337,
+        "blunder_rate": 0.5615
+      },
+      "jbs_l1_bare": 66.53,
+      "jbs_l1_gumbel48": 82.36,
+      "jbs_v2_bare": 66.28,
+      "jbs_v2_gumbel48": 66.83,
+      "jbs_v2_gumbel48_blunder": 0.1,
+      "jbs_l2_32g_score": 0.625,
+      "selection_score": 137.944
+    }
+  ],
+  "chosen_v6_1_source": "models/rl_stage_d_v6_1\\v6_1_rl_swa_traj.pt",
+  "out_v6_1": "models/v6_1_74ch_rl.pt"
+}
