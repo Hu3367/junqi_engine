@@ -286,9 +286,10 @@ class HybridDecisionEngine:
             else:
                 return {"win": 0.0, "draw": 0.0, "loss": 1.0, "value": -1.0, "best_action": None}
 
-        # 结构性必和死锁前置拦截（规则层硬判定：直接返回 Draw）
-        is_draw, _ = is_dead_draw(state)
-        if is_draw:
+        # 规则层已达连续无吃子判和步数时直接返回和棋；结构性死和（is_dead_draw）仍须经过
+        # _price_actions 安全定价选点，严禁跳过搜索直接盲返 acts[0] 走出营送子自杀（Game 3 Ply 204 根治）
+        max_q = getattr(state.cfg, "no_capture_draw_plies", 0)
+        if max_q > 0 and state.quiet >= max_q:
             scored_acts = [(a, 0.0) for a in acts]
             return {
                 "win": 0.0,
@@ -298,6 +299,7 @@ class HybridDecisionEngine:
                 "best_action": acts[0] if acts else None,
                 "action_scores": scored_acts,
             }
+        is_struct_draw, _ = is_dead_draw(state)
 
         # 同步公开暗子池跟踪器（供外部调试/面板读取），决策推理严格使用纯公共态（world=None）
         active_tracker = tracker or self.tracker
@@ -312,9 +314,18 @@ class HybridDecisionEngine:
         # QSearch + Expectiminimax 全走子覆盖战术定价 + 相对对数先验有界融合
         scored_actions = self._price_actions(
             state, policy_probs, history_counts=history_counts, avoid=avoid,
-            exact_scores=True, root_scalar_val=scalar_val,
+            exact_scores=True, root_scalar_val=(0.0 if is_struct_draw else scalar_val),
         )
         best_act = scored_actions[0][0] if scored_actions else acts[0]
+        if is_struct_draw:
+            return {
+                "win": 0.0,
+                "draw": 1.0,
+                "loss": 0.0,
+                "value": 0.0,
+                "best_action": best_act,
+                "action_scores": scored_actions,
+            }
 
         return {
             "win": mean_win,
@@ -340,8 +351,8 @@ class HybridDecisionEngine:
             }]
             return [(acts[0], 1.0)]
 
-        is_draw, _ = is_dead_draw(state)
-        if is_draw:
+        max_q = getattr(state.cfg, "no_capture_draw_plies", 0)
+        if max_q > 0 and state.quiet >= max_q:
             self.last_analysis = [
                 {
                     "rank": i + 1, "action": a, "score": 0.0, "tac_score": 0.0,
@@ -578,6 +589,7 @@ class HybridDecisionEngine:
             root_policy_temp=1.20,
             balance_move_flip_priors=False,
             use_gumbel=self.use_corridor_gumbel,
+            tactical_leaf_qsearch=True,
         )
         root_holder: list = []
         mcts.search(
@@ -603,10 +615,11 @@ class HybridDecisionEngine:
         if tot_v < 8:
             return {}
         rem_pool = state.remaining_types()
+        fb_q = float(self.last_root_wdl[0] - self.last_root_wdl[2])
         q_by_act: Dict[Action, float] = {}
         for a, ch in root_node.children.items():
             if ch.visit_count > 0:
-                qv = float(ch.exact_flip_q(rem_pool)) if a.kind == "flip" else float(ch.q_value)
+                qv = float(ch.exact_flip_q(rem_pool, fallback_q=fb_q)) if a.kind == "flip" else float(ch.q_value)
                 q_by_act[a] = qv
                 self._last_mcts_stats[a] = (
                     int(ch.visit_count),
@@ -624,6 +637,9 @@ class HybridDecisionEngine:
             endgame_mcts_scale = 0.35
         else:
             endgame_mcts_scale = 1.0
+        if abs(fb_q) >= 0.72:
+            # 悬殊胜负区间（|W-L|>=0.72）神经网络 WDL 趋近饱和，收缩走廊 MCTS 权重防止饱和噪声翻转 C++ 精确分差
+            endgame_mcts_scale *= 0.45
         eff_sw = self.strategic_weight * endgame_mcts_scale
         eff_vf = 1.2 * endgame_mcts_scale
         mean_q = sum(visited_qs) / len(visited_qs)
@@ -840,7 +856,15 @@ class HybridDecisionEngine:
         elif cs is not None and base_d >= 3 and self.time_limit_ms >= 350 and 1 <= rem_hidden <= 4 and len(ordered_cands) <= 14:
             max_d = max(base_d, 5)
         if cs is not None and base_d >= 3 and self.time_limit_ms >= 350:
-            max_d = max(max_d, 7 if self.time_limit_ms >= 1000 else 5)
+            if self.time_limit_ms >= 10000:
+                dyn_cap = 18 if rem_hidden <= 4 else 14
+            elif self.time_limit_ms >= 3500:
+                dyn_cap = 14 if rem_hidden <= 4 else 11
+            elif self.time_limit_ms >= 1000:
+                dyn_cap = 10 if rem_hidden == 0 else 8
+            else:
+                dyn_cap = 5
+            max_d = max(max_d, dyn_cap)
 
         # 极简纯明工兵破阵收官（零暗子、可动明子 <= 5 [涵盖含工兵 3v2] 且盘面存有工兵火种、C++ 深搜层 >= 6）：
         # 温和收敛 0/1-ply 神经网络先验权重至 0.45，防止 0-ply 视界偏差翻转 C++ d=6 精确断轨护工与排雷拔旗正手
@@ -848,6 +872,13 @@ class HybridDecisionEngine:
             open_nn_scale = 0.45
             prior_map = {k: v * open_nn_scale for k, v in prior_map.items()}
             after_val_map = {k: v * open_nn_scale for k, v in after_val_map.items()}
+
+        def _depth_prior_scale(depth_cur: int) -> float:
+            if rem_hidden == 0 or depth_cur <= 4:
+                return 1.0
+            if depth_cur == 5:
+                return 0.55
+            return 0.40
 
         use_cpp_batch_root = (
             cs is not None
@@ -864,11 +895,19 @@ class HybridDecisionEngine:
         prev_layer_sec = 0.0
         try:
             for d in range(start_d, max_d + 1):
+                d_pri_scale = _depth_prior_scale(d)
                 if self.time_limit_ms > 0 and d > base_d and math.isfinite(self.engine.deadline):
+                    # 若前一层已完成搜索且锁定了精确必杀解 (>= WIN_SCORE*0.5)，立即瞬回免除深算/大师档无效空转等待
+                    if val_map and any(
+                        exact_mask.get(act_k, False) and v_prev >= WIN_SCORE * 0.5
+                        for act_k, v_prev in val_map.items()
+                    ):
+                        break
                     rem_tac_sec = self.engine.deadline - time.perf_counter()
                     if rem_tac_sec <= 0.015:
                         break
-                    if prev_layer_sec > 0.0 and rem_tac_sec < prev_layer_sec * 1.15 and rem_hidden > 0:
+                    extrap_mult = 1.15 if rem_hidden > 0 else 1.50
+                    if prev_layer_sec > 0.0 and rem_tac_sec < prev_layer_sec * extrap_mult:
                         break
                 layer_t0 = time.perf_counter()
                 if self.time_limit_ms == 0 and d > base_d and not bonus_deadline_set:
@@ -911,7 +950,7 @@ class HybridDecisionEngine:
                         urg_a = urgency_map.get(a, 0.0)
                         sp.r_pen = float(r_pen)
                         sp.adj_offset = float(
-                            prior_map.get(a, 0.0) + after_val_map.get(a, 0.0) + urg_a - r_pen
+                            d_pri_scale * (prior_map.get(a, 0.0) + after_val_map.get(a, 0.0)) + urg_a - r_pen
                         )
                         if a.kind == "move":
                             nxt = nxt_cache[a]
@@ -956,7 +995,7 @@ class HybridDecisionEngine:
                             layer_exact[a] = is_exact_eval
                             soft_scale = 0.01 if abs(val) >= WIN_SCORE * 0.5 else 1.0
                             tot_a = (val - r_pen) + soft_scale * (
-                                prior_map.get(a, 0.0) + after_val_map.get(a, 0.0) + urg_a
+                                d_pri_scale * (prior_map.get(a, 0.0) + after_val_map.get(a, 0.0)) + urg_a
                             )
                             layer_totals[a] = tot_a
                             if is_exact_eval and tot_a > best_total_so_far:
@@ -977,7 +1016,7 @@ class HybridDecisionEngine:
 
                         r_pen, _ = rep_cache[a]
                         urg_a = urgency_map.get(a, 0.0)
-                        adj_offset = prior_map.get(a, 0.0) + after_val_map.get(a, 0.0) + urg_a - r_pen
+                        adj_offset = d_pri_scale * (prior_map.get(a, 0.0) + after_val_map.get(a, 0.0)) + urg_a - r_pen
                         if exact_scores:
                             use_window = (idx >= multipv_k and best_total_so_far > -WIN_SCORE * 0.5)
                             has_kth = len(top_exact_tots) >= multipv_k
@@ -1043,7 +1082,7 @@ class HybridDecisionEngine:
                         layer_exact[a] = is_exact_eval
                         is_imm_draw = (a.kind == "move" and nxt_cache[a].is_terminal() and nxt_cache[a].winner == -1)
                         soft_scale = 0.0 if is_imm_draw else (0.01 if abs(val) >= WIN_SCORE * 0.5 else 1.0)
-                        tot_a = (val - r_pen) + soft_scale * (prior_map.get(a, 0.0) + after_val_map.get(a, 0.0) + urg_a)
+                        tot_a = (val - r_pen) + soft_scale * (d_pri_scale * (prior_map.get(a, 0.0) + after_val_map.get(a, 0.0)) + urg_a)
                         layer_totals[a] = tot_a
                         if is_exact_eval:
                             top_exact_tots.append(tot_a)
@@ -1143,6 +1182,12 @@ class HybridDecisionEngine:
                                 overall_deadline - 0.015, cap_sims,
                                 contempt_override=mcts_contempt,
                             )
+
+        # 按最终完成搜索深度同步衰减 0/1-ply 裸网先验与后继估值幅度（保持内部比例不变，杜绝深算 d>=5 时翻转深搜战术结论）
+        final_pri_scale = _depth_prior_scale(self.last_completed_depth)
+        if final_pri_scale != 1.0:
+            prior_map = {k: v * final_pri_scale for k, v in prior_map.items()}
+            after_val_map = {k: v * final_pri_scale for k, v in after_val_map.items()}
 
         best_exact_tac = max(non_rep_tacs) if non_rep_tacs else None
         # 先结算全部经全窗口精确验证 (exact == True) 候选的综合总分，确定零窗口 fail-low 候选的严格上界天花板

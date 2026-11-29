@@ -21,10 +21,10 @@ from .config import EvalWeights, RuleConfig, SearchConfig
 from .core_bridge import (encode_state_blob, eval_expert_auto, make_cpp_qsearch,
                           make_cpp_search, make_cpp_weights,
                           probe_endgame_tb_state, qsearch_auto)
-from .eval_expert import (_get_alive_counts, evaluate_expert,
-                          iter_direct_attack_targets)
-from .rules import (ATTACKER_WINS, BOTH_DIE, CAMPS, COMPOSITION, HQS,
-                    NEIGHBORS, PLAY_POSITIONS, RANK_CN, Rank, battle,
+from .eval_expert import (DEFAULT_PIECE_VALUES, _get_alive_counts,
+                          evaluate_expert, iter_direct_attack_targets)
+from .rules import (ATTACKER_WINS, BOTH_DIE, CAMPS, COMPOSITION, DEFENDER_WINS,
+                    HQS, NEIGHBORS, PLAY_POSITIONS, RANK_CN, Rank, battle,
                     is_camp, is_hq, is_rail, other)
 from .state import WIN_SCORE, Action, GameState, Piece
 from .tt import FLAG_EXACT, FLAG_LOWER_BOUND, FLAG_UPPER_BOUND, TranspositionTable
@@ -188,6 +188,24 @@ def is_idle_camp_shuttle(state: GameState, act: Action) -> bool:
         if e is not None and e.revealed and e.color == opp:
             return False
     if state.remaining_hidden_count() <= 0:
+        mover_pc = state.board.get(act.frm)
+        if mover_pc is not None and mover_pc.revealed:
+            my_combat_n = sum(
+                1 for pc in state.board.values()
+                if pc.revealed and pc.color == my and pc.rank not in (Rank.LEI, Rank.QI)
+            )
+            opp_combat_n = sum(
+                1 for pc in state.board.values()
+                if pc.revealed and pc.color == opp and pc.rank not in (Rank.LEI, Rank.QI)
+            )
+            opp_can_kill_mover = any(
+                pc.revealed and pc.color == opp and pc.rank not in (Rank.LEI, Rank.QI)
+                and (pc.rank == Rank.ZHA or (mover_pc.rank != Rank.ZHA and pc.rank > mover_pc.rank))
+                for pc in state.board.values()
+            )
+            # 纯明残局劣势防守方（敌有更大子/炸弹且我方子数不占优）依托双营互倒保命属唯一正解，绝不扣分赶出营外（Game 3 尾盘根治）
+            if opp_can_kill_mover and my_combat_n <= opp_combat_n:
+                return False
         fr, fc = act.frm
         tr, tc = act.to
         d_frm = 999
@@ -219,10 +237,12 @@ UNFAVORABLE_BOMB_TRADE_PENALTY = 14.0
 def compute_root_urgency_adjustment(state: GameState, act: Action) -> float:
     """根节点子博弈完美性（Subgame Perfection）时效微调（纯公共态，零坐标硬编码）：
     解决固定深度 minimax 无时间折现因子（γ=1）导致“第 1 步立即入营/腾营救主”与
-    “先空走废棋、第 3 步才入营/救主”在偶数层叶节点拿到完全相同静态分的视界平局盲区：
-      1. 腾笼换鸟即刻救主 (+12.0)：己方营外司令/军长当前被困（0 合法移动）时，立即腾空其邻接行营；
-      2. 受直瞄主力一步入营 (+6.5)：营外受敌一步致命威胁的主力（>=师长或炸弹）一步直接退入空行营；
-      3. 守营弱子弃营资敌 (-10.0)：无救主需求时，守营弱子主动离开正封堵敌方更高阶明子的行营。
+    “先空走废棋、第 3 步才入营/救主”或“3 步必死故第 1 步主动撞枪口白送”在叶节点同分的视界盲区：
+      1. 腾笼换鸟与拔塞疏通救主 (+18.0 / +12.0)：营外司令/军长无空营且无安全活路（含双格死棺口袋与底线死角）时，
+         立即驱动邻接低阶驻营友军腾营或封门友军让路；严禁主力自投无出口底角死袋 (-16.0 ~ -18.0)；
+      2. 受直瞄主力一步入营 (+6.5 / +8.5)：营外受敌致命威胁的主力一步退入空行营；
+      3. 一步无保护白送拦截 (-9.0 ~ -16.0)：严禁非弃杀静步主动踏入敌明子一步白吃火力网或炸弹白耗先手换位挨吃；
+      4. 守营纪律与尾盘出击解禁：中前期守营弱子禁无故弃营 (-18.5)，少暗子尾盘（hidden < 8）全面放开重兵出营破阵。
     """
     if act.kind != "move" or act.to is None:
         return 0.0
@@ -234,38 +254,165 @@ def compute_root_urgency_adjustment(state: GameState, act: Action) -> float:
         return 0.0
     opp = other(my)
     board_get = state.board.get
+    my_counts, opp_counts = _get_alive_counts(state, my=my)
 
-    # 检查是否存在营外被彻底堵死（0 可动格）的己方司令/军长
+    def _is_lethal_for_brass(b_map: dict, src_sq: tuple[int, int], dst_sq: tuple[int, int], brass_pc: Piece) -> bool:
+        if is_camp(dst_sq):
+            return False
+        sim_b = dict(b_map)
+        sim_b.pop(src_sq, None)
+        sim_b[dst_sq] = brass_pc
+        for ep, epc in sim_b.items():
+            if ep == dst_sq or not epc.revealed or epc.color != opp or epc.rank in (Rank.LEI, Rank.QI):
+                continue
+            if battle(epc.rank, brass_pc.rank) in (ATTACKER_WINS, BOTH_DIE):
+                if dst_sq in iter_direct_attack_targets(sim_b, ep):
+                    return True
+        return False
+
+    def _is_unprotected_free_hang(b_after: dict, dst_sq: tuple[int, int], m_rk: Rank) -> bool:
+        if is_camp(dst_sq):
+            return False
+        killers: list[Rank] = []
+        for ep, epc in b_after.items():
+            if ep == dst_sq or not epc.revealed or epc.color != opp or epc.rank in (Rank.LEI, Rank.QI):
+                continue
+            if battle(epc.rank, m_rk) == ATTACKER_WINS:
+                if dst_sq in iter_direct_attack_targets(b_after, ep):
+                    killers.append(epc.rank)
+        if not killers:
+            return False
+        # 对手可自由选择最高阶吃子方（如 G1_Ply163 红军长吃营长而非红师长吃），仅当连敌最高阶非炸吃子者都受我方反制时才算有保护
+        non_zha_killers = [r for r in killers if r != Rank.ZHA]
+        best_killer = max(non_zha_killers, key=lambda r: int(r)) if non_zha_killers else killers[0]
+        for ap, apc in b_after.items():
+            if ap == dst_sq or not apc.revealed or apc.color != my or apc.rank in (Rank.LEI, Rank.QI):
+                continue
+            if battle(apc.rank, best_killer) in (ATTACKER_WINS, BOTH_DIE):
+                if dst_sq in iter_direct_attack_targets(b_after, ap):
+                    return False
+        return True
+
+    opp_nemesis_for_si = opp_counts.get((opp, Rank.ZHA), 0) > 0
+    opp_nemesis_for_jun = opp_nemesis_for_si or (opp_counts.get((opp, Rank.SI), 0) > 0)
+
+    # 检查是否存在营外被堵死或困于双格/底线死棺口袋的己方司令/军长
     blocking_camps: set[tuple[int, int]] = set()
+    blocking_exits: set[tuple[int, int]] = set()
     for pos, pc in state.board.items():
         if not pc.revealed or pc.color != my or pc.rank not in (Rank.SI, Rank.JUN) or is_camp(pos):
             continue
-        has_move = False
+        has_nemesis = opp_nemesis_for_si if pc.rank == Rank.SI else opp_nemesis_for_jun
+        has_empty_camp = any(is_camp(nb) and board_get(nb) is None for nb in NEIGHBORS[pos])
+        if has_empty_camp:
+            continue
+        safe_open_escapes = 0
         local_camps: list[tuple[int, int]] = []
+        local_rail_corks: list[tuple[int, int]] = []
         for nb in NEIGHBORS[pos]:
             t = board_get(nb)
-            if t is None:
-                has_move = True
-                break
-            if t.revealed and t.color == opp and not is_camp(nb) and battle(pc.rank, t.rank) in (ATTACKER_WINS, BOTH_DIE):
-                has_move = True
-                break
-            if (is_camp(nb) and t.revealed and t.color == my
-                    and t.rank not in (Rank.LEI, Rank.QI, Rank.ZHA) and t.rank < pc.rank):
-                local_camps.append(nb)
-        if not has_move and local_camps:
-            blocking_camps.update(local_camps)
+            if t is None or (
+                t.revealed and t.color == opp and not is_camp(nb)
+                and battle(pc.rank, t.rank) == ATTACKER_WINS
+            ):
+                if _is_lethal_for_brass(state.board, pos, nb, pc):
+                    continue
+                if has_nemesis and nb[0] in (0, 11):
+                    # 底线非铁路格无行营无铁道，敌存克星时绝不算安全逃生口
+                    continue
+                sim_nb = dict(state.board)
+                sim_nb.pop(pos, None)
+                sim_nb[nb] = pc
+                onward_ok = 0
+                bridge_camps: list[tuple[int, int]] = []
+                for nb2 in NEIGHBORS[nb]:
+                    if nb2 == pos:
+                        continue
+                    t2 = sim_nb.get(nb2)
+                    if t2 is None or (
+                        t2.revealed and t2.color == opp and not is_camp(nb2)
+                        and battle(pc.rank, t2.rank) == ATTACKER_WINS
+                    ):
+                        if not _is_lethal_for_brass(sim_nb, nb, nb2, pc):
+                            onward_ok += 1
+                    elif (
+                        t2 is not None and t2.revealed and t2.color == my
+                        and is_camp(nb2) and t2.rank not in (Rank.LEI, Rank.QI, Rank.ZHA)
+                        and t2.rank < pc.rank
+                    ):
+                        bridge_camps.append(nb2)
+                if onward_ok > 0:
+                    safe_open_escapes += 1
+                    break
+                if t is None and bridge_camps:
+                    local_camps.extend(bridge_camps)
+            elif t is not None and t.revealed and t.color == my and t.rank not in (Rank.LEI, Rank.QI):
+                if is_camp(nb) and t.rank != Rank.ZHA and t.rank < pc.rank:
+                    local_camps.append(nb)
+                elif not is_camp(nb) and is_rail(nb) and t.rank < pc.rank:
+                    local_rail_corks.append(nb)
+        if safe_open_escapes == 0:
+            if local_camps:
+                blocking_camps.update(local_camps)
+            if local_rail_corks:
+                blocking_exits.update(local_rail_corks)
 
+    nxt_board_act = dict(state.board)
+    del nxt_board_act[act.frm]
+    nxt_board_act[act.to] = mover
+    dst_orig = board_get(act.to)
     adj = 0.0
-    # 1. 立即腾空堵住受困司令/军长的行营（低阶守营子让位救主，消除奇偶层延后救主平局）
-    if blocking_camps:
+
+    # 1. 立即腾空堵住受困司令/军长的行营或铁道封口（低阶友军让位救主，且落点不得白送）
+    if blocking_camps or blocking_exits:
         if act.frm in blocking_camps:
-            adj += 16.0
-        elif act.to not in state.board:
+            if dst_orig is not None or not _is_unprotected_free_hang(nxt_board_act, act.to, mover.rank):
+                adj += 18.0
+            else:
+                adj += 6.0
+        elif act.frm in blocking_exits:
+            if dst_orig is not None or not _is_unprotected_free_hang(nxt_board_act, act.to, mover.rank):
+                adj += 12.0
+        elif dst_orig is None and not is_camp(act.to):
             adj -= 4.0
 
+    # 1.5 严禁司令/军长在敌方明克星（明司令/明炸弹）在场时自投底线死角或零活路口袋（如 Game 1 Ply 55/59）
+    if mover.rank in (Rank.SI, Rank.JUN) and not is_camp(act.to):
+        killed_nemesis = (
+            dst_orig is not None and dst_orig.revealed and dst_orig.color == opp
+            and dst_orig.rank in (Rank.QI, Rank.SI, Rank.ZHA)
+        )
+        if not killed_nemesis:
+            min_rev_nemesis_dist = 999
+            for ep, epc in state.board.items():
+                if ep == act.to or not epc.revealed or epc.color != opp:
+                    continue
+                if epc.rank == Rank.ZHA or (mover.rank == Rank.JUN and epc.rank == Rank.SI):
+                    d_nem = abs(ep[0] - act.to[0]) + abs(ep[1] - act.to[1])
+                    if d_nem < min_rev_nemesis_dist:
+                        min_rev_nemesis_dist = d_nem
+            if min_rev_nemesis_dist < 999:
+                to_empty_camp = any(is_camp(nb) and nxt_board_act.get(nb) is None for nb in NEIGHBORS[act.to])
+                if not to_empty_camp:
+                    safe_exits = 0
+                    for nb in NEIGHBORS[act.to]:
+                        t_nb = nxt_board_act.get(nb)
+                        if t_nb is None or (
+                            t_nb.revealed and t_nb.color == opp and not is_camp(nb)
+                            and battle(mover.rank, t_nb.rank) == ATTACKER_WINS
+                        ):
+                            if not _is_lethal_for_brass(nxt_board_act, act.to, nb, mover):
+                                safe_exits += 1
+                    is_bait_cap = dst_orig is not None and dst_orig.rank <= Rank.LV
+                    if safe_exits == 0:
+                        adj -= 30.0 if is_bait_cap else 18.0
+                    elif act.to in ((0, 0), (0, 4), (11, 0), (11, 4)) and safe_exits <= 1 and min_rev_nemesis_dist <= 5:
+                        adj -= 30.0 if is_bait_cap else 18.0
+                    elif act.to[0] in (0, 11) and act.frm[0] not in (0, 11) and safe_exits <= 1 and min_rev_nemesis_dist <= 4:
+                        adj -= 15.0
+
     # 2. 营外可动子一步直入空行营（子博弈完美性 γ<1 时效微调：立刻进营优于先绕路第 3 步才进营；受直瞄大子/炸弹额外 +6.5）
-    if not is_camp(act.frm) and is_camp(act.to) and act.to not in state.board:
+    if not is_camp(act.frm) and is_camp(act.to) and dst_orig is None:
         if mover.rank not in (Rank.LEI, Rank.QI):
             adj += 2.0 if (mover.rank >= Rank.LV or mover.rank == Rank.ZHA) else 1.0
         if mover.rank >= Rank.SHI or mover.rank == Rank.ZHA:
@@ -320,8 +467,23 @@ def compute_root_urgency_adjustment(state: GameState, act: Action) -> float:
             elif under_camp_ambush:
                 adj += 8.5
 
+    # 2.5 营外棋子一步无保护白送与炸弹空走挨吃时效折现（根治“3 步后受困故第 1 步破罐破摔撞枪口送吃” γ=1 平局；
+    # 严禁拦截从行营主动跃出的弃子诱杀/断轨护工战术如 MS_25..30 / CR_17..18）
+    if dst_orig is None and not is_camp(act.frm) and not is_camp(act.to):
+        if mover.rank != Rank.ZHA:
+            if _is_unprotected_free_hang(nxt_board_act, act.to, mover.rank):
+                adj -= min(18.0, 6.5 + 0.25 * DEFAULT_PIECE_VALUES.get(mover.rank, 20.0))
+        else:
+            for ep, epc in nxt_board_act.items():
+                if ep == act.to or not epc.revealed or epc.color != opp or epc.rank in (Rank.LEI, Rank.QI):
+                    continue
+                if epc.rank != Rank.ZHA and epc.rank <= Rank.TUAN:
+                    if act.to in iter_direct_attack_targets(nxt_board_act, ep):
+                        adj -= 9.0
+                        break
+
     # 3. 守营弱子在敌方更高阶明子贴营窥视且无友军接防时无故弃营（非吃子、非腾营救主），白送据点
-    if is_camp(act.frm) and act.to not in state.board and act.frm not in blocking_camps:
+    if is_camp(act.frm) and dst_orig is None and act.frm not in blocking_camps:
         if mover.rank not in (Rank.SI, Rank.JUN, Rank.ZHA):
             max_adj_enemy: Optional[Rank] = None
             for nb in NEIGHBORS[act.frm]:
@@ -344,9 +506,52 @@ def compute_root_urgency_adjustment(state: GameState, act: Action) -> float:
                 if not has_friendly_contestant:
                     adj -= 18.5
 
-        # 4. 封堵绕开 is_idle_camp_shuttle 的“先出营踏空一步、下回合再缩回营”伪机动漏洞：
-        # 当盘面仍有暗子可拓荒、无友军营外待进营接管、且落点不构成对敌明子的胜势直接威胁时，非工兵严禁无故弃营走到空地
-        if not is_camp(act.to) and mover.rank != Rank.GONG and state.remaining_hidden_count() > 0:
+        # 4. 封堵“先出营踏空一步、下回合再缩回营”伪机动漏洞：
+        # 中小守营子（<=团长）只要盘面仍有暗子即严禁无威胁弃营踏空（防止 G3_Ply180 劣势守营连长乱跑送死）；
+        # 高阶主力与炸弹（司/军/师/旅/炸）在少暗子尾盘（hidden < 8）全面解禁出营前压破阵（Game 2 根治）
+        # 仅在真实长盘收官（ply >= 80, 1 <= hid_now <= 6）且敌方暗池已零炸弹、我方手握最高压制主力时，
+        # 解禁高阶主力（司/军/师，绝不含驻营炸弹！）出营前压破阵；其余有暗子局面严格保持守营纪律（CP_04 / BD_02 零退化）
+        hid_now = state.remaining_hidden_count()
+        opp_rev_zha = sum(
+            1 for pc in state.board.values()
+            if pc.revealed and pc.color == opp and pc.rank == Rank.ZHA
+        )
+        opp_unrev_zha = max(0, opp_counts.get((opp, Rank.ZHA), 0) - opp_rev_zha)
+        my_max_non_zha = max(
+            (int(pc.rank) for pc in state.board.values()
+             if pc.revealed and pc.color == my and pc.rank not in (Rank.LEI, Rank.QI, Rank.ZHA)),
+            default=0,
+        )
+        opp_max_non_zha = max(
+            (int(pc.rank) for pc in state.board.values()
+             if pc.revealed and pc.color == opp and pc.rank not in (Rank.LEI, Rank.QI, Rank.ZHA)),
+            default=0,
+        )
+        unlock_late_heavy = (
+            mover.rank in (Rank.SI, Rank.JUN, Rank.SHI)
+            and state.ply >= 80
+            and 1 <= hid_now <= 6
+            and opp_unrev_zha == 0
+            and my_max_non_zha > opp_max_non_zha
+        )
+        outgunned_endgame_defender = False
+        if hid_now == 0 and mover.rank != Rank.ZHA:
+            my_c_n = sum(
+                1 for pc in state.board.values()
+                if pc.revealed and pc.color == my and pc.rank not in (Rank.LEI, Rank.QI)
+            )
+            opp_c_n = sum(
+                1 for pc in state.board.values()
+                if pc.revealed and pc.color == opp and pc.rank not in (Rank.LEI, Rank.QI)
+            )
+            opp_kills_mover = any(
+                pc.revealed and pc.color == opp and pc.rank not in (Rank.LEI, Rank.QI)
+                and (pc.rank == Rank.ZHA or pc.rank > mover.rank)
+                for pc in state.board.values()
+            )
+            outgunned_endgame_defender = opp_kills_mover and (my_c_n <= opp_c_n)
+        apply_camp_hold = (hid_now > 0) and (not unlock_late_heavy)
+        if not is_camp(act.to) and mover.rank != Rank.GONG and (apply_camp_hold or outgunned_endgame_defender):
             has_friendly_waiter = any(
                 (not is_camp(nb))
                 and (p := board_get(nb)) is not None
@@ -354,27 +559,22 @@ def compute_root_urgency_adjustment(state: GameState, act: Action) -> float:
                 for nb in NEIGHBORS[act.frm]
             )
             if not has_friendly_waiter:
-                nxt_board = dict(state.board)
-                del nxt_board[act.frm]
-                nxt_board[act.to] = mover
                 creates_threat = False
-                for tp in iter_direct_attack_targets(nxt_board, act.to):
+                for tp in iter_direct_attack_targets(nxt_board_act, act.to):
                     if is_camp(tp):
                         continue
-                    tpc = nxt_board.get(tp)
+                    tpc = nxt_board_act.get(tp)
                     if tpc is not None and tpc.revealed and tpc.color == opp and tpc.rank != Rank.QI:
                         if battle(mover.rank, tpc.rank) == ATTACKER_WINS:
                             creates_threat = True
                             break
                 if not creates_threat:
-                    adj -= 18.5
+                    adj -= 18.5 if apply_camp_hold else 6.0
 
-    # 5. 中盘暗子尚多时（hidden >= 12），弱子（排/连/营）禁止在营外道路无目的逛街（非吃子、非逃命、非靠营、非构威胁/拆弹），
-    #    倒逼劣势/僵持方果断翻开暗子寻找高阶主力与炸弹，杜绝连长在敌大子前反复横跳浪费先手。
-    if (not is_camp(act.frm) and not is_camp(act.to) and act.to not in state.board
+    # 5. 中盘暗子尚多时（hidden >= 12），弱子（排/连/营）禁止在营外道路无目的逛街（非吃子、非逃命、非靠营、非构威胁/拆弹）
+    if (not is_camp(act.frm) and not is_camp(act.to) and dst_orig is None
             and mover.rank in (Rank.PAI, Rank.LIAN, Rank.YING)
             and state.remaining_hidden_count() >= 12):
-        # 若原格正受直接致命威胁（逃命）或目标格紧邻空行营（准备进营），豁免放行
         escaping_threat = False
         for ep, epc in state.board.items():
             if not epc.revealed or epc.color != opp or epc.rank in (Rank.LEI, Rank.QI):
@@ -387,14 +587,11 @@ def compute_root_urgency_adjustment(state: GameState, act: Action) -> float:
             is_camp(nb) and nb not in state.board for nb in NEIGHBORS[act.to]
         )
         if not escaping_threat and not staging_empty_camp:
-            nxt_board = dict(state.board)
-            del nxt_board[act.frm]
-            nxt_board[act.to] = mover
             creates_useful_threat = False
-            for tp in iter_direct_attack_targets(nxt_board, act.to):
+            for tp in iter_direct_attack_targets(nxt_board_act, act.to):
                 if is_camp(tp):
                     continue
-                tpc = nxt_board.get(tp)
+                tpc = nxt_board_act.get(tp)
                 if tpc is not None and tpc.revealed and tpc.color == opp and tpc.rank != Rank.QI:
                     res = battle(mover.rank, tpc.rank)
                     if res == ATTACKER_WINS or (res == BOTH_DIE and tpc.rank == Rank.ZHA):

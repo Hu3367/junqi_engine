@@ -15,8 +15,9 @@ from typing import TYPE_CHECKING, Optional
 from .analysis import fortress_score, is_dead_draw
 from .config import EvalWeights
 from .rules import (ATTACKER_WINS, BOTH_DIE, CAMPS, COMPOSITION, CROSS_BLOCKED,
-                    DIRS, HQS, NEIGHBORS, PLAY_POSITIONS, RANK_CN, Rank, battle,
-                    in_board, is_camp, is_hq, is_rail, other)
+                    DEFENDER_WINS, DIRS, HQS, NEIGHBORS, PLAY_POSITIONS,
+                    RANK_CN, Rank, battle, in_board, is_camp, is_hq, is_rail,
+                    other)
 
 if TYPE_CHECKING:
     from .state import GameState, Piece
@@ -504,13 +505,15 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
             continue
         moves = 0
         adj_empty_camps = 0
+        only_empty_np = None
         for np in NEIGHBORS[pos]:
             t = board_get(np)
             if t is None:
                 moves += 1
+                only_empty_np = np
                 if is_camp(np):
                     adj_empty_camps += 1
-            elif t.revealed and t.color == opp and not is_camp(np):
+            elif t.revealed and t.color == opp and not is_camp(np) and battle(pc.rank, t.rank) != DEFENDER_WINS:
                 moves += 1
         if not is_camp(pos):
             if moves == 0:
@@ -528,6 +531,24 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
                     score -= 5.0
                 elif pc.rank == Rank.JUN and (opp_has_zha or opp_has_si):
                     score -= 3.5
+                # 双格死棺口袋惩罚（如 (6,0)<->(6,1) 或底线死角 (10,1)<->(11,1)）：驱动邻营友军提前腾笼救主
+                if moves == 1 and only_empty_np is not None and pc.rank in (Rank.SI, Rank.JUN):
+                    has_nemesis = opp_has_zha if pc.rank == Rank.SI else (opp_has_zha or opp_has_si)
+                    if has_nemesis:
+                        onward = 0
+                        for np2 in NEIGHBORS[only_empty_np]:
+                            if np2 == pos:
+                                continue
+                            t2 = board_get(np2)
+                            if t2 is None or (
+                                t2.revealed and t2.color == opp and not is_camp(np2)
+                                and battle(pc.rank, t2.rank) != DEFENDER_WINS
+                            ):
+                                onward += 1
+                        if onward == 0:
+                            score -= 16.0 if pc.rank == Rank.SI else 12.0
+                        elif not is_rail(only_empty_np) and onward == 1:
+                            score -= 10.0 if pc.rank == Rank.SI else 8.0
             if not getattr(w, "use_dynamic_bomb", False) and opp_rev_zha:
                 if pc.rank == Rank.SI:
                     score -= 10.0
@@ -542,13 +563,15 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
             continue
         moves = 0
         adj_empty_camps = 0
+        only_empty_np = None
         for np in NEIGHBORS[pos]:
             t = board_get(np)
             if t is None:
                 moves += 1
+                only_empty_np = np
                 if is_camp(np):
                     adj_empty_camps += 1
-            elif t.revealed and t.color == my and not is_camp(np):
+            elif t.revealed and t.color == my and not is_camp(np) and battle(pc.rank, t.rank) != DEFENDER_WINS:
                 moves += 1
         if not is_camp(pos):
             if moves == 0:
@@ -565,6 +588,23 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
                     score += 5.0
                 elif pc.rank == Rank.JUN and (my_has_zha or my_has_si):
                     score += 3.5
+                if moves == 1 and only_empty_np is not None and pc.rank in (Rank.SI, Rank.JUN):
+                    has_nemesis = my_has_zha if pc.rank == Rank.SI else (my_has_zha or my_has_si)
+                    if has_nemesis:
+                        onward = 0
+                        for np2 in NEIGHBORS[only_empty_np]:
+                            if np2 == pos:
+                                continue
+                            t2 = board_get(np2)
+                            if t2 is None or (
+                                t2.revealed and t2.color == my and not is_camp(np2)
+                                and battle(pc.rank, t2.rank) != DEFENDER_WINS
+                            ):
+                                onward += 1
+                        if onward == 0:
+                            score += 16.0 if pc.rank == Rank.SI else 12.0
+                        elif not is_rail(only_empty_np) and onward == 1:
+                            score += 10.0 if pc.rank == Rank.SI else 8.0
             if not getattr(w, "use_dynamic_bomb", False) and my_rev_zha:
                 if pc.rank == Rank.SI:
                     score += 10.0
@@ -1054,6 +1094,64 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
             _eval_side_conversion(revealed_mine, revealed_opp, opp_flag_idx, run_part_a, my_b_scale)
             - _eval_side_conversion(revealed_opp, revealed_mine, my_flag_idx, run_part_a, opp_b_scale)
         )
+
+    # 6.06 尾盘少暗子（1<=hidden<=4）重兵护航抢点与多子纯明（hidden==0, n_def>=4）前压清剿势能（全二进制定点系数 0.5，与 C++ 0.0 逐位一致）
+    if hidden_total <= 4:
+        hid_indices = sorted(
+            p[0] * 5 + p[1] for p, pc in state.board.items() if not pc.revealed
+        )
+
+        def _eval_late_heavy_push(atk_rev_list, def_rev_list, def_clr: str) -> float:
+            atk_c = sorted(
+                ((p[0] * 5 + p[1], int(pc.rank)) for p, pc in atk_rev_list if pc.rank not in (Rank.LEI, Rank.QI)),
+                key=lambda t: t[0],
+            )
+            def_c = sorted(
+                ((p[0] * 5 + p[1], int(pc.rank)) for p, pc in def_rev_list if pc.rank not in (Rank.LEI, Rank.QI)),
+                key=lambda t: t[0],
+            )
+            if len(atk_c) < 2 or (hidden_total == 0 and len(def_c) <= 3):
+                return 0.0
+            atk_max_rk = max((rk for _, rk in atk_c if rk != 20), default=0)
+            def_max_rk = max((rk for _, rk in def_c if rk != 20), default=0)
+            if atk_max_rk <= def_max_rk:
+                return 0.0
+            if hidden_total > 0:
+                # 仅当公开残池已确认敌方零暗炸弹（opp_unrev_zha == 0）时驱动重兵前压护航暗格，严禁暗池含敌核弹时诱使司令弃营踏险（RF_28/29）
+                def_dead_zha = sum(1 for d in state.dead if d.color == def_clr and d.rank == Rank.ZHA)
+                def_rev_zha = sum(1 for _, pc in def_rev_list if pc.rank == Rank.ZHA)
+                if (COMPOSITION[Rank.ZHA] - def_dead_zha - def_rev_zha) > 0:
+                    return 0.0
+                targets = hid_indices
+            else:
+                targets = [d_idx for d_idx, d_rk in def_c if d_rk == def_max_rk]
+                if not targets:
+                    targets = [d_idx for d_idx, _ in def_c]
+            if not targets:
+                return 0.0
+            d1, d2, cnt_h = 999, 999, 0
+            for a_idx, a_rk in atk_c:
+                if a_rk == 20 or a_rk < def_max_rk:
+                    continue
+                ar, ac = a_idx // 5, a_idx % 5
+                md = 999
+                for t_idx in targets:
+                    dist = abs(ar - t_idx // 5) + abs(ac - t_idx % 5)
+                    if dist < md:
+                        md = dist
+                cnt_h += 1
+                if md < d1:
+                    d2 = d1
+                    d1 = md
+                elif md < d2:
+                    d2 = md
+            if cnt_h == 0:
+                return 0.0
+            if cnt_h == 1:
+                return max(0, 7 - d1) * 0.5
+            return max(0, 14 - (d1 + d2)) * 0.5
+
+        score += _eval_late_heavy_push(revealed_mine, revealed_opp, opp) - _eval_late_heavy_push(revealed_opp, revealed_mine, my)
 
     # 6.1 残局工兵期权与和棋死锁折现 (2026-09-06 实证：65.4% 和棋局工兵残缺<=2颗)
     # 当全盘工兵残缺，且双方军旗均处于地雷保护下时，进攻期权消失，估值向和棋(0.0)折现收敛

@@ -315,24 +315,23 @@ def _is_dead_draw_impl(state: GameState,
                 return True, "bilateral_cannot_kill_supreme"
 
         # B. 一方有绝对无敌大子（如司令/师长），另一方无有效对抗子力
-        # 严格机制死锁判定：
-        # 1. 优势方必须仅有单单一颗压制大子（若有多颗大子如双师长，完全可以多路合围围剿）
-        # 2. 弱势方至少保留 2 枚可动子力在营互倒免死（单子在角营会被敌方占中心行营逼宫困毙），且已进入对峙期（避免战术搜索中主动送炸弹/大子求 0.0 假死和）
-        long_standoff = (state.quiet >= 25 or state.ply >= 140)
-        camp_standoff = (state.quiet >= 12 or state.ply >= 120)
+        # 严格机制死锁判定（严禁按总手数 ply>=120/140 跳过静步检查，杜绝交火吃子中途 quiet<12 误判死和）：
+        # 1. 优势方最多仅有 1 枚压制大子，可降维子力 < len(防守方)+1，且总机动子力不超过 len(防守方)+1（防止多子占领共享行营逼宫困毙）
+        # 2. 弱势方全部存活可动子力均须已稳居行营内（all_in_camps，严禁营外仍有悬子可被吃掉减员时提前判和），且连续静步 >= 12
+        camp_standoff = (ignore_quiet_limit or state.quiet >= 12)
 
         if not can_kill_opp_max:
             # 我方无法消灭对方大子 -> 我方绝无可能歼灭敌方
-            # 注意：计入所有能吃或同级强兑我方最高战力的敌子（>= max_rank_my 或炸弹），
-            # 只要敌方此类可降维围杀子力 >= len(combat_my) + 1（如 3v2 司+旅+旅 vs 旅+旅），
-            # 即可通过逼兑降维链 3v2->2v1->困毙 取胜，绝非必和死局！
             opp_dominating = sum(1 for _, p in combat_opp if p.rank != Rank.ZHA and p.rank > max_rank_my)
             opp_reducible = sum(1 for _, p in combat_opp if p.rank == Rank.ZHA or int(p.rank) >= max_rank_my)
             my_in_camps = sum(1 for pos, p in combat_my if is_camp(pos))
             all_in_camps = (my_in_camps == len(combat_my))
+            # 特例：敌方总共仅剩 1 枚可动子力而我方 >=2 枚全部在营（1v2+ 全驻营），图论上单子永远无法破双营（无需等 quiet>=12）
+            instant_1v2_lock = (len(combat_opp) == 1 and len(combat_my) >= 2 and all_in_camps)
             if (len(combat_my) >= 2 and opp_dominating <= 1
                     and opp_reducible < len(combat_my) + 1
-                    and ((all_in_camps and camp_standoff) or (my_in_camps >= 2 and long_standoff))):
+                    and len(combat_opp) <= len(combat_my) + 1
+                    and all_in_camps and (instant_1v2_lock or camp_standoff)):
                 return True, "opp_has_invincible_si_but_cannot_annihilate"
 
         if not can_kill_my_max:
@@ -341,9 +340,11 @@ def _is_dead_draw_impl(state: GameState,
             my_reducible = sum(1 for _, p in combat_my if p.rank == Rank.ZHA or int(p.rank) >= max_rank_opp)
             opp_in_camps = sum(1 for pos, p in combat_opp if is_camp(pos))
             all_opp_in_camps = (opp_in_camps == len(combat_opp))
+            instant_1v2_lock = (len(combat_my) == 1 and len(combat_opp) >= 2 and all_opp_in_camps)
             if (len(combat_opp) >= 2 and my_dominating <= 1
                     and my_reducible < len(combat_opp) + 1
-                    and ((all_opp_in_camps and camp_standoff) or (opp_in_camps >= 2 and long_standoff))):
+                    and len(combat_my) <= len(combat_opp) + 1
+                    and all_opp_in_camps and (instant_1v2_lock or camp_standoff)):
                 return True, "my_has_invincible_si_but_cannot_annihilate"
 
     # -------------------------------------------------------------
@@ -359,14 +360,16 @@ def _is_dead_draw_impl(state: GameState,
         if p_m.rank == p_o.rank and p_m.rank != Rank.ZHA:
             return True, "1v1_equal_rank_deadlock"
 
-        if (p_m.rank != p_o.rank and p_m.rank != Rank.ZHA and p_o.rank != Rank.ZHA
-                and (state.quiet >= 12 or state.ply >= 120)):
+        if p_m.rank != p_o.rank and p_m.rank != Rank.ZHA and p_o.rank != Rank.ZHA:
             superior_pos, inferior_pos = (pos_m, pos_o) if p_m.rank > p_o.rank else (pos_o, pos_m)
-            # 长对峙期劣势方已身处行营中免死
             if is_camp(inferior_pos):
-                return True, "1v1_inferior_in_camp"
+                has_adj_empty_camp = any(
+                    is_camp(nb) and nb not in state.board for nb in NEIGHBORS[inferior_pos]
+                )
+                if ignore_quiet_limit or state.quiet >= 12 or (state.ply >= 120 and has_adj_empty_camp):
+                    return True, "1v1_inferior_in_camp"
 
-            if p_m.rank < p_o.rank:
+            if (ignore_quiet_limit or state.quiet >= 12) and p_m.rank < p_o.rank:
                 for nxt in NEIGHBORS[inferior_pos]:
                     if is_camp(nxt) and nxt not in state.board:
                         return True, "1v1_inferior_steps_into_camp"
