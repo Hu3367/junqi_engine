@@ -21,12 +21,12 @@ def _sha256(path: str) -> str:
     return h.hexdigest()
 
 
-def test_default_v3_model_points_to_v5_1():
+def test_default_v3_model_points_to_v6_1():
     mp = default_v3_model_path()
-    assert mp == "models/v5_1_62ch_rl.pt"
+    assert mp == "models/v6_1_74ch_rl.pt"
     assert os.path.isfile(mp)
     hyb = HybridDecisionEngine(model_path=mp, tactical_depth=2, time_limit_ms=60, device="cpu", seed=42)
-    assert getattr(hyb.net, "in_channels", 0) == 62
+    assert getattr(hyb.net, "in_channels", 0) == 74
     assert getattr(hyb.net, "attn_blocks", 0) == 3
     assert getattr(hyb.net, "use_pointer_policy", False) is True
     assert getattr(hyb.net, "use_card_scalars", False) is True

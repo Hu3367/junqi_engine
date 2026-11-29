@@ -17,6 +17,8 @@ from __future__ import annotations
 import inspect
 import math
 import random
+import struct
+import threading
 import time
 from collections import Counter
 from typing import Dict, List, Optional, Sequence, Set, Tuple
@@ -24,10 +26,192 @@ from typing import Dict, List, Optional, Sequence, Set, Tuple
 import numpy as np
 import torch
 
+from .config import EvalWeights
+from .core_bridge import HAS_CPP_CORE, make_cpp_qsearch, probe_endgame_tb_state
 from .encoder import action_to_index
 from .net import JunqiNet
 from .rules import Rank
 from .state import Action, GameState, Piece, position_key
+
+
+_PUB_COLOR_BITS = {"r": 0, "orange": 0, "b": 1, "purple": 1}
+_PUB_BLOB_HEADER = struct.Struct("<8hi")
+_TAC_TLS = threading.local()
+
+
+def _encode_public_state_blob(state: GameState) -> bytes:
+    """纯公共态紧凑序列化（严守 AI_TRAINING_AND_HUMAN_PLAY_PLAN.md §2.2 信息边界）：
+    对任意未翻暗格（`not pc.revealed`）仅写入固定占位码 `1`（不读取真实 `pc.rank` 与 `pc.color`），
+    从信息论源头确保 C++ `qsearch_blob` 零暗子身份泄漏。
+    """
+    dead = state.dead
+    nd = len(dead)
+    buf = bytearray(60 + nd + 20)
+    for pos, pc in state.board.items():
+        idx = pos[0] * 5 + pos[1]
+        if pc.revealed:
+            buf[idx] = int(pc.rank) | (_PUB_COLOR_BITS.get(pc.color, 0) << 5) | 0x40
+        else:
+            buf[idx] = 1  # 未翻暗子统一编码为未知占位符（revealed=0）
+    k = 60
+    for pc in dead:
+        buf[k] = int(pc.rank) | (_PUB_COLOR_BITS.get(pc.color, 0) << 5)
+        k += 1
+
+    cfg = state.cfg
+    flags = 0
+    if cfg.flag_needs_mines_cleared:
+        flags |= 1
+    if cfg.flag_needs_all_flipped:
+        flags |= 2
+    if cfg.flag_gong_only:
+        flags |= 4
+    if cfg.allow_suicide_attack:
+        flags |= 8
+    if cfg.hq_locks_pieces:
+        flags |= 16
+    if cfg.engineer_rail_turns:
+        flags |= 32
+    if cfg.engineer_can_fly_over_pieces:
+        flags |= 64
+    if state.first_flip_done:
+        flags |= 128
+
+    s0 = _PUB_COLOR_BITS.get(state.seat_color.get(0), -1) if state.seat_color.get(0) is not None else -1
+    s1 = _PUB_COLOR_BITS.get(state.seat_color.get(1), -1) if state.seat_color.get(1) is not None else -1
+    _PUB_BLOB_HEADER.pack_into(
+        buf,
+        k,
+        state.turn,
+        state.ply,
+        state.quiet,
+        s0,
+        s1,
+        flags,
+        int(cfg.no_capture_draw_plies),
+        -2 if state.winner is None else int(state.winner),
+        int(cfg.max_plies),
+    )
+    return bytes(buf)
+
+
+def _get_tls_tactical_qsearch():
+    qs = getattr(_TAC_TLS, "qs", None)
+    if qs is None and HAS_CPP_CORE:
+        qs = make_cpp_qsearch(EvalWeights(), 4)
+        _TAC_TLS.qs = qs
+    return qs
+
+
+def _boost_tactical_prior(
+    pol_leaf: Dict[Action, float],
+    acts_curr: Sequence[Action],
+    best_act: Action,
+    boost_mass: float,
+) -> Dict[Action, float]:
+    """将叶节点策略先验向经纯公共 QSearch 验证的反击吃子动作温和倾斜，
+    防止后续模拟访问因先验分散而漏掉必得吃子、冲淡第 1 次叶校准惩罚。
+    """
+    out: Dict[Action, float] = {}
+    s = 0.0
+    for a in acts_curr:
+        p = max(float(pol_leaf.get(a, 1e-4)), 1e-6)
+        out[a] = p
+        s += p
+    inv_s = 1.0 / (s if s > 0.0 else 1.0)
+    keep = 1.0 - boost_mass
+    for a in acts_curr:
+        out[a] = keep * (out[a] * inv_s) + (boost_mass if a == best_act else 0.0)
+    return out
+
+
+def _calibrate_tactical_leaf(
+    state: GameState,
+    acts_curr: Sequence[Action],
+    pol_leaf: Dict[Action, float],
+    raw_v: float,
+) -> Tuple[Dict[Action, float], float]:
+    """纯公共态 MCTS 叶节点浅层战术价值与反击先验联合校准（仅在 `tactical_leaf_qsearch=True` 自博弈启用）：
+    1. 一步合法夺旗（`target.rank == Rank.QI`）：价值校准至 `0.99`，夺旗动作先验注入 `0.90`；
+    2. 无吃子静叶（且非纯明 1v1/2v1 残局库局面）：零开销原样返回 `(pol_leaf, raw_v)`；
+    3. 存在吃子交锋时，通过纯公共态 `_encode_public_state_blob` 调用 C++ 3-ply `QSearch`：
+       仅当吃子反吃结算后确有未被静态估值吸收的净战术收益（`qs_ev - st_ev >= 16.0`）时，
+       向战术结算后胜率平滑拉升，并定位真实净赚吃子着法注入先验下界，确保多访问树一致反驳送子昏招
+       （真弃子诱杀因反吃后 `tac_gain <= 0` 绝不误罚）。
+    """
+    board = state.board
+    capture_acts: List[Tuple[int, Action]] = []
+    for a in acts_curr:
+        if a.kind == "move":
+            tgt = board.get(a.to)
+            if tgt is not None:
+                if tgt.rank == Rank.QI:
+                    return _boost_tactical_prior(pol_leaf, acts_curr, a, 0.90), max(float(raw_v), 0.99)
+                capture_acts.append((int(tgt.rank), a))
+
+    if not capture_acts:
+        if HAS_CPP_CORE and state.remaining_hidden_count() == 0 and (50 - len(state.dead)) <= 5:
+            tb_sc = probe_endgame_tb_state(state)
+            if tb_sc is not None:
+                return pol_leaf, (0.99 if tb_sc > 0.0 else -0.99)
+        return pol_leaf, float(raw_v)
+
+    qs = _get_tls_tactical_qsearch()
+    if qs is None:
+        return pol_leaf, float(raw_v)
+
+    pub_blob = _encode_public_state_blob(state)
+    st_ev = float(qs.qsearch_blob(pub_blob, -1e9, 1e9, 0))
+    qs_ev = float(qs.qsearch_blob(pub_blob, -1e9, 1e9, 3))
+
+    if qs_ev <= -5000.0:
+        return pol_leaf, min(float(raw_v), -0.98)
+
+    tac_gain = qs_ev - st_ev
+    if qs_ev < 5000.0 and tac_gain < 16.0:
+        return pol_leaf, float(raw_v)
+
+    # 定位真正兑现净战术收益的反击吃子着法（按被吃子军衔降序最多核验前 4 个吃子）
+    capture_acts.sort(key=lambda item: item[0], reverse=True)
+    best_cap: Optional[Action] = None
+    best_cap_ev = -1e9
+    for _, cand_a in capture_acts[:4]:
+        nxt = state.apply(cand_a)
+        if nxt.is_terminal():
+            cand_ev = 9900.0 if nxt.winner == state.turn else (0.0 if nxt.winner == -1 else -9900.0)
+        else:
+            cand_ev = -float(qs.qsearch_blob(_encode_public_state_blob(nxt), -1e9, 1e9, 2))
+        if cand_ev > best_cap_ev:
+            best_cap_ev = cand_ev
+            best_cap = cand_a
+
+    new_pol = pol_leaf
+    if best_cap is not None and (best_cap_ev >= 5000.0 or best_cap_ev - st_ev >= 14.0):
+        boost_p = 0.70 if best_cap_ev >= 5000.0 else min(0.60, 0.35 + max(0.0, best_cap_ev - st_ev - 14.0) / 120.0)
+        new_pol = _boost_tactical_prior(pol_leaf, acts_curr, best_cap, boost_p)
+
+    if qs_ev >= 5000.0:
+        return new_pol, max(float(raw_v), 0.98)
+
+    v_st = math.tanh(st_ev / 115.0)
+    v_qs = math.tanh(qs_ev / 115.0)
+    pos_offset = min(0.0, float(raw_v) - v_st)
+    v_target = min(0.96, v_qs + 0.50 * pos_offset)
+    if v_target <= float(raw_v):
+        return new_pol, float(raw_v)
+
+    w_cal = min(0.60, 0.25 + (tac_gain - 16.0) / 110.0)
+    return new_pol, float(raw_v) + w_cal * (v_target - float(raw_v))
+
+
+def _calibrate_tactical_leaf_value(
+    state: GameState,
+    acts_curr: Sequence[Action],
+    raw_v: float,
+) -> float:
+    """兼容单测辅助入口：仅返回校准后标量叶价值。"""
+    _, vf = _calibrate_tactical_leaf(state, acts_curr, {}, raw_v)
+    return vf
 
 
 class MCTSNode:
@@ -263,7 +447,8 @@ class MCTS:
                  gumbel_max_considered: int = 10,
                  gumbel_c_visit: float = 50.0,
                  gumbel_c_scale: float = 0.10,
-                 stratified_flip: Optional[bool] = None):
+                 stratified_flip: Optional[bool] = None,
+                 tactical_leaf_qsearch: bool = False):
         self.net = net
         self.simulations = simulations
         self.c_puct = c_puct
@@ -278,6 +463,7 @@ class MCTS:
         self.gumbel_c_visit = float(gumbel_c_visit)
         self.gumbel_c_scale = float(gumbel_c_scale)
         self.stratified_flip = bool(use_gumbel) if stratified_flip is None else bool(stratified_flip)
+        self.tactical_leaf_qsearch = bool(tactical_leaf_qsearch)
         try:
             params = inspect.signature(net.predict_state).parameters
             has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
@@ -403,8 +589,11 @@ class MCTS:
                 history_counts=sim_history, device=self.device,
                 **kw_extra,
             )
+            vf = float(v)
+            if self.tactical_leaf_qsearch:
+                pol_leaf, vf = _calibrate_tactical_leaf(state, acts_curr, pol_leaf, vf)
             _expand_node(node, acts_curr, pol_leaf)
-            return float(v)
+            return vf
 
         def _sim_once(forced_root_act: Optional[Action] = None) -> None:
             node = root
@@ -543,8 +732,11 @@ class MCTS:
                         )
                         for it in items
                     ]
-                for (k, _state, acts_curr), (pol_leaf, v) in zip(pending, results):
-                    values[k] = float(v)
+                for (k, st_leaf, acts_curr), (pol_leaf, v) in zip(pending, results):
+                    vf = float(v)
+                    if self.tactical_leaf_qsearch:
+                        pol_leaf, vf = _calibrate_tactical_leaf(st_leaf, acts_curr, pol_leaf, vf)
+                    values[k] = vf
                     _expand_node(picked[k][3], acts_curr, pol_leaf)
 
             for k, (path, state, _hist, _node) in enumerate(picked):

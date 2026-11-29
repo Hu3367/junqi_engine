@@ -1151,6 +1151,7 @@ def _selfplay_worker_chunk(job_args):
     asym_prob = float(extra_args[5]) if len(extra_args) > 5 else 0.0
     early_dead_draw = bool(extra_args[6]) if len(extra_args) > 6 else True
     use_gumbel = bool(extra_args[7]) if len(extra_args) > 7 else False
+    tactical_leaf_qsearch = bool(extra_args[8]) if len(extra_args) > 8 else False
     torch.set_num_threads(1)
     random.seed(base_seed)
     np.random.seed(base_seed % (2 ** 32))
@@ -1235,6 +1236,7 @@ def _selfplay_worker_chunk(job_args):
             opp_contempt=eff_opp_contempt,
             early_dead_draw=early_dead_draw,
             use_gumbel=use_gumbel,
+            tactical_leaf_qsearch=tactical_leaf_qsearch,
         )
         all_p_samples.extend(p_samples)
         all_v_samples.extend(v_samples)
@@ -1694,7 +1696,8 @@ def play_selfplay_game(net0: JunqiNet, net1: Optional[JunqiNet] = None,
                        opp_contempt: Optional[float] = None,
                        early_dead_draw: bool = True,
                        dead_draw_min_quiet: int = EARLY_DEAD_DRAW_MIN_QUIET,
-                       use_gumbel: bool = False) -> Tuple[List, List, List, dict]:
+                       use_gumbel: bool = False,
+                       tactical_leaf_qsearch: bool = False) -> Tuple[List, List, List, dict]:
     """执行一局自对弈（支持混合对手、课程采样与认输加速），返回
     (policy_samples, value_samples, public_value_samples, game_record)。
     - curriculum_prob > 0 时按概率从残局生成器开始对弈；S2 决胜课程：
@@ -1756,18 +1759,22 @@ def play_selfplay_game(net0: JunqiNet, net1: Optional[JunqiNet] = None,
     eff_contempt1 = float(opp_contempt) if opp_contempt is not None else float(contempt)
     is_asym_opp = (opp_sims is not None and eff_sims1 < int(sims))
     mcts0 = MCTS(net0, simulations=sims, c_puct=c_puct, device=device,
-                 batch_size=mcts_batch_size, contempt=contempt, use_gumbel=use_gumbel)
+                 batch_size=mcts_batch_size, contempt=contempt, use_gumbel=use_gumbel,
+                 tactical_leaf_qsearch=tactical_leaf_qsearch)
     mcts0_focal = (
         MCTS(net0, simulations=int(focal_sims), c_puct=c_puct, device=device,
-             batch_size=mcts_batch_size, contempt=contempt, use_gumbel=use_gumbel)
+             batch_size=mcts_batch_size, contempt=contempt, use_gumbel=use_gumbel,
+             tactical_leaf_qsearch=tactical_leaf_qsearch)
         if use_focal else None
     )
     mcts1 = MCTS(net1 if net1 is not None else net0, simulations=eff_sims1,
                  c_puct=c_puct, device=device, batch_size=mcts_batch_size,
-                 contempt=eff_contempt1, use_gumbel=use_gumbel)
+                 contempt=eff_contempt1, use_gumbel=use_gumbel,
+                 tactical_leaf_qsearch=tactical_leaf_qsearch)
     mcts1_focal = (
         MCTS(net0, simulations=int(focal_sims), c_puct=c_puct, device=device,
-             batch_size=mcts_batch_size, contempt=eff_contempt1, use_gumbel=use_gumbel)
+             batch_size=mcts_batch_size, contempt=eff_contempt1, use_gumbel=use_gumbel,
+             tactical_leaf_qsearch=tactical_leaf_qsearch)
         if (use_focal and net1 is None and not is_asym_opp) else None
     )
 
@@ -2110,7 +2117,9 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
                  early_dead_draw: bool = True,
                  use_gumbel: bool = False,
                  blunder_anchor_npz: Optional[str] = None,
-                 blunder_policy_mix: float = 0.22) -> JunqiNet:
+                 blunder_policy_mix: float = 0.22,
+                 tactical_leaf_qsearch: bool = False,
+                 snapshot_every: int = 0) -> JunqiNet:
     """深度强化学习自对弈训练主闭环（V2.3 + S0/S1/S2 整改）。
 
     candidate/best 分离（§3.1.3）：net 是持续训练的候选模型，门控失败不回滚；
@@ -2151,6 +2160,8 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
         print(f"战略战术机制: Dynamic Contempt={contempt:.2f} | "
               f"Playout Cap Randomization={'开启 (fast=' + str(sims) + ', focal=' + str(focal_sims) + ', p=' + str(focal_prob) + ')' if (focal_sims > sims and focal_prob > 0.0) else '关闭'} | "
               f"和棋尾段Policy截断(quiet<{draw_policy_max_quiet}) | 不对称破和={asym_prob:.2f} | 真死和早停={'开' if early_dead_draw else '关'}")
+    if tactical_leaf_qsearch:
+        print("MCTS 战术叶校准: 开启 (纯公共态 C++ 3-ply QSearch 无泄漏吃子/反吃校准)")
     if device == "cuda":
         print(f"GPU 型号: {torch.cuda.get_device_name(0)}")
 
@@ -2403,6 +2414,7 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
                     curriculum_prob, midgame_prob, resign_enabled, opp_mix,
                     mcts_batch_size, opp_tag, contempt, focal_sims, focal_prob, micro_prob,
                     draw_policy_max_quiet, asym_prob, early_dead_draw, use_gumbel,
+                    tactical_leaf_qsearch,
                 ))
 
             ctx = mp.get_context("spawn")
@@ -2431,6 +2443,7 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
                     curriculum_prob, midgame_prob, resign_enabled, opp_mix,
                     mcts_batch_size, opp_tag, contempt, focal_sims, focal_prob, micro_prob,
                     draw_policy_max_quiet, asym_prob, early_dead_draw, use_gumbel,
+                    tactical_leaf_qsearch,
                 ))
             if workers > 1 and len(jobs) > 1:
                 with Pool(len(jobs)) as pool:
@@ -2607,6 +2620,11 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
                   f"仅保存网络/优化器状态", flush=True)
         save_checkpoint(ckpt_path, net, optimizer, ep, current_elo, main_rng, buffer,
                         save_buffer=save_buf, anchor_elo=anchor_elo)
+        if snapshot_every > 0 and health_ok and not cb_tripped and (ep % int(snapshot_every) == 0 or ep == end_epoch - 1):
+            traj_snap = os.path.join(out_dir, f"traj_ep{ep:02d}.pt")
+            net.save(traj_snap)
+            if ep == start_epoch + max(1, epochs // 2) - 1 and traj_snap not in pool_models:
+                pool_models.append(traj_snap)
 
         elapsed = time.time() - t0
         log_entry = {
@@ -2747,6 +2765,8 @@ def main():
 
     parser.add_argument("--use-gumbel", action="store_true",
                         help="启用 Gumbel Sequential Halving + 翻棋暗池分层精确期望 MCTS")
+    parser.add_argument("--tactical-leaf-qsearch", action="store_true",
+                        help="启用纯公共态 C++ 浅层 QSearch 叶节点战术校准")
     args = parser.parse_args()
     run_training(
         epochs=args.epochs,
@@ -2775,6 +2795,7 @@ def main():
         require_healthy_base=args.require_healthy_base,
         require_resign_safe=args.require_resign_safe,
         use_gumbel=args.use_gumbel,
+        tactical_leaf_qsearch=args.tactical_leaf_qsearch,
     )
 
 

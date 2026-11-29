@@ -491,8 +491,10 @@ def default_play_model_path() -> str:
 
 
 def default_v3_model_path() -> str:
-    """选择推荐的 V5/V4/V3 (62ch 12×128 + RailGlobalAttn + Pointer/Card) 树搜索与 P4 强混合推理模型权重（原历史权重保留不动）。"""
+    """选择推荐的 V6/V5/V4/V3 (74ch 显式铁道射线 + 12×128 + RailGlobalAttn + Pointer/Card) 树搜索与 P4 强混合推理模型权重（原历史权重保留不动）。"""
     for cand in (
+        "models/v6_1_74ch_rl.pt",
+        "models/v6_0_distill.pt",
         "models/v5_1_62ch_rl.pt",
         "models/v5_0_distill.pt",
         "models/v4_2_62ch_rail_attn.pt",
