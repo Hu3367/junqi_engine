@@ -1,0 +1,18 @@
+{
+  "stage": "Batch 68 Step 3 — P2 V7.3 Full-Board & Open-Sprint Disagreement Mining",
+  "base_model": "models/v7_2_74ch_wdl_rl.pt",
+  "inspected": 580,
+  "kept_anchors": 178,
+  "by_source": {
+    "real_midgame_fork": 48,
+    "open_endgame_sprint": 55,
+    "fortress_breaker": 17,
+    "open_fullboard": 35,
+    "simplify_3v2": 4,
+    "bomb_commander_duel": 8,
+    "sapper_escort": 11
+  },
+  "ch35_max_abs": 0.0,
+  "elapsed_sec": 105.65,
+  "out_npz": "datasets/v7_3_fullboard_sprint_anchors_74ch.npz"
+}

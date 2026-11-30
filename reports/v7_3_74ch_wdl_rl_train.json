@@ -1,0 +1,69 @@
+{
+  "stage": "Batch 68 Step 4 — P3 V7.3-74ch-WDL-RL (10-Epoch High-Sim Full-Board + Counterfactual Gumbel League RL + SWA)",
+  "base_model": "models/v7_2_74ch_wdl_rl.pt",
+  "out_model": "models/v7_3_74ch_wdl_rl.pt",
+  "epochs": 10,
+  "games_per_epoch": 32,
+  "sims": 56,
+  "focal_sims": 104,
+  "total_selfplay_games": 320,
+  "snapshots_averaged": [
+    "models_v7_3_rl\\traj_ep06.pt",
+    "models_v7_3_rl\\traj_ep07.pt",
+    "models_v7_3_rl\\traj_ep08.pt",
+    "models_v7_3_rl\\traj_ep09.pt",
+    "models_v7_3_rl\\traj_ep10.pt"
+  ],
+  "anchor_pool": {
+    "total": 8570,
+    "blunder": 5831,
+    "macro": 1400,
+    "counterfactual_3x": 627,
+    "disagree_v7_3_4x": 712
+  },
+  "elapsed_sec": 1367.16,
+  "p1_v7_test_value_health": {
+    "n": 9381,
+    "mae": 0.503710150718689,
+    "auc": 0.7837156012363768,
+    "class_acc": 0.5198806097430978,
+    "balanced_acc": 0.49254596830720265,
+    "per_class_recall": {
+      "0": 0.4699,
+      "1": 0.5772,
+      "2": 0.4305
+    },
+    "pred_counts": {
+      "Win": 2441,
+      "Draw": 4734,
+      "Loss": 2206
+    },
+    "true_counts": {
+      "Win": 2128,
+      "Draw": 5144,
+      "Loss": 2109
+    },
+    "max_pred_prop": 0.5046,
+    "collapse_warning": false,
+    "resign": {
+      "fired": 0,
+      "correct": 0,
+      "wrong": 0,
+      "precision": null,
+      "cut_share": 0.0,
+      "threshold": -0.95
+    }
+  },
+  "macro_val": {
+    "dpo_cases": 225,
+    "macro_good_rate": 1.0,
+    "macro_bad_rate": 0.0,
+    "macro_wdl_kl": 0.2456
+  },
+  "blunder_val": {
+    "samples": 907,
+    "top1_near_opt_rate": 0.387,
+    "blunder_rate_25": 0.2514,
+    "mean_regret": 31.96
+  }
+}

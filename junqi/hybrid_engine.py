@@ -879,7 +879,7 @@ class HybridDecisionEngine:
         )
         overall_deadline: Optional[float] = None
         use_dual_stage_budget = (
-            self.time_limit_ms >= 350
+            self.time_limit_ms >= 200
             and self.prior_weight > 0.0
             and self.strategic_weight > 0.0
             and not (rem_hidden == 0 and mobile_cnt_all <= 6)
@@ -888,6 +888,8 @@ class HybridDecisionEngine:
             overall_deadline = time.perf_counter() + self.time_limit_ms / 1000.0
             if pure_open_few_endgame:
                 tac_ratio = 0.92
+            elif self.time_limit_ms < 320:
+                tac_ratio = 0.68
             elif has_high_cap:
                 tac_ratio = 0.72 if is_macro_net else 0.76
             else:
@@ -908,18 +910,19 @@ class HybridDecisionEngine:
         )
         if is_macro_net:
             if is_inferior_root:
-                eff_base_corridor = max(self.tactical_corridor_margin, 28.0)
+                eff_base_corridor = max(self.tactical_corridor_margin, 26.0)
             elif rem_hidden <= 6:
                 eff_base_corridor = max(self.tactical_corridor_margin, 10.5)
             else:
-                eff_base_corridor = max(self.tactical_corridor_margin, 20.0)
+                # 非劣势中局严格控制在单排长 (18.0) 以内，防止白丢排长进入安全走廊同时加速根层 PVS 截断
+                eff_base_corridor = max(self.tactical_corridor_margin, 14.5)
         else:
             eff_base_corridor = self.tactical_corridor_margin
         if need_corridor:
             win_margin = eff_base_corridor + 0.25
         else:
             win_margin = 0.25
-        corridor_prune_margin = max(eff_base_corridor + 7.5, 34.0 if is_macro_net else 16.0)
+        corridor_prune_margin = max(eff_base_corridor + 7.5, 30.0 if is_macro_net else 16.0)
         eff_threads = default_search_threads(self.time_limit_ms, self.search_threads)
 
         # 纯明/极少暗子残局自适应加深（2v1/3v2 围杀与少子排雷收官）：暗子归零或极少且可动子少时，
@@ -950,7 +953,12 @@ class HybridDecisionEngine:
 
         # 极简纯明工兵破阵收官（零暗子、可动明子 <= 5 [涵盖含工兵 3v2] 且盘面存有工兵火种、C++ 深搜层 >= 6）：
         # 温和收敛 0/1-ply 神经网络先验权重至 0.45，防止 0-ply 视界偏差翻转 C++ d=6 精确断轨护工与排雷拔旗正手
-        if rem_hidden == 0 and mobile_cnt_all <= 5 and has_open_sapper and cs is not None and max_d >= 6:
+        max_q_cfg = getattr(state.cfg, "no_capture_draw_plies", 0)
+        near_clock_draw = (max_q_cfg > 0 and state.quiet >= max_q_cfg - 4)
+        if near_clock_draw:
+            prior_map = {k: v * 0.12 for k, v in prior_map.items()}
+            after_val_map = {k: v * 0.12 for k, v in after_val_map.items()}
+        elif rem_hidden == 0 and mobile_cnt_all <= 5 and has_open_sapper and cs is not None and max_d >= 6:
             open_nn_scale = 0.45
             prior_map = {k: v * open_nn_scale for k, v in prior_map.items()}
             after_val_map = {k: v * open_nn_scale for k, v in after_val_map.items()}
@@ -1037,6 +1045,9 @@ class HybridDecisionEngine:
                         sp.adj_offset = float(
                             d_pri_scale * (prior_map.get(a, 0.0) + after_val_map.get(a, 0.0)) + urg_a - r_pen
                         )
+                        if a in val_map and exact_mask.get(a, False):
+                            sp.has_prev_val = True
+                            sp.prev_val = float(val_map[a])
                         if a.kind == "move":
                             nxt = nxt_cache[a]
                             if a in chase_forfeit_set:
@@ -1060,11 +1071,16 @@ class HybridDecisionEngine:
                                 sp.child_blob = c_blob
                         specs.append(sp)
 
+                    layer_wm = (
+                        min(float(win_margin), 4.5)
+                        if (self.time_limit_ms > 0 and d <= 2 and not exact_scores)
+                        else float(win_margin)
+                    )
                     cpp_res = cs.search_root_parallel(
                         root_blob,
                         specs,
                         int(d),
-                        float(win_margin),
+                        layer_wm,
                         bool(exact_scores),
                         float(corridor_prune_margin),
                         int(eff_threads),
@@ -1234,7 +1250,7 @@ class HybridDecisionEngine:
             else rem_hidden
         )
         flip_corridor_margin = (
-            max(eff_base_corridor, (28.0 if rem_hidden > 6 else 16.0) if is_macro_net else 16.0)
+            max(eff_base_corridor, (26.0 if rem_hidden > 12 else 15.5) if is_macro_net else 16.0)
             if (my_hidden_cnt > 0 and s_flip_mass >= 0.18)
             else eff_base_corridor
         )
@@ -1279,7 +1295,7 @@ class HybridDecisionEngine:
                         )
                     elif overall_deadline is not None:
                         rem_s = (overall_deadline - 0.015) - time.perf_counter()
-                        if rem_s >= 0.06:
+                        if rem_s >= 0.035:
                             cap_sims = 800 if str(self.device).startswith("cuda") else 240
                             strat_mcts_map = self._run_strategic_corridor_mcts(
                                 state, safe_corridor, history_counts, avoid,
@@ -1289,6 +1305,8 @@ class HybridDecisionEngine:
 
         # 按最终完成搜索深度同步衰减 0/1-ply 裸网先验与后继估值幅度（保持内部比例不变，杜绝深算 d>=5 时翻转深搜战术结论）
         final_pri_scale = _depth_prior_scale(self.last_completed_depth)
+        if self.last_mcts_sims == 0 and self.last_completed_depth >= 4 and not is_inferior_root and rem_hidden <= 12:
+            final_pri_scale *= 0.72
         if final_pri_scale != 1.0:
             prior_map = {k: v * final_pri_scale for k, v in prior_map.items()}
             after_val_map = {k: v * final_pri_scale for k, v in after_val_map.items()}
@@ -1302,19 +1320,29 @@ class HybridDecisionEngine:
 
         best_exact_tac = max(non_rep_tacs) if non_rep_tacs else None
 
-        # V7 战术防恶手护盾门控下的胜和相变加成：绝不允许正向相变补偿拯救 >36 分真实掉大子/自杀昏招
+        # V7 战术防恶手护盾门控下的胜和相变加成：纯明残局与限步判和边缘尊重 C++ 精确深搜，绝不允许 1-ply 相变翻转精确战术
         shielded_cliff_map: Dict[Action, float] = {}
         if raw_cliff_map:
-            for a, cv in raw_cliff_map.items():
-                if a in chase_forfeit_set:
-                    continue
-                if cv > 0.0:
-                    if a in bad_bomb_set:
+            if rem_hidden == 0 and mobile_cnt_all <= 6:
+                cliff_scale = 0.0
+            elif rem_hidden == 0:
+                cliff_scale = 0.30 * final_pri_scale
+            else:
+                cliff_scale = final_pri_scale
+            tac_shield_tol = 14.0 if (rem_hidden <= 6 and not is_inferior_root) else 32.0
+            if cliff_scale > 0.0:
+                for a, cv in raw_cliff_map.items():
+                    if a in chase_forfeit_set:
                         continue
-                    tac_adj_a = val_map.get(a, 0.0) - rep_cache[a][0] + urgency_map.get(a, 0.0)
-                    if best_exact_tac is not None and tac_adj_a < best_exact_tac - 36.0:
+                    if near_clock_draw and abs(val_map.get(a, 0.0)) < 1e-6:
                         continue
-                shielded_cliff_map[a] = cv
+                    if cv > 0.0:
+                        if a in bad_bomb_set:
+                            continue
+                        tac_adj_a = val_map.get(a, 0.0) - rep_cache[a][0] + urgency_map.get(a, 0.0)
+                        if best_exact_tac is not None and tac_adj_a < best_exact_tac - tac_shield_tol:
+                            continue
+                    shielded_cliff_map[a] = cv * cliff_scale
 
         # 先结算全部经全窗口精确验证 (exact == True) 候选的综合总分，确定零窗口 fail-low 候选的严格上界天花板
         exact_non_rep_totals: List[float] = []

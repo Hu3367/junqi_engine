@@ -25,6 +25,8 @@ struct RootCandSpec {
     double r_pen{0.0};
     bool is_terminal_move{false};
     double terminal_val{0.0};
+    bool has_prev_val{false};
+    double prev_val{0.0};
 };
 
 struct RootCandResult {

@@ -258,7 +258,9 @@ PYBIND11_MODULE(junqi_core, m) {
         .def_readwrite("adj_offset", &RootCandSpec::adj_offset)
         .def_readwrite("r_pen", &RootCandSpec::r_pen)
         .def_readwrite("is_terminal_move", &RootCandSpec::is_terminal_move)
-        .def_readwrite("terminal_val", &RootCandSpec::terminal_val);
+        .def_readwrite("terminal_val", &RootCandSpec::terminal_val)
+        .def_readwrite("has_prev_val", &RootCandSpec::has_prev_val)
+        .def_readwrite("prev_val", &RootCandSpec::prev_val);
 
     py::class_<RootCandResult>(m, "RootCandResult")
         .def_readonly("val", &RootCandResult::val)

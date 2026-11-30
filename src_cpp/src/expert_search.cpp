@@ -1059,12 +1059,66 @@ std::vector<RootCandResult> ExpertSearch::search_root_parallel(
         ~SharedTTResetGuard() { self->active_shared_tt_ = nullptr; }
     } tt_guard{this};
 
-    // 1. YBWC 主变先行（PV Move #0）：在主搜索核全窗口跑完第 0 候选，预热共享/主 TT 并建立紧致下界 cur_best_total
+    // 1. YBWC 主变先行（PV Move #0）：d>=3 限时模式下启用两级精确根渴望窗口（Aspiration Window），
+    //    在不损失任何分值精确度的前提下压缩串行瓶颈节点数，加速唤醒多核并行池并提升共享 TT 有效深度。
     atomic_stop_.store(stopped, std::memory_order_relaxed);
     shared_stop_ = &atomic_stop_;
     {
         bool ex0 = true;
-        double v0 = eval_single_root_cand_(root_b, cands[0], 0, depth, false, -win_sc, &ex0);
+        double v0 = 0.0;
+        const RootCandSpec& sp0 = cands[0];
+        const bool use_asp0 = (
+            use_lmr &&
+            depth >= 3 &&
+            !sp0.is_terminal_move &&
+            sp0.act.kind == ActionKind::MOVE &&
+            sp0.has_prev_val &&
+            std::abs(sp0.prev_val) < win_sc * 0.5
+        );
+        if (use_asp0) {
+            JunqiBoard nxt0 = board_from_blob(sp0.child_blob);
+            const bool root_chase0 =
+                perpetual_chase_loss && root_b.cells[sp0.act.to].is_empty() &&
+                is_strict_chase_cpp(root_b, sp0.act, nxt0);
+            double delta = 26.0;
+            double asp_alpha = std::max(-win_sc, sp0.prev_val - delta);
+            double asp_beta = std::min(win_sc, sp0.prev_val + delta);
+            while (true) {
+                path_.clear();
+                if (!base_path_.empty()) {
+                    path_.push_back(PathStep{base_path_[0], static_cast<int>(root_b.turn), root_chase0});
+                }
+                prev_move_stack_[0] = sp0.act;
+                has_prev_stack_[0] = true;
+                v0 = -negamax_(nxt0, depth - 1, 1, -asp_beta, -asp_alpha);
+                if (is_stopped()) break;
+                const bool low_ok = (v0 > asp_alpha) || (asp_alpha <= -win_sc);
+                const bool high_ok = (v0 < asp_beta) || (asp_beta >= win_sc);
+                if (low_ok && high_ok) {
+                    ex0 = true;
+                    break;
+                }
+                if (!low_ok) {
+                    if (delta < 120.0) {
+                        asp_alpha = std::max(-win_sc, v0 - 110.0);
+                        delta = 150.0;
+                    } else {
+                        asp_alpha = -win_sc;
+                        delta = win_sc;
+                    }
+                } else {
+                    if (delta < 120.0) {
+                        asp_beta = std::min(win_sc, v0 + 110.0);
+                        delta = 150.0;
+                    } else {
+                        asp_beta = win_sc;
+                        delta = win_sc;
+                    }
+                }
+            }
+        } else {
+            v0 = eval_single_root_cand_(root_b, sp0, 0, depth, false, -win_sc, &ex0);
+        }
         if (is_stopped()) {
             set_stopped(true);
             shared_stop_ = nullptr;
@@ -1134,6 +1188,7 @@ std::vector<RootCandResult> ExpertSearch::search_root_parallel(
         helpers_.push_back(std::make_unique<ExpertSearch>());
     }
 
+    const auto base_hist_snap = this->history_;
     uint64_t root_zk = root_b.compute_zobrist();
     tt_store(root_zk, depth, results[0].val, TT_FLAG_LOWER_BOUND, cands[0].act);
     for (size_t hi = 0; hi < need_helpers; ++hi) {
@@ -1231,6 +1286,17 @@ std::vector<RootCandResult> ExpertSearch::search_root_parallel(
         this->stats.lmr_reductions += h.stats.lmr_reductions;
         this->stats.lmr_researches += h.stats.lmr_researches;
         this->stats.tt_hits += h.stats.tt_hits;
+        for (size_t hk = 0; hk < NUM_CELLS * NUM_CELLS; ++hk) {
+            int dh = h.history_[hk] - base_hist_snap[hk];
+            if (dh > 0) {
+                int nv = this->history_[hk] + ((dh + 1) >> 1);
+                this->history_[hk] = (nv > MAX_HISTORY) ? MAX_HISTORY : nv;
+            }
+            if (!this->has_cm_[hk] && h.has_cm_[hk]) {
+                this->countermoves_[hk] = h.countermoves_[hk];
+                this->has_cm_[hk] = true;
+            }
+        }
     }
     if (atomic_stop_.load(std::memory_order_relaxed)) {
         this->set_stopped(true);

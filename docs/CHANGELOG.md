@@ -20,6 +20,22 @@
 > sha256 可复现），探针/重锚/审计脚本的默认路径都已迁移。
 > 详见第二十四批（根因与修复）与第二十五批（泄漏、认输、上限、稳健性）。
 
+## [2026-11-30] 第六十八批 — C++ 两级精确根渴望窗口与多核历史回流 + `200ms+` 快钟双阶段走廊与 `<1排长` 安全走廊解耦（`p4_hybrid(v7_2)` 双满分 `100.00`、`JBS-L2` 升至 `61.72%`）+ `V7.3` 高模拟全盘候选六维门控严选（P1/P2/P3/P4）
+
+阶段归属：**`P1 C++ search_root_parallel 两级精确根渴望窗口（Root Aspiration Window）与 YBWC 多核历史/反击启发回流 + P4 HybridDecisionEngine 200ms+ 快钟双阶段走廊 MCTS、<1排长安全走廊边界与限步边缘前置先验缩放 + P2/P3 178 条高分歧样本挖掘与 10 轮高模拟（sims=56/104）V7.3 全盘 Gumbel 联盟自博弈 + P4 248 局六维空载总门控与全盘 25v25 择优裁决`**（全程 `world=None` / `ch35 == 0.0` 零底牌泄漏、零中间奖励塑造；`models/best.pt`、`models/v6_1_74ch_rl.pt`、`models/v7_1_74ch_wdl_rl.pt`、`models/v7_2_74ch_wdl_rl.pt`、`models/nnue_v5_mb.jnnue` 及冻结 `junqi/jbs_v2_hard.py` SHA256 逐字节零改动）。
+
+1. **C++ 两级精确根渴望窗口与 YBWC 多核历史/反击启发回流**（`src_cpp/include/expert_search.h`、`src_cpp/src/expert_search.cpp`、`src_cpp/bindings/python_bindings.cpp`、`tests/test_batch68_aspiration_and_corridor.py`）：
+   - 在 `RootCandSpec` 新增 `has_prev_val / prev_val`：当 `d >= 3` 限时模式下 `#0` 主变具备前一层精确分时，采用 `[prev_val - 26, prev_val + 26] -> ±110 -> 全窗口` 两级精确渴望窗口（数学上与全窗口 `0.0` 误差恒等），直接压缩 YBWC 主核串行等待瓶颈；
+   - 在 `search_root_parallel` 多核 `join` 后将各工作线程新增的 `history_`（半权累加）与 `countermoves_` 合并回主实例供 `d+1` 层继承；实盘临床复测中相同时限下搜索深度再升 **`+1 ply`（`G1_idx163: d=5->6`、`G3_idx136: d=4->5`）**，走廊 MCTS 模拟数提升 **`+15%~+39%`（`G3_idx180: 694->854 sims`、`G3_idx204: 822->915 sims`）**。
+2. **`HybridDecisionEngine` 快钟双阶段预算、`<1排长` 安全走廊与限步边缘 PVS 前置缩放**（`junqi/hybrid_engine.py`、`scripts/eval_batch68_v7_2_engine_boost.py`、`reports/batch68_v7_2_engine_boost_eval.json`）：
+   - 将双阶段安全走廊预算门限从 `350ms` 下探至 `200ms`（`200~319ms` 按 `68%` C++ 深搜 + `32%` GPU 走廊 MCTS 分配），并对 IDS 预热层 `d<=2` 采用 `4.5` 紧窗口快筛；
+   - 将非劣势中局 `eff_base_corridor` 从 `20.0`（大于单排长 `18.0`）收紧至 **`14.5`（严格 `< 1 排长`）**，既杜绝白丢排长进入安全走廊又减少 ~25% PVS 重搜（劣势求生期仍保持 `26.0` 宽走廊）；
+   - 修复 `near_clock_draw`（距 70 步判和 `<=4` 手）在 `topn=1`（`exact_scores=False`）下因 `sp.adj_offset` 未前置缩放导致入营谋和步零窗口 fail-low 的隐蔽缺陷，并对纯明少子残局收敛 1-ply 静态相变权重；
+   - **升级后现役 `p4_hybrid(v7_2)` 空载实测全面跃升**：**`JBS-L1 = 100.00 / 100.00`、`JBS-v2.1 Audited = 100.00 / 100.00`（Top-1 `100.0%`、较上批 `99.55` 补齐满分）、冻结 `JBS-v2 Hard = 85.00`（全三大标尺 `0.0%` 恶手）**，`JBS-L2` 64 局对阵同步提速后的 `expert2` 斩获 **`19胜41和4负 = 61.72%`（较上批 `58.59%` 净涨 `+3.13pp`，`SPRT = accept_h1`）**。
+3. **`V7.3` 高模拟全盘候选训练与 248 局六维空载门控严选**（`scripts/mine_v7_3_fullboard_sprint_anchors.py`、`scripts/run_v7_3_full_rl.py`、`scripts/eval_v7_3_grand_gate.py`、`reports/v7_3_grand_gate_eval.json`）：
+   - 零泄漏挖掘 `178` 条全盘中局与残局冲刺高分歧样本，运行 10 轮高模拟（`sims=56 / focal=104`、`40%` 全盘开局 + 五代对手池）Gumbel 自博弈与四源 SWA 精修产出 `models/v7_3_74ch_wdl_rl.pt`：`p1_v7_74ch/test` 达 `BalAcc=0.493 / AUC=0.784 / MAE=0.504`，独立错题 `Top-1` 升至 **`38.59%`**（`MeanRegret 31.96`），纯神经 **`gumbel_mcts_48` 在 `JBS-v2.1` 达 `89.60`（Top-1 `87.0%` 新高）**，`260ms` 快钟 48 局以 **`14胜22和12负 = 52.08%`** 击败 `V6.1`；
+   - **严谨门控裁决**：在 40 局 `ply 0` 全盘 25v25 直面对抗中，现役 `V7.2` 分别以 **`4胜18和2负`（`54.17%`，`Gumbel-36`）** 与 **`2胜14和0负`（`56.25%` 零败绩，`p4hybrid_ms220`）** 战胜 `V7.3`（微战区 32 局 `6W/20D/6L` 战平）；严格遵守 `AGENTS.md` 不以单向题库分替代全盘胜率的铁律，**保留全盘更强的 `models/v7_2_74ch_wdl_rl.pt` 为默认主力**（耦合本批 C++ 与混合引擎升级），将 `models/v7_3_74ch_wdl_rl.pt` 完整归档入 `models/MANIFEST.jsonl`。
+
 ## [2026-11-30] 第六十七批 — 方案 B（C++ `2v2/3v2->3v1` 精确逼走入表桥接 + 高核密入营避险 + `JBS-v2.1` 完备校准与 `NNUE v7` 严选）+ 方案 A（`209` 组实盘反事实分叉推演 + 12 轮全盘/真实中盘/战略沙盒 Gumbel 联盟自博弈 `models/v7_2_74ch_wdl_rl.pt`）全闭环收官（P1/P2/P3/P4）
 
 阶段归属：**`P1/P4 C++ EndgameTB 二阶单调兑子与精确 Zugzwang 逼走入表桥接 + 双端高核密主帅入营避险 + JBS-v2.1 等价最短必杀完备校准 + P2 五分桶 NNUE v7 重蒸馏与 64 局直面门控择优 + P2/P3 420 处真实中盘分水岭与 209 组多世界反事实分叉推演挖掘 + 12 轮 V7.2 全盘/中盘/战略混合 Gumbel 联盟自博弈与三源 SWA 精修 + P4 五维空载权威门控晋升`**（全程 `world=None` / `ch35 == 0.0` 零底牌泄漏、零中间奖励塑造、单一统一模型；`models/best.pt`、`models/v6_1_74ch_rl.pt`、`models/v7_1_74ch_wdl_rl.pt`、`models/nnue_v5_mb.jnnue` 及冻结 `junqi/jbs_v2_hard.py` SHA256 逐字节零改动）。
