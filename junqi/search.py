@@ -588,21 +588,30 @@ def compute_root_urgency_adjustment(state: GameState, act: Action) -> float:
                 for nb in NEIGHBORS[act.frm]
             )
             if not has_friendly_waiter:
-                creates_threat = False
-                for tp in iter_direct_attack_targets(nxt_board_act, act.to):
-                    if is_camp(tp):
-                        continue
-                    tpc = nxt_board_act.get(tp)
-                    if tpc is not None and tpc.revealed and tpc.color == opp and tpc.rank != Rank.QI:
-                        res_bt = battle(mover.rank, tpc.rank)
-                        if res_bt == ATTACKER_WINS or (
-                            mover.rank == Rank.ZHA and res_bt == BOTH_DIE
-                            and tpc.rank in (Rank.SI, Rank.JUN, Rank.SHI, Rank.ZHA)
-                        ):
-                            creates_threat = True
-                            break
-                if not creates_threat:
-                    adj -= 18.5 if apply_camp_hold else 6.0
+                opp_can_steal_camp = outgunned_endgame_defender and any(
+                    (e := board_get(nb)) is not None
+                    and e.revealed and e.color == opp
+                    and e.rank not in (Rank.LEI, Rank.QI)
+                    for nb in NEIGHBORS[act.frm]
+                )
+                if opp_can_steal_camp:
+                    adj -= 12.0
+                else:
+                    creates_threat = False
+                    for tp in iter_direct_attack_targets(nxt_board_act, act.to):
+                        if is_camp(tp):
+                            continue
+                        tpc = nxt_board_act.get(tp)
+                        if tpc is not None and tpc.revealed and tpc.color == opp and tpc.rank != Rank.QI:
+                            res_bt = battle(mover.rank, tpc.rank)
+                            if res_bt == ATTACKER_WINS or (
+                                mover.rank == Rank.ZHA and res_bt == BOTH_DIE
+                                and tpc.rank in (Rank.SI, Rank.JUN, Rank.SHI, Rank.ZHA)
+                            ):
+                                creates_threat = True
+                                break
+                    if not creates_threat:
+                        adj -= 18.5 if apply_camp_hold else 6.0
 
     # 5. 中盘暗子尚多时（hidden >= 12），弱子（排/连/营）禁止在营外道路无目的逛街（非吃子、非逃命、非靠营、非构威胁/拆弹）
     if (not is_camp(act.frm) and not is_camp(act.to) and dst_orig is None

@@ -442,7 +442,7 @@ double eval_expert_cpp(const ExpertState& st, int seat,
     }
 
     double base_cmat_my = 0.0, base_cmat_opp = 0.0;
-    for (int k = 0; k <= R_GONG; ++k) {
+    for (int k = 0; k <= R_ZHA; ++k) {
         double bv_c = w.piece[RANK_VALS[k]];
         base_cmat_my += bv_c * my_cnt[k];
         base_cmat_opp += bv_c * opp_cnt[k];
@@ -549,22 +549,24 @@ double eval_expert_cpp(const ExpertState& st, int seat,
             else if (my_cnt[R_SHI] > 0) score -= 5.0 * opp_rev_zha_cnt;
         }
 
+        double adv_my = std::max(0.0, std::min(1.0, (cmat_diff - 65.0) / 85.0));
+        double adv_opp = std::max(0.0, std::min(1.0, (-cmat_diff - 65.0) / 85.0));
         if (st.flag_needs_mines_cleared || st.flag_gong_only) {
-            if (cmat_diff >= 65.0 && opp_cnt[R_LEI] >= 2 && my_rev_gong_cnt >= 1) {
-                score += 38.0;
+            if (adv_my > 0.0 && opp_cnt[R_LEI] >= 2 && my_rev_gong_cnt >= 1) {
+                score += 38.0 * adv_my;
             }
-            if (-cmat_diff >= 65.0 && my_cnt[R_LEI] >= 2 && opp_rev_gong_cnt >= 1) {
-                score -= 38.0;
+            if (adv_opp > 0.0 && my_cnt[R_LEI] >= 2 && opp_rev_gong_cnt >= 1) {
+                score -= 38.0 * adv_opp;
             }
         }
 
         int my_brass_cnt = my_cnt[R_SI] + my_cnt[R_JUN] + my_cnt[R_SHI];
         int opp_brass_cnt = opp_cnt[R_SI] + opp_cnt[R_JUN] + opp_cnt[R_SHI];
-        if (cmat_diff >= 65.0 && my_brass_cnt >= 2) {
-            score += 18.0 * (my_brass_cnt - 1);
+        if (adv_my > 0.0 && my_brass_cnt >= 2) {
+            score += 14.0 * std::min(2, my_brass_cnt - 1) * adv_my;
         }
-        if (-cmat_diff >= 65.0 && opp_brass_cnt >= 2) {
-            score -= 18.0 * (opp_brass_cnt - 1);
+        if (adv_opp > 0.0 && opp_brass_cnt >= 2) {
+            score -= 14.0 * std::min(2, opp_brass_cnt - 1) * adv_opp;
         }
     }
 
@@ -1577,17 +1579,28 @@ double eval_expert_cpp(const ExpertState& st, int seat,
         score += eval_late_heavy_push(rev_mine, rev_opp, opp) - eval_late_heavy_push(rev_opp, rev_mine, my);
     }
 
-    // 6.1 残局工兵期权与和棋死锁折现
-    int total_gong = my_cnt[R_GONG] + opp_cnt[R_GONG];
-    if (total_gong <= 2 && st.ply > 60) {
-        int my_mines = 0, opp_mines2 = 0;
-        for (int i = 0; i < NUM_CELLS; ++i) {
-            if (!st.occupied[i] || !st.revealed[i] || st.rank[i] != 21) continue;
-            if (st.color[i] == my) my_mines++;
-            else opp_mines2++;
-        }
-        if (my_mines > 0 && opp_mines2 > 0) {
-            score *= (total_gong <= 1) ? 0.75 : 0.85;
+    // 6.1 残局进攻方工兵期权与和棋死锁折现（与 Python 逐位对齐）
+    if (st.ply > 60 && score != 0.0) {
+        int lead_gong = (score > 0.0) ? my_cnt[R_GONG] : opp_cnt[R_GONG];
+        if (lead_gong <= 1) {
+            int trail_clr = (score > 0.0) ? opp : my;
+            int trail_mines = 0;
+            for (int i = 0; i < NUM_CELLS; ++i) {
+                if (st.occupied[i] && st.revealed[i] && st.rank[i] == 21 && st.color[i] == trail_clr) {
+                    trail_mines++;
+                }
+            }
+            if (trail_mines > 0) {
+                if (lead_gong == 0) {
+                    score *= 0.75;
+                } else {
+                    int lead_rev_gong = (score > 0.0) ? my_rev_gong_cnt : opp_rev_gong_cnt;
+                    double damp = (lead_rev_gong == 0)
+                                      ? std::min(std::abs(score) * 0.16, 48.0)
+                                      : std::min(std::abs(score) * 0.06, 15.0);
+                    score = (score > 0.0) ? (score - damp) : (score + damp);
+                }
+            }
         }
     }
 

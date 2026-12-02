@@ -35,10 +35,10 @@ from .analysis import is_dead_draw
 from .belief import BeliefTracker
 from .config import EvalWeights
 from .encoder import action_to_index, encode_state_np, legal_action_mask
-from .eval_expert import iter_direct_attack_targets
+from .eval_expert import DEFAULT_PIECE_VALUES, iter_direct_attack_targets
 from .mcts import MCTSNode
 from .net import JunqiNet
-from .rules import Rank, battle, is_camp
+from .rules import ATTACKER_WINS, BOTH_DIE, Rank, battle, is_camp, other
 from .search import ExpertSearchEngine
 from .state import (WIN_SCORE, Action, GameState, Piece,
                     classify_root_repetition_move, is_strict_chase_action,
@@ -441,11 +441,19 @@ class HybridDecisionEngine:
         pw_ovr: Optional[float] = None
         pb_ovr: Optional[float] = None
         if is_macro and self.prior_weight > 0.0:
-            pw_ovr = max(self.prior_weight, 0.85)
-            pb_ovr = max(self.prior_band, 26.0)
-            if both_present and rem_hidden >= 8 and s_flip > s_move * 1.45:
-                # V7 开中局大局观：当人类蒸馏策略明确主张抢翻占营/跨界拓荒而非贪吃边角小子时，释放跨类对数权重
-                cls_coeff = 1.30
+            # 严格守住 0-ply 裸网先验护栏（恒低于排长 18.0，并随暗子归零平滑收紧），
+            # 保留开中局大局观引导的同时，绝不以低熵 RL 尖峰先验压翻 C++ d=4/5 救子或残局守营正手
+            if rem_hidden >= 12:
+                pw_ovr = max(0.55, min(self.prior_weight, 0.62))
+                pb_ovr = min(self.prior_band, 12.0)
+                if both_present and s_flip > s_move * 1.45:
+                    cls_coeff = 1.15
+            elif rem_hidden > 0:
+                pw_ovr = min(self.prior_weight, 0.48)
+                pb_ovr = min(self.prior_band, 11.0)
+            else:
+                pw_ovr = min(self.prior_weight, 0.35)
+                pb_ovr = min(self.prior_band, 9.0)
         cls_move = cls_coeff * math.log(min(1.0, max(s_move, 1e-6) / s_max_class)) if both_present else 0.0
         cls_flip = cls_coeff * math.log(min(1.0, max(s_flip, 1e-6) / s_max_class)) if both_present else 0.0
         out: Dict[Action, float] = {}
@@ -455,6 +463,86 @@ class HybridDecisionEngine:
             else:
                 out[a] = self._compute_prior_bonus(float(prob), p_max_flip, cls_flip, pw_ovr, pb_ovr)
         return out
+
+    @staticmethod
+    def _has_unquiesced_enemy_recapture(state: GameState, act: Action, nxt: GameState) -> bool:
+        """检测 1-ply 后继态 `nxt` 是否处于未静态结算的高危交火半途（纯公共态，零耗时）：
+        1. 我方刚落子格 `act.to`（非行营）正被敌方明子一步反吃或被敌方炸弹/低等价子反炸；
+        2. 或盘面存在我方非行营高价值子（营长及以上或工兵）处于敌方一步无保护白吃火力下。
+        此类非静态后继态上 1-ply 裸网估值尚未扣除对手下一手反吃，绝不允许释放正向 `macro_cliff` 或虚高 `after_val`。
+        """
+        if act.kind != "move" or act.to is None or nxt.is_terminal():
+            return False
+        my = state.my_color()
+        if my is None:
+            return False
+        opp = other(my)
+        board_nxt = nxt.board
+
+        # 1. 刚落子格是否立刻面临敌方直接反吃 / 炸弹反炸
+        mover_after = board_nxt.get(act.to)
+        if (
+            mover_after is not None
+            and mover_after.revealed
+            and mover_after.color == my
+            and not is_camp(act.to)
+        ):
+            mv_v = DEFAULT_PIECE_VALUES.get(mover_after.rank, 20.0)
+            for ep, epc in board_nxt.items():
+                if not epc.revealed or epc.color != opp or epc.rank in (Rank.LEI, Rank.QI):
+                    continue
+                res = battle(epc.rank, mover_after.rank)
+                if res not in (ATTACKER_WINS, BOTH_DIE):
+                    continue
+                if act.to not in iter_direct_attack_targets(board_nxt, ep):
+                    continue
+                if res == ATTACKER_WINS:
+                    return True
+                # 炸弹反炸我方司/军/师，或同归于尽对手付出 <= 我方子力
+                if epc.rank == Rank.ZHA and mover_after.rank in (Rank.SI, Rank.JUN, Rank.SHI):
+                    return True
+                if DEFAULT_PIECE_VALUES.get(epc.rank, 20.0) <= mv_v * 1.05:
+                    return True
+
+        # 2. 我方吃子动作（或非静步）后，盘面是否仍遗留我方无保护高价值悬子（>=营长或工兵）遭敌一步白吃
+        for mp, mpc in board_nxt.items():
+            if not mpc.revealed or mpc.color != my or is_camp(mp):
+                continue
+            if mpc.rank not in (Rank.SI, Rank.JUN, Rank.SHI, Rank.LV, Rank.TUAN, Rank.YING, Rank.GONG):
+                continue
+            killers: List[Rank] = []
+            for ep, epc in board_nxt.items():
+                if not epc.revealed or epc.color != opp or epc.rank in (Rank.LEI, Rank.QI):
+                    continue
+                if battle(epc.rank, mpc.rank) == ATTACKER_WINS:
+                    if mp in iter_direct_attack_targets(board_nxt, ep):
+                        killers.append(epc.rank)
+            if not killers:
+                continue
+            non_zha = [r for r in killers if r != Rank.ZHA]
+            best_killer = max(non_zha, key=lambda r: int(r)) if non_zha else killers[0]
+            mpc_v = DEFAULT_PIECE_VALUES.get(mpc.rank, 20.0)
+            killer_v = DEFAULT_PIECE_VALUES.get(best_killer, 20.0)
+            defended = False
+            for ap, apc in board_nxt.items():
+                if ap == mp or not apc.revealed or apc.color != my or apc.rank in (Rank.LEI, Rank.QI):
+                    continue
+                res_def = battle(apc.rank, best_killer)
+                if res_def == ATTACKER_WINS:
+                    if mp in iter_direct_attack_targets(board_nxt, ap):
+                        defended = True
+                        break
+                elif res_def == BOTH_DIE:
+                    # 严格 SEE：仅当反兑净不亏（如廉价炸弹+小子换敌司令）才视作有效护卫；
+                    # 己方同级主帅（如司令兑司令）无法挽回被白吃的悬子损失，不视作受保护
+                    apc_v = DEFAULT_PIECE_VALUES.get(apc.rank, 20.0)
+                    if apc_v + mpc_v <= killer_v * 1.05:
+                        if mp in iter_direct_attack_targets(board_nxt, ap):
+                            defended = True
+                            break
+            if not defended:
+                return True
+        return False
 
     @torch.no_grad()
     def _compute_afterstate_value_bonuses(self, state: GameState,
@@ -575,17 +663,27 @@ class HybridDecisionEngine:
         if len(raw_map) < 2:
             return {}
         mean_u = sum(raw_map.values()) / len(raw_map)
-        eff_v_scale = max(self.value_scale, 20.0) if is_macro else self.value_scale
+        eff_v_scale = max(self.value_scale, 14.0) if is_macro else self.value_scale
         out: Dict[Action, float] = {}
         cliff_out: Dict[Action, float] = {}
         for a, u_val in raw_map.items():
             u_diff = u_val - mean_u
             centered = max(-1.0, min(1.0, u_diff))
-            out[a] = self.value_weight * centered * eff_v_scale
+            val_b = self.value_weight * centered * eff_v_scale
+            unquiesced = (
+                a.kind == "move"
+                and a in nxt_cache
+                and self._has_unquiesced_enemy_recapture(state, a, nxt_cache[a])
+            )
+            if unquiesced and val_b > 0.0:
+                val_b = 0.0
+            out[a] = val_b
             if is_macro and abs(u_diff) > 0.14:
-                # V7 胜和相变死区放大器：|ΔU|<=0.14 零触发防抖动；一旦跨越胜<->和/败<->和宏观断崖则释放强修正力
+                # V7 胜和相变死区放大器：|ΔU|<=0.14 零触发防抖动；对未静态结算反吃/反炸后继态严禁释放正向相变幻觉
+                if u_diff > 0.0 and unquiesced:
+                    continue
                 cliff_exc = math.copysign(abs(u_diff) - 0.14, u_diff)
-                cliff_out[a] = max(-36.0, min(36.0, 52.0 * cliff_exc))
+                cliff_out[a] = max(-24.0, min(24.0, 38.0 * cliff_exc))
         self._last_macro_cliff = cliff_out
         return out
 
@@ -964,10 +1062,14 @@ class HybridDecisionEngine:
             after_val_map = {k: v * open_nn_scale for k, v in after_val_map.items()}
 
         def _depth_prior_scale(depth_cur: int) -> float:
-            if rem_hidden == 0 or depth_cur <= 4:
+            if rem_hidden == 0:
+                if depth_cur <= 4:
+                    return 1.0
+                return 0.78 if depth_cur == 5 else 0.62
+            if depth_cur <= 4:
                 return 1.0
             if is_macro_net:
-                return 0.90 if depth_cur == 5 else 0.82
+                return 0.85 if depth_cur == 5 else 0.72
             if depth_cur == 5:
                 return 0.55
             return 0.40
@@ -1329,7 +1431,9 @@ class HybridDecisionEngine:
                 cliff_scale = 0.30 * final_pri_scale
             else:
                 cliff_scale = final_pri_scale
-            tac_shield_tol = 14.0 if (rem_hidden <= 6 and not is_inferior_root) else 32.0
+            tac_shield_tol = 12.0 if (rem_hidden <= 6 and not is_inferior_root) else (
+                22.0 if is_inferior_root else 16.0
+            )
             if cliff_scale > 0.0:
                 for a, cv in raw_cliff_map.items():
                     if a in chase_forfeit_set:

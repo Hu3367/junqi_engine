@@ -229,7 +229,7 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
     base_tbl = w.piece if w and w.piece else DEFAULT_PIECE_VALUES
     _combat_order = (
         Rank.SI, Rank.JUN, Rank.SHI, Rank.LV, Rank.TUAN,
-        Rank.YING, Rank.LIAN, Rank.PAI, Rank.GONG,
+        Rank.YING, Rank.LIAN, Rank.PAI, Rank.GONG, Rank.ZHA,
     )
     base_cmat_my = 0.0
     base_cmat_opp = 0.0
@@ -334,11 +334,13 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
             elif my_counts.get((my, Rank.SHI), 0) > 0:
                 score -= 5.0 * opp_rev_zha_cnt
 
+        adv_my = max(0.0, min(1.0, (cmat_diff - 65.0) / 85.0))
+        adv_opp = max(0.0, min(1.0, (-cmat_diff - 65.0) / 85.0))
         if state.cfg.flag_needs_mines_cleared or state.cfg.flag_gong_only:
-            if cmat_diff >= 65.0 and opp_counts.get((opp, Rank.LEI), 0) >= 2 and my_rev_gong_cnt >= 1:
-                score += 38.0
-            if -cmat_diff >= 65.0 and my_counts.get((my, Rank.LEI), 0) >= 2 and opp_rev_gong_cnt >= 1:
-                score -= 38.0
+            if adv_my > 0.0 and opp_counts.get((opp, Rank.LEI), 0) >= 2 and my_rev_gong_cnt >= 1:
+                score += 38.0 * adv_my
+            if adv_opp > 0.0 and my_counts.get((my, Rank.LEI), 0) >= 2 and opp_rev_gong_cnt >= 1:
+                score -= 38.0 * adv_opp
 
         my_brass_cnt = (
             my_counts.get((my, Rank.SI), 0)
@@ -350,10 +352,10 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
             + opp_counts.get((opp, Rank.JUN), 0)
             + opp_counts.get((opp, Rank.SHI), 0)
         )
-        if cmat_diff >= 65.0 and my_brass_cnt >= 2:
-            score += 18.0 * (my_brass_cnt - 1)
-        if -cmat_diff >= 65.0 and opp_brass_cnt >= 2:
-            score -= 18.0 * (opp_brass_cnt - 1)
+        if adv_my > 0.0 and my_brass_cnt >= 2:
+            score += 14.0 * min(2, my_brass_cnt - 1) * adv_my
+        if adv_opp > 0.0 and opp_brass_cnt >= 2:
+            score -= 14.0 * min(2, opp_brass_cnt - 1) * adv_opp
 
     # 3. 明子位置与阵型结构特征
 
@@ -1219,15 +1221,28 @@ def evaluate_expert(state: GameState, seat: int, w: Optional[EvalWeights] = None
 
         score += _eval_late_heavy_push(revealed_mine, revealed_opp, opp) - _eval_late_heavy_push(revealed_opp, revealed_mine, my)
 
-    # 6.1 残局工兵期权与和棋死锁折现 (2026-09-06 实证：65.4% 和棋局工兵残缺<=2颗)
-    # 当全盘工兵残缺，且双方军旗均处于地雷保护下时，进攻期权消失，估值向和棋(0.0)折现收敛
-    total_gong = my_counts.get((my, Rank.GONG), 0) + opp_counts.get((opp, Rank.GONG), 0)
-    if total_gong <= 2 and state.ply > 60:
-        my_mines = sum(1 for d in state.board.values() if d.revealed and d.color == my and d.rank == Rank.LEI)
-        opp_mines = sum(1 for d in state.board.values() if d.revealed and d.color == opp and d.rank == Rank.LEI)
-        if my_mines > 0 and opp_mines > 0:
-            damping = 0.75 if total_gong <= 1 else 0.85
-            score *= damping
+    # 6.1 残局进攻方工兵期权与和棋死锁折现（仅按领先方工兵 vs 落后方明雷单边对称折现：
+    # - 领先方工兵全灭 (lead_gong==0)：乘 0.75 强折现；
+    # - 领先方仅剩 1 枚暗工兵且盘面零明工兵 (lead_gong==1, lead_rev_gong==0)：扣 min(|score|*0.16, 48.0)，杜绝优势方兑掉唯一活工兵；
+    # - 领先方仍握有 1 枚明工兵 (lead_gong==1, lead_rev_gong>=1)：仅轻扣 min(|score|*0.06, 15.0)，杜绝败势方弃营送师换 2 选 1 工兵）
+    if state.ply > 60 and score != 0.0:
+        lead_gong = my_counts.get((my, Rank.GONG), 0) if score > 0.0 else opp_counts.get((opp, Rank.GONG), 0)
+        if lead_gong <= 1:
+            trail_clr = opp if score > 0.0 else my
+            trail_mines = sum(
+                1 for d in state.board.values()
+                if d.revealed and d.color == trail_clr and d.rank == Rank.LEI
+            )
+            if trail_mines > 0:
+                if lead_gong == 0:
+                    score *= 0.75
+                else:
+                    lead_rev_gong = my_rev_gong_cnt if score > 0.0 else opp_rev_gong_cnt
+                    if lead_rev_gong == 0:
+                        damp = min(abs(score) * 0.16, 48.0)
+                    else:
+                        damp = min(abs(score) * 0.06, 15.0)
+                    score = (score - damp) if score > 0.0 else (score + damp)
 
     # 6.2 无吃子限步时钟连续平滑衰减（起点 C1 连续为 1.0，杜绝 34->35 断崖诱导送子自杀）
     limit_quiet = getattr(state.cfg, "no_capture_draw_plies", 70)
