@@ -1,10 +1,26 @@
 #include "rules.h"
 #include "constants.h"
 #include <queue>
-#include <set>
 #include <algorithm>
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
 
 namespace junqi {
+
+namespace {
+
+inline int ctz64_rules(uint64_t x) {
+#if defined(_MSC_VER)
+    unsigned long idx = 0;
+    _BitScanForward64(&idx, x);
+    return static_cast<int>(idx);
+#else
+    return __builtin_ctzll(x);
+#endif
+}
+
+} // namespace
 
 // 全局公路和铁路邻接表单例
 static std::array<CellNeighbors, NUM_CELLS> s_road_neighbors;
@@ -167,59 +183,70 @@ void generate_engineer_flights(
 ) {
     init_tables_if_needed();
 
-    // 状态队列：(pos, dir)
-    // 0: N, 1: S, 2: E, 3: W
+    if (!can_fly_over_pieces) {
+        // 零堆分配 64 位位图洪泛（与四向 (pos,dir) BFS 数学完全等价，消除 std::deque 堆分配）
+        uint64_t visited = (uint64_t{1} << start);
+        uint64_t dst_mask = 0ULL;
+        uint8_t q[NUM_CELLS];
+        int head = 0, tail = 0;
+        q[tail++] = start;
+        while (head < tail) {
+            uint8_t u = q[head++];
+            const auto& rn = s_rail_neighbors[u];
+            for (int i = 0; i < rn.count; ++i) {
+                uint8_t v = rn.neighbors[i];
+                uint64_t bit = uint64_t{1} << v;
+                if (visited & bit) continue;
+                visited |= bit;
+                const Piece& target = board.cells[v];
+                if (target.is_empty()) {
+                    dst_mask |= bit;
+                    q[tail++] = v;
+                } else if (board.is_attackable(attacker_rank, target, v, flag_ok)) {
+                    dst_mask |= bit;
+                }
+            }
+        }
+        while (dst_mask) {
+            int sq = ctz64_rules(dst_mask);
+            dst_mask &= (dst_mask - 1ULL);
+            out_actions.push_back(Action::make_move(start, static_cast<uint8_t>(sq)));
+        }
+        return;
+    }
+
+    // 状态队列：(pos, dir) 兼容 can_fly_over_pieces == true
     struct QueueNode {
         uint8_t pos;
         int dir;
     };
-
     std::queue<QueueNode> q;
-    // 记录是否访问过 (pos * 4 + dir)
     std::array<bool, NUM_CELLS * 4> seen{};
-
-    for (int d = 0; d < 4; ++d) {
-        q.push({start, d});
-    }
-
+    for (int d = 0; d < 4; ++d) q.push({start, d});
     while (!q.empty()) {
         QueueNode node = q.front();
         q.pop();
-
         int state_id = node.pos * 4 + node.dir;
         if (seen[state_id]) continue;
         seen[state_id] = true;
-
         int cr = node.pos / COLS;
         int cc = node.pos % COLS;
         int nr = cr + DIRS_R[node.dir];
         int nc = cc + DIRS_C[node.dir];
-
         if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS) continue;
         uint8_t n_idx = pos_to_idx(nr, nc);
-
         if (!is_rail_idx(n_idx) || is_cross_blocked(node.pos, n_idx)) continue;
-
         const Piece& target = board.cells[n_idx];
         if (!target.is_empty()) {
             if (board.is_attackable(attacker_rank, target, n_idx, flag_ok)) {
                 out_actions.push_back(Action::make_move(start, n_idx));
             }
-            if (!can_fly_over_pieces) {
-                continue; // 阻挡不可穿透
-            }
         } else {
             out_actions.push_back(Action::make_move(start, n_idx));
         }
-
-        // 继续同向移动
         q.push({n_idx, node.dir});
-
-        // 尝试转弯 (拐入其他方向)
         for (int nd = 0; nd < 4; ++nd) {
-            if (nd != node.dir) {
-                q.push({n_idx, nd});
-            }
+            if (nd != node.dir) q.push({n_idx, nd});
         }
     }
 }
@@ -229,27 +256,29 @@ std::vector<Action> generate_all_legal_actions(const JunqiBoard& board) {
     std::vector<Action> acts;
     acts.reserve(64);
 
-    Color my = board.my_color();
-    auto hidden = board.hidden_positions();
-
-    // 1. 翻暗棋动作永远可选
-    for (uint8_t pos : hidden) {
-        acts.push_back(Action::make_flip(pos));
+    // 1. 翻暗棋动作永远可选（直接按 0..59 升序生成，零临时向量分配）
+    for (uint8_t pos = 0; pos < NUM_CELLS; ++pos) {
+        if (!board.cells[pos].is_empty() && !board.cells[pos].revealed) {
+            acts.push_back(Action::make_flip(pos));
+        }
     }
 
-    // 首翻前双方颜色未定，无明子可走
+    Color my = board.my_color();
     if (my == Color::NONE) {
         return acts;
     }
 
     bool flag_ok = board.flag_attackable();
+    const bool fly_over = board.cfg.engineer_can_fly_over_pieces;
 
-    // 2. 遍历己方明子生成移动
+    // 2. 按 pos=0..59 升序遍历己方明子，单 64 位掩码合并去重公路+铁路落点（天然按 (kind,frm,to) 有序，免 std::sort/unique）
     for (uint8_t pos = 0; pos < NUM_CELLS; ++pos) {
         const Piece& pc = board.cells[pos];
         if (pc.is_empty() || !pc.revealed || pc.color != my) continue;
         if (pc.rank == Rank::LEI || pc.rank == Rank::QI) continue;
         if (board.cfg.hq_locks_pieces && is_hq_idx(pos)) continue;
+
+        uint64_t dst_mask = 0ULL;
 
         // 公路一步（含行营斜道）
         const auto& nb = s_road_neighbors[pos];
@@ -257,23 +286,71 @@ std::vector<Action> generate_all_legal_actions(const JunqiBoard& board) {
             uint8_t np = nb.neighbors[i];
             const Piece& target = board.cells[np];
             if (target.is_empty() || board.is_attackable(pc.rank, target, np, flag_ok)) {
-                acts.push_back(Action::make_move(pos, np));
+                dst_mask |= (uint64_t{1} << np);
             }
         }
 
         // 铁路移动
         if (is_rail_idx(pos)) {
-            if (pc.rank == Rank::GONG && board.cfg.engineer_rail_turns) {
-                generate_engineer_flights(board, pos, pc.rank, flag_ok, board.cfg.engineer_can_fly_over_pieces, acts);
+            if (pc.rank == Rank::GONG && board.cfg.engineer_rail_turns && !fly_over) {
+                uint64_t visited = (uint64_t{1} << pos);
+                uint8_t q[NUM_CELLS];
+                int head = 0, tail = 0;
+                q[tail++] = pos;
+                while (head < tail) {
+                    uint8_t u = q[head++];
+                    const auto& rn = s_rail_neighbors[u];
+                    for (int i = 0; i < rn.count; ++i) {
+                        uint8_t v = rn.neighbors[i];
+                        uint64_t bit = uint64_t{1} << v;
+                        if (visited & bit) continue;
+                        visited |= bit;
+                        const Piece& target = board.cells[v];
+                        if (target.is_empty()) {
+                            dst_mask |= bit;
+                            q[tail++] = v;
+                        } else if (board.is_attackable(pc.rank, target, v, flag_ok)) {
+                            dst_mask |= bit;
+                        }
+                    }
+                }
+            } else if (pc.rank == Rank::GONG && board.cfg.engineer_rail_turns) {
+                std::vector<Action> tmp;
+                generate_engineer_flights(board, pos, pc.rank, flag_ok, true, tmp);
+                for (const auto& a : tmp) dst_mask |= (uint64_t{1} << a.to);
             } else {
-                generate_rail_slides(board, pos, pc.rank, flag_ok, acts);
+                int start_r = pos / COLS;
+                int start_c = pos % COLS;
+                for (int d = 0; d < 4; ++d) {
+                    int dr = DIRS_R[d], dc = DIRS_C[d];
+                    int cr = start_r, cc = start_c;
+                    while (true) {
+                        int nr = cr + dr, nc = cc + dc;
+                        if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS) break;
+                        uint8_t n_idx = pos_to_idx(nr, nc);
+                        uint8_t cur_idx = pos_to_idx(cr, cc);
+                        if (!is_rail_idx(n_idx) || is_cross_blocked(cur_idx, n_idx)) break;
+                        const Piece& target = board.cells[n_idx];
+                        if (!target.is_empty()) {
+                            if (board.is_attackable(pc.rank, target, n_idx, flag_ok)) {
+                                dst_mask |= (uint64_t{1} << n_idx);
+                            }
+                            break;
+                        }
+                        dst_mask |= (uint64_t{1} << n_idx);
+                        cr = nr;
+                        cc = nc;
+                    }
+                }
             }
         }
-    }
 
-    // 去除重复生成的动作（例如同一移动由公路与铁路同时生成）
-    std::sort(acts.begin(), acts.end());
-    acts.erase(std::unique(acts.begin(), acts.end()), acts.end());
+        while (dst_mask) {
+            int sq = ctz64_rules(dst_mask);
+            dst_mask &= (dst_mask - 1ULL);
+            acts.push_back(Action::make_move(pos, static_cast<uint8_t>(sq)));
+        }
+    }
 
     return acts;
 }

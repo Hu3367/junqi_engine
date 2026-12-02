@@ -317,6 +317,11 @@ class HybridDecisionEngine:
         if hidden_set and (not active_tracker.beliefs or active_tracker.hidden_positions != hidden_set):
             active_tracker.reset(state)
 
+        self.engine.stopped = False
+        _cs_pre = self.engine._cpp_search_engine() if self.engine.use_cpp_search else None
+        if _cs_pre is not None:
+            _cs_pre.stopped = False
+
         policy_probs, (mean_win, mean_draw, mean_loss, scalar_val) = self._infer_public(
             state, acts, history_counts=history_counts
         )
@@ -325,6 +330,7 @@ class HybridDecisionEngine:
         scored_actions = self._price_actions(
             state, policy_probs, history_counts=history_counts, avoid=avoid,
             exact_scores=True, root_scalar_val=(0.0 if is_struct_draw else scalar_val),
+            _stop_reset_done=True,
         )
         best_act = scored_actions[0][0] if scored_actions else acts[0]
         if is_struct_draw:
@@ -375,10 +381,15 @@ class HybridDecisionEngine:
 
         # topn == 1 实战/门控快路径：直接启用根节点 PVS 零窗口 + Star1 界剪枝（保持最优着法数学等价）
         if topn <= 1:
+            self.engine.stopped = False
+            _cs_pre = self.engine._cpp_search_engine() if self.engine.use_cpp_search else None
+            if _cs_pre is not None:
+                _cs_pre.stopped = False
             policy_probs, (_, _, _, scalar_val) = self._infer_public(state, acts, history_counts=history_counts)
             scored = self._price_actions(
                 state, policy_probs, history_counts=history_counts,
                 avoid=avoid, exact_scores=False, root_scalar_val=scalar_val,
+                _stop_reset_done=True,
             )
             return scored[:1] if scored else [(acts[0], 0.0)]
 
@@ -809,7 +820,8 @@ class HybridDecisionEngine:
                        history_counts: Optional[dict] = None,
                        avoid: Optional[Set] = None,
                        exact_scores: bool = True,
-                       root_scalar_val: float = 0.0) -> List[Tuple[Action, float]]:
+                       root_scalar_val: float = 0.0,
+                       _stop_reset_done: bool = False) -> List[Tuple[Action, float]]:
         """P4 强混合动作定价：全明子走法覆盖 + PVS/Star1 根界剪枝 + 同类分组先验融合。
 
         规则层硬判定（不经评分）：
@@ -920,7 +932,7 @@ class HybridDecisionEngine:
                 urgency_map[a] = urg
                 rep_cache[a] = (rep_pen, hit)
             else:
-                urgency_map[a] = 0.0
+                urgency_map[a] = compute_root_urgency_adjustment(state, a)
                 rep_cache[a] = (0.0, False)
 
         from .mcts import compute_effective_contempt, compute_wdl_dynamic_contempt
@@ -948,13 +960,17 @@ class HybridDecisionEngine:
         raw_cliff_map = dict(self._last_macro_cliff) if (is_macro_net and not is_struct_draw_root) else {}
 
         cs = self.engine._cpp_search_engine() if self.engine.use_cpp_search else None
-        self.engine.stopped = False
+        if not _stop_reset_done:
+            self.engine.stopped = False
+            if cs is not None:
+                cs.stopped = False
+        if self.engine.stopped or (cs is not None and cs.stopped):
+            return [(a, 0.0) for a in ordered_cands]
         root_path = {root_zkey}
         root_blob: Optional[bytes] = None
         child_blob_cache: Dict[Action, bytes] = {}
         if cs is not None:
             cs.reset_stats()
-            cs.stopped = False
             if hasattr(cs, "use_lmr"):
                 eff_lmr = (self.time_limit_ms > 0) if self.engine.use_lmr is None else bool(self.engine.use_lmr)
                 cs.use_lmr = eff_lmr
@@ -988,10 +1004,13 @@ class HybridDecisionEngine:
                 tac_ratio = 0.92
             elif self.time_limit_ms < 320:
                 tac_ratio = 0.68
+            elif self.time_limit_ms >= 1000:
+                # 1s+ 标准/深算/大师档：给 C++ 深搜分配 72%~76%（仍留足 ~500ms / 500+ GPU MCTS sims）冲击 d=5~6
+                tac_ratio = 0.76 if has_high_cap else 0.72
             elif has_high_cap:
                 tac_ratio = 0.72 if is_macro_net else 0.76
             else:
-                tac_ratio = 0.62 if is_macro_net else 0.65
+                tac_ratio = 0.66 if is_macro_net else 0.65
             tac_ms = int(self.time_limit_ms * tac_ratio) if use_dual_stage_budget else self.time_limit_ms
             self.engine.deadline = time.perf_counter() + tac_ms / 1000.0
             if cs is not None:
@@ -1087,10 +1106,11 @@ class HybridDecisionEngine:
         exact_mask: Dict[Action, bool] = {}
         self.last_completed_depth = 0
         prev_layer_sec = 0.0
+        min_ids_d = min(base_d, 3) if self.time_limit_ms > 0 else base_d
         try:
             for d in range(start_d, max_d + 1):
                 d_pri_scale = _depth_prior_scale(d)
-                if self.time_limit_ms > 0 and d > base_d and math.isfinite(self.engine.deadline):
+                if self.time_limit_ms > 0 and d > min_ids_d and math.isfinite(self.engine.deadline):
                     # 若前一层已完成搜索且锁定了精确必杀解 (>= WIN_SCORE*0.5)，立即瞬回免除深算/大师档无效空转等待
                     if val_map and any(
                         exact_mask.get(act_k, False) and v_prev >= WIN_SCORE * 0.5
@@ -1100,7 +1120,7 @@ class HybridDecisionEngine:
                     rem_tac_sec = self.engine.deadline - time.perf_counter()
                     if rem_tac_sec <= 0.015:
                         break
-                    extrap_mult = 1.15 if rem_hidden > 0 else 1.50
+                    extrap_mult = 1.05 if rem_hidden > 0 else 1.40
                     if prev_layer_sec > 0.0 and rem_tac_sec < prev_layer_sec * extrap_mult:
                         break
                 layer_t0 = time.perf_counter()

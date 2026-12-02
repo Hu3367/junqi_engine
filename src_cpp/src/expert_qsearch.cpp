@@ -8,10 +8,23 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
 
 namespace junqi {
 
 namespace {
+
+inline int ctz64_qs(uint64_t x) {
+#if defined(_MSC_VER)
+    unsigned long idx = 0;
+    _BitScanForward64(&idx, x);
+    return static_cast<int>(idx);
+#else
+    return __builtin_ctzll(x);
+#endif
+}
 
 inline double piece_val(const ExpertWeights& w, Rank r) {
     unsigned i = static_cast<unsigned>(r);
@@ -506,74 +519,157 @@ double ExpertQSearch::_qsearch(JunqiBoard& b, double alpha, double beta, int dep
     if (!tb_endgame_zone && !mate_alpha && stand_pat + big_delta < alpha) return alpha;
 
     Color my = b.my_color();
-    std::vector<Action> acts = b.legal_actions();
-    std::vector<Action> tactical;
-    tactical.reserve(16);
+    if (my == Color::NONE) return stand_pat;
+
+    const bool flag_ok = b.flag_attackable();
+    const bool fly_over = b.cfg.engineer_can_fly_over_pieces;
     const bool allow_retreat = (qply <= 1);
-    for (const Action& a : acts) {
-        if (a.kind != ActionKind::MOVE) continue;
-        const Piece& t = b.cells[a.to];
-        if (!t.is_empty() && t.revealed && t.color != my) {
-            tactical.push_back(a);
-        } else if (allow_retreat && is_camp_idx(a.to) && !is_camp_idx(a.frm)) {
-            // P1.C 增强：仅在 QSearch 前两层（qply <= 1）允许受直接致命威胁的高危大子或刚交火中小子退入空行营避险，
-            // 兼顾消除吃子反抓与地平线盲区，同时彻底根除深层静步避险组合爆炸。
-            const Piece& m = b.cells[a.frm];
-            if (!m.is_empty() && m.revealed && m.rank != Rank::LEI && m.rank != Rank::QI
-                && (rank_value(m.rank) >= rank_value(Rank::SHI) || m.rank == Rank::ZHA || b.quiet <= 1)) {
-                bool threatened = false;
-                const CellNeighbors& nb = get_road_neighbors()[a.frm];
-                for (int i = 0; i < nb.count; ++i) {
-                    const Piece& e = b.cells[nb.neighbors[i]];
-                    if (!e.is_empty() && e.revealed && e.color != my && e.rank != Rank::QI && e.rank != Rank::LEI) {
-                        BattleResult res = resolve_battle(e.rank, m.rank);
-                        if (res == BattleResult::ATTACKER_WINS || res == BattleResult::BOTH_DIE) {
-                            threatened = true;
+    const auto& road_tbl = get_road_neighbors();
+    const auto& rail_tbl = get_rail_neighbors();
+    static const int drs[4] = {-1, 1, 0, 0};
+    static const int dcs[4] = {0, 0, 1, -1};
+
+    struct ScoredTac {
+        Action a;
+        double sc;
+    };
+    ScoredTac tactical_buf[96];
+    int n_tac = 0;
+
+    // 零堆分配直接生成 QSearch 战术着法（吃子 + qply<=1 受直瞄退空营），严格按 (frm, to) 升序与 legal_actions 逐位等价
+    for (uint8_t pos = 0; pos < NUM_CELLS; ++pos) {
+        const Piece& pc = b.cells[pos];
+        if (pc.is_empty() || !pc.revealed || pc.color != my) continue;
+        if (pc.rank == Rank::LEI || pc.rank == Rank::QI) continue;
+        if (b.cfg.hq_locks_pieces && is_hq_idx(pos)) continue;
+
+        uint64_t dst_mask = 0ULL;
+        uint64_t empty_camp_mask = 0ULL;
+
+        const CellNeighbors& nb = road_tbl[pos];
+        for (int i = 0; i < nb.count; ++i) {
+            uint8_t np = nb.neighbors[i];
+            const Piece& t = b.cells[np];
+            if (!t.is_empty()) {
+                if (t.revealed && t.color != my && b.is_attackable(pc.rank, t, np, flag_ok)) {
+                    dst_mask |= (uint64_t{1} << np);
+                }
+            } else if (allow_retreat && is_camp_idx(np) && !is_camp_idx(pos)) {
+                empty_camp_mask |= (uint64_t{1} << np);
+            }
+        }
+
+        if (empty_camp_mask != 0ULL &&
+            (rank_value(pc.rank) >= rank_value(Rank::SHI) || pc.rank == Rank::ZHA || b.quiet <= 1)) {
+            bool threatened = false;
+            for (int i = 0; i < nb.count; ++i) {
+                const Piece& e = b.cells[nb.neighbors[i]];
+                if (!e.is_empty() && e.revealed && e.color != my && e.rank != Rank::QI && e.rank != Rank::LEI) {
+                    BattleResult res = resolve_battle(e.rank, pc.rank);
+                    if (res == BattleResult::ATTACKER_WINS || res == BattleResult::BOTH_DIE) {
+                        threatened = true;
+                        break;
+                    }
+                }
+            }
+            if (!threatened && is_rail_idx(pos)) {
+                int r0 = pos / COLS, c0 = pos % COLS;
+                for (int d = 0; d < 4 && !threatened; ++d) {
+                    int cr = r0, cc = c0;
+                    while (true) {
+                        int nr = cr + drs[d], nc = cc + dcs[d];
+                        if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS) break;
+                        uint8_t nxt = pos_to_idx(nr, nc);
+                        if (!is_rail_idx(nxt) || is_cross_blocked(pos_to_idx(cr, cc), nxt)) break;
+                        const Piece& e = b.cells[nxt];
+                        if (!e.is_empty()) {
+                            if (e.revealed && e.color != my && e.rank != Rank::QI && e.rank != Rank::LEI) {
+                                BattleResult res = resolve_battle(e.rank, pc.rank);
+                                if (res == BattleResult::ATTACKER_WINS || res == BattleResult::BOTH_DIE) {
+                                    threatened = true;
+                                }
+                            }
                             break;
                         }
+                        cr = nr;
+                        cc = nc;
                     }
                 }
-                if (!threatened && is_rail_idx(a.frm)) {
-                    static const int drs[4] = {-1, 1, 0, 0};
-                    static const int dcs[4] = {0, 0, 1, -1};
-                    int r0 = a.frm / COLS, c0 = a.frm % COLS;
-                    for (int d = 0; d < 4 && !threatened; ++d) {
-                        int cr = r0, cc = c0;
-                        while (true) {
-                            int nr = cr + drs[d], nc = cc + dcs[d];
-                            if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS) break;
-                            uint8_t nxt = pos_to_idx(nr, nc);
-                            if (!is_rail_idx(nxt) || is_cross_blocked(pos_to_idx(cr, cc), nxt)) break;
-                            const Piece& e = b.cells[nxt];
-                            if (!e.is_empty()) {
-                                if (e.revealed && e.color != my && e.rank != Rank::QI && e.rank != Rank::LEI) {
-                                    BattleResult res = resolve_battle(e.rank, m.rank);
-                                    if (res == BattleResult::ATTACKER_WINS || res == BattleResult::BOTH_DIE) {
-                                        threatened = true;
-                                    }
-                                }
-                                break;
-                            }
-                            cr = nr;
-                            cc = nc;
+            }
+            if (threatened) {
+                dst_mask |= empty_camp_mask;
+            }
+        }
+
+        if (is_rail_idx(pos)) {
+            if (pc.rank == Rank::GONG && b.cfg.engineer_rail_turns && !fly_over) {
+                uint64_t visited = (uint64_t{1} << pos);
+                uint8_t q[NUM_CELLS];
+                int head = 0, tail = 0;
+                q[tail++] = pos;
+                while (head < tail) {
+                    uint8_t u = q[head++];
+                    const CellNeighbors& rn = rail_tbl[u];
+                    for (int i = 0; i < rn.count; ++i) {
+                        uint8_t v = rn.neighbors[i];
+                        uint64_t bit = uint64_t{1} << v;
+                        if (visited & bit) continue;
+                        visited |= bit;
+                        const Piece& t = b.cells[v];
+                        if (t.is_empty()) {
+                            q[tail++] = v;
+                        } else if (t.revealed && t.color != my && b.is_attackable(pc.rank, t, v, flag_ok)) {
+                            dst_mask |= bit;
                         }
                     }
                 }
-                if (threatened) {
-                    tactical.push_back(a);
+            } else if (pc.rank == Rank::GONG && b.cfg.engineer_rail_turns) {
+                std::vector<Action> tmp;
+                generate_engineer_flights(b, pos, pc.rank, flag_ok, true, tmp);
+                for (const auto& a : tmp) {
+                    const Piece& t = b.cells[a.to];
+                    if (!t.is_empty() && t.revealed && t.color != my) dst_mask |= (uint64_t{1} << a.to);
+                }
+            } else {
+                int r0 = pos / COLS, c0 = pos % COLS;
+                for (int d = 0; d < 4; ++d) {
+                    int cr = r0, cc = c0;
+                    while (true) {
+                        int nr = cr + drs[d], nc = cc + dcs[d];
+                        if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS) break;
+                        uint8_t nxt = pos_to_idx(nr, nc);
+                        if (!is_rail_idx(nxt) || is_cross_blocked(pos_to_idx(cr, cc), nxt)) break;
+                        const Piece& t = b.cells[nxt];
+                        if (!t.is_empty()) {
+                            if (t.revealed && t.color != my && b.is_attackable(pc.rank, t, nxt, flag_ok)) {
+                                dst_mask |= (uint64_t{1} << nxt);
+                            }
+                            break;
+                        }
+                        cr = nr;
+                        cc = nc;
+                    }
                 }
             }
         }
-    }
-    if (tactical.empty()) return stand_pat;
 
-    // Python 用 sorted(..., reverse=True)：稳定排序，并列保持生成序。
-    std::stable_sort(tactical.begin(), tactical.end(),
-                     [&](const Action& x, const Action& y) {
-                         return _score_action(b, x) > _score_action(b, y);
+        while (dst_mask && n_tac < 96) {
+            int sq = ctz64_qs(dst_mask);
+            dst_mask &= (dst_mask - 1ULL);
+            Action a = Action::make_move(pos, static_cast<uint8_t>(sq));
+            tactical_buf[n_tac++] = ScoredTac{a, _score_action(b, a)};
+        }
+    }
+    if (n_tac == 0) return stand_pat;
+
+    // 预打分 + 稳定排序（与 Python sorted(..., reverse=True) 逐位等价）
+    std::stable_sort(tactical_buf, tactical_buf + n_tac,
+                     [](const ScoredTac& x, const ScoredTac& y) {
+                         return x.sc > y.sc;
                      });
 
-    for (const Action& a : tactical) {
+    for (int ti = 0; ti < n_tac; ++ti) {
+        const Action& a = tactical_buf[ti].a;
         const Piece& t = b.cells[a.to];
         if (!tb_endgame_zone && !t.is_empty() && t.rank != Rank::QI) {
             double victim_val = piece_val(w, t.rank);

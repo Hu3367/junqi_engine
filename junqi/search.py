@@ -245,6 +245,42 @@ def compute_root_urgency_adjustment(state: GameState, act: Action) -> float:
       3. 一步无保护白送拦截 (-9.0 ~ -16.0)：严禁非弃杀静步主动踏入敌明子一步白吃火力网或炸弹白耗先手换位挨吃；
       4. 守营纪律与尾盘出击解禁：中前期守营弱子禁无故弃营 (-18.5)，少暗子尾盘（hidden < 8）全面放开重兵出营破阵。
     """
+    if act.kind == "flip":
+        # 5. 无援空营漏口翻棋微惩 (-1.5)：己方已有明战力且尚存 >=2 暗格时，盲翻既无己方驻营又无周边友军策应的
+        #    空营紧邻暗格（一旦翻出敌子即白送敌方无阻空行营据点），以轻量根纪律打破偶层/NNUE 极微残差打平。
+        my = state.my_color()
+        if my is None:
+            return 0.0
+        pos = act.frm
+        has_friendly_camp = False
+        empty_adj_camps = 0
+        friendly_guards = 0
+        friendly_around_empty_camp = False
+        board_get = state.board.get
+        for np_ in NEIGHBORS[pos]:
+            nb = board_get(np_)
+            if is_camp(np_):
+                if nb is not None and nb.revealed and nb.color == my:
+                    has_friendly_camp = True
+                elif nb is None:
+                    empty_adj_camps += 1
+                    for enp in NEIGHBORS[np_]:
+                        ep = board_get(enp)
+                        if ep is not None and ep.revealed and ep.color == my and ep.rank not in (Rank.LEI, Rank.QI):
+                            friendly_around_empty_camp = True
+            if nb is not None and nb.revealed and nb.color == my and nb.rank not in (Rank.LEI, Rank.QI):
+                friendly_guards += 1
+        if not has_friendly_camp and empty_adj_camps > 0 and friendly_guards == 0 and not friendly_around_empty_camp:
+            has_my_combat = False
+            hid_cnt = 0
+            for p_ in state.board.values():
+                if not p_.revealed:
+                    hid_cnt += 1
+                elif p_.color == my and p_.rank not in (Rank.LEI, Rank.QI):
+                    has_my_combat = True
+            if has_my_combat and hid_cnt >= 2:
+                return -1.5
+        return 0.0
     if act.kind != "move" or act.to is None:
         return 0.0
     my = state.my_color()
@@ -427,9 +463,9 @@ def compute_root_urgency_adjustment(state: GameState, act: Action) -> float:
                                 safe_exits += 1
                     is_bait_cap = dst_orig is not None and dst_orig.rank <= Rank.LV
                     if safe_exits == 0:
-                        adj -= 30.0 if is_bait_cap else 18.0
+                        adj -= 48.0 if is_bait_cap else 18.0
                     elif act.to in ((0, 0), (0, 4), (11, 0), (11, 4)) and safe_exits <= 1 and min_rev_nemesis_dist <= 5:
-                        adj -= 30.0 if is_bait_cap else 18.0
+                        adj -= 48.0 if is_bait_cap else 18.0
                     elif act.to[0] in (0, 11) and act.frm[0] not in (0, 11) and safe_exits <= 1 and min_rev_nemesis_dist <= 4:
                         adj -= 15.0
 
@@ -2013,7 +2049,8 @@ class ExpertSearchEngine:
                             score = self._evaluate_chance_flip(
                                 state, a, d, 0, alpha, beta, path_history)
                             path_history.pop()
-                            bounded = False   # 机会节点走 Star1 期望，本身即精确估值
+                            # Star1 界剪枝 fail-low 时返回 alpha（上界），必须置 bounded=True 防止伪战胜静步必杀着法
+                            bounded = math.isfinite(alpha) and (score <= alpha)
                         else:
                             child = nxt_root
                             r_ch = (

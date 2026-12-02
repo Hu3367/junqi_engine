@@ -974,7 +974,7 @@ class GuiApp:
                 if cs is not None:
                     cs.stopped = True
         if th is not None and th.is_alive():
-            th.join(timeout=0.25)
+            th.join(timeout=1.5)
         self._ponder_thread = None
         self._ponder_engine = None
 
@@ -1046,10 +1046,17 @@ class GuiApp:
                                 "candidates": cands_p,
                             }, gen_snap))
                 elif engine_type == "p4_hybrid":
-                    # 即使玩家关闭视觉图层，P4 混合引擎仍静默利用玩家思考时间预热共享 MCTS 子树与置换表
+                    # 即使玩家关闭视觉图层，P4 混合引擎仍静默利用玩家思考时间预热前台 C++ 置换表与共享 MCTS 子树
+                    if fg_eng is not None and not stop_ev.is_set():
+                        spec = DIFFICULTY_PRESETS.get(diff_level, DIFFICULTY_PRESETS[2])
+                        p_ms = min(650, max(250, int(spec.get("time_ms", 1000) * 0.35)))
+                        p_d = min(5, max(3, int(spec.get("max_depth", 5))))
+                        fg_eng.search(st_snap, max_depth=p_d, time_limit_ms=p_ms)
+                    if stop_ev.is_set():
+                        return
                     analyzer = self._get_katago_analyzer()
                     self.compute_katago_analysis(
-                        st_snap, pos_seen=seen_snap, avoid=avoid_snap, fast=False, max_cands=5
+                        st_snap, pos_seen=seen_snap, avoid=avoid_snap, fast=False, max_cands=3
                     )
                     max_slices = {1: 3, 2: 6, 3: 10, 4: 14}.get(diff_level, 6)
                     for _ in range(max_slices):

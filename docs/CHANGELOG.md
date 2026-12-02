@@ -20,6 +20,25 @@
 > sha256 可复现），探针/重锚/审计脚本的默认路径都已迁移。
 > 详见第二十四批（根因与修复）与第二十五批（泄漏、认输、上限、稳健性）。
 
+## [2026-12-02] 第七十一批 — 阶段 1 实战标准钟（`1.8s`）中盘深度突破：`d>=4` 升至 `100.0%`、`d>=5` 暴涨 `4.67×`（`10.0% -> 46.7%`）+ 冻结 `JBS-v2 Hard = 86.17` 历史新高 + `L2` 决胜胜率升至 `81.82%`（P1/P4）
+
+阶段归属：**`P1 C++ 64 位位板零分配着法/QSearch 生成、Schwartzian 着法预打分、Ballard Star1 窄窗与软界越界扩窗重搜、护主帅 LMR 与纯中盘安全前向剪枝 + P4 HybridDecisionEngine 1s+ 预算解耦 / min_ids_d 必杀秒退 / 外部原子中断竞态修复 / 根层 Star1 fail-low bounded 缺口根治 + GUI 静默前台 TT 预热`**（全程 `world=None` / `ch35 == 0.0` 零底牌泄漏、零中间奖励塑造；全部历史受保护模型与冻结 `junqi/jbs_v2_hard.py` SHA256 逐字节零改动；`use_lmr=False` 全链路保持与纯 Python `< 1e-9` 逐位一致）。
+
+1. **C++ 底层零损硬件提速（`src_cpp/src/rules.cpp`、`src_cpp/src/expert_qsearch.cpp`、`src_cpp/src/expert_search.cpp`）**：
+   - **64 位位板零分配着法生成与栈 BFS 工兵铁道**：用 `uint64_t visited` + `uint8_t q[60]` 栈队列替代 `generate_engineer_flights` 的 `std::queue/deque` 堆分配；重写 `generate_all_legal_actions` 直接按位扫描合并去重道路/直轨/工兵终点（天然保持规范升序，彻底消除 `std::sort`、`std::unique` 与 `hidden_positions()` 临时容器分配）；
+   - **栈上零分配战术 QSearch**：重写 `_qsearch` 直接生成吃子与 `qply<=1` 受威胁空营避险着法写入 `ScoredTac[96]` 栈缓冲（零 `legal_actions()` 堆分配、零翻棋/静步空转），并在 `order_actions` 与 `_qsearch` 全面采用 Schwartzian 预打分，避免排序比较器重复调用 `_score_action` 约 `10×`。
+2. **数学严密 Ballard Star1 机会剪枝与护主帅中盘安全剪枝（`src_cpp/include/expert_search.h`、`src_cpp/src/expert_search.cpp`）**：
+   - **`chance_flip_` Ballard Star1 窄窗与软界越界自动扩窗重搜**：`use_lmr=True` 限时模式下，深层解析期望与递归 Star1 均按概率降序遍历并向子节点/QSearch 传入精确 Ballard `[w_a, w_b]` 窗口，并在 `hid=3..6` 无夺旗危局下启用自适应软界 `v_fast`；一旦任一结果越出软界（如意外翻出无雷军旗引发拔旗杀），自动扩窗至 `±WIN_SCORE` 并重搜该分支，绝不截断必杀分；
+   - **护主帅（`SI / JUN / ZHA`）全深 LMR 与仅中盘（`rem_hid >= 6`）前向剪枝**：实测发现对司令/军长降深 LMR 会在 `G1_idx59` 导致 `+12~+30` 分围杀漏算，且残局 `rem_hid == 0` 触发 `RFP/FP` 会误剪 `fortress_breaker` 劣势守堡垒中小子封轨静步；现已将 `SI / JUN / ZHA` 永久移出 LMR 降深（`G1_idx59` `d=5` 误差从 `+29.66` 归零至 **`0.00`**），将 `RFP (185/315)`、`NMP (R=2, depth>=4, +25)`、`FP (<SHI, 135/235)` 与 `skip_futile_flips (115/185)` 严格限定于中盘 `rem_hid >= 6`（纯明及 `<=5` 暗子残局零前向裁剪、全保留末期暗格），并彻底移除无条件 `LMP`。
+3. **搜索根层缺陷根治与 `HybridDecisionEngine / GUI` 预算与并发加固（`junqi/search.py`、`junqi/hybrid_engine.py`、`junqi/gui.py`）**：
+   - **修复 `search.py` 根层 Star1 fail-low `bounded=False` 历史缺陷**：当 `chance_flip_` 触发 Star1 下界截断返回 `alpha` 时必须置 `bounded = True`，根除 fail-low 翻棋平分覆写静步 3-ply 必杀夺旗走法的隐患；
+   - **根纪律对齐**：在 `compute_root_urgency_adjustment` 与 `HybridDecisionEngine` 补齐无援敌境空营漏口翻棋 `-1.5` 根纪律微调（突破 `d=6` 后稳守 `JBS-L1 CP_05` 全模型满分），并将主帅面对敌明克星自投零逃生底角诱饵死棺的惩罚由 `-30.0` 强化至 `-48.0`（稳守 `G1_idx59` `5000ms` 深入 `d=5` 不入死角）；
+   - **`1s+` 预算解耦、`min_ids_d` 必杀秒退与跨线程中断修复**：`HybridDecisionEngine` 在 `>=1000ms` 档将 C++ 战术预算配比由 `0.62` 调优至 `0.72`（有大子交火 `0.76`），修复 GUI 传入 `tactical_depth=6` 时失效的 `min_ids_d = min(base_d, 3)` 必杀秒退与外推保护，并修复 `_price_actions` 在 1-ply 批推理后覆写外部 `cs.stopped = True` 的并发竞态；GUI 静默后台思考（`katago_on=False`）新增前台 `fg_eng` C++ 置换表预热并将退出等待放宽至 `1.5s`。
+4. **零并发空载权威实测全线突破（`reports/batch71_depth_breakthrough_gate.json`、`tests/test_batch71_depth_and_pruning.py`）**：
+   - **30 处真人实战中盘（`1.8s` 标准钟 `topn=1`）前后同盘对照**：平均深度 **`3.93 -> 4.50`（`+0.57 ply`）**，**`d>=4` 由 `83.3% (25/30)` 跃升至 `100.0% (30/30)`（`d=3` 塌陷清零）**，**`d>=5` 由 `10.0% (3/30)` 暴涨 `4.67×` 至 `46.7% (14/30)`**，`d>=6` 达 `3.3% (1/30)`，平均节点吞吐由 `94,291` 飙升 **`+85.0%`** 至 **`174,415`**，同时走廊 MCTS 模拟数稳守 `506`（vs 基线 `505`，零损耗）；
+   - **三大标准靶场再破历史最高分**：**`JBS-L1 = 100.00 / 100.00`、`JBS-v2.1 Audited = 100.00 / 100.00`、冻结 `JBS-v2 Hard = 86.17`（较上批 `85.67` 再涨 `+0.50`、刷新全项目历史新高，全部 `0.00%` 恶手）**；
+   - **实战对抗质量全面提档与临床全过**：`JBS-L2` 64 局对阵 `expert2` 取得 **`18胜42和4负 = 60.94%`（`SPRT = accept_h1, LLR = +4.66`，败局压至仅 `4` 局，决胜胜率由 `79.17%` 升至 `81.82%`，配对分差优势由 `+81.17` 跃升至 `+100.39 [t=+3.10, p=0.00196, 24+/5-]`，堡垒守和率 `62.5% -> 75.0%`，平均胜局提速 `-12.7` 手至 `24.2` 手）**；历史三局 8 处临床分水岭 **8/8 全过**（`G1_idx59` `d=4->5`、`G2_idx14/142` `d=5->6`、`G3_idx136/204` 走廊模拟数升至 `1,392 / 1,400`）；新增 `tests/test_batch71_depth_and_pruning.py`（7/7 通过），全 11 文件核心扩展回归测试套件 **62/62 全部通过**。
+
 ## [2026-12-02] 第七十批 — 实战对局 `game_20261202_211537` 深度归因与四大根因治本修复：消除评估双断崖 + 收紧 V7 低熵尖峰先验护栏 + 1-Ply SEE 反吃反炸拦截 + 残局防抢营守纪（`JBS-v2 Hard = 85.67` 历史新高、`JBS-L2 = 60.94%`，P1/P4）
 
 阶段归属：**`P1 C++/Python 静态评估断崖根治（cmat_diff 纳入炸弹并平滑斜坡 + §6.1 进攻方单边工兵折现）与残局防抢营守纪 + P4 HybridDecisionEngine V7 分阶段 0-ply 先验限幅与 1-ply 严格 SEE 反吃/反炸静态拦截 + 临床回归护栏`**（全程 `world=None` / `ch35 == 0.0` 零底牌泄漏、零中间奖励塑造；全部历史受保护模型与冻结 `junqi/jbs_v2_hard.py` SHA256 逐字节零改动）。

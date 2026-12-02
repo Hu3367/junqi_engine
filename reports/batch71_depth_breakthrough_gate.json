@@ -1,0 +1,335 @@
+{
+  "candidate": "models/v7_4_soup_74ch_wdl_rl.pt",
+  "elapsed_sec": 558.97,
+  "jbs_l1": 100.0,
+  "jbs_l1_blunder": 0.0,
+  "jbs_v2_1_audited": 100.0,
+  "jbs_v2_1_blunder": 0.0,
+  "jbs_v2_hard_frozen": 86.17,
+  "jbs_v2_hard_blunder": 0.0,
+  "jbs_l2_64g_vs_expert2": {
+    "agent_a": "p4_hybrid(v7_4_soup_74ch_wdl_rl.pt,350ms)",
+    "agent_b": "expert2",
+    "spec_a": "p4_hybrid",
+    "spec_b": "expert2",
+    "total_games": 64,
+    "boards_per_track": 8,
+    "elapsed_sec": 486.44,
+    "wins_a": 18,
+    "draws": 42,
+    "losses_a": 4,
+    "score_rate_a": 0.6094,
+    "decisive_win_rate_a": 0.8182,
+    "elo_diff_a": 77.2,
+    "wilson_95_ci": [
+      0.4869,
+      0.7194
+    ],
+    "paired_z": {
+      "n": 32,
+      "mean": 1.21875,
+      "sd": 0.3345073411605829,
+      "se": 0.05913310232283252,
+      "z": 3.6992816444121535,
+      "p_two_sided": 0.00021621056522824845
+    },
+    "paired_delta": {
+      "n": 32,
+      "mean": 100.39080562920478,
+      "sd": 183.45185386862187,
+      "se": 32.43001247293652,
+      "t": 3.095614154110575,
+      "p_two_sided": 0.0019640575513888816,
+      "pos": 24,
+      "neg": 5,
+      "sign_p": 0.0008302254277448872
+    },
+    "sprt": {
+      "llr": 4.65988548282125,
+      "lower": -2.9444389791664403,
+      "upper": 2.9444389791664403,
+      "decision": "accept_h1",
+      "elo0": 0.0,
+      "elo1": 65.0
+    },
+    "end_reasons": {
+      "flag": 17,
+      "no_capture": 36,
+      "immobilized": 5,
+      "repetition": 5,
+      "micro_ply_cap": 1
+    },
+    "loop_or_limit_draw_rate": 0.6562,
+    "avg_plies": 69.7,
+    "quality_metrics": {
+      "adv_conversion_rate_a": 1.0,
+      "adv_conversion_rate_b": 0.25,
+      "fortress_hold_rate_a": 0.75,
+      "fortress_hold_rate_b": 0.0,
+      "ping_pong_per_100_moves_a": 7.98,
+      "ping_pong_per_100_moves_b": 48.53,
+      "avg_win_plies_a": 24.2,
+      "avg_win_plies_b": 42.0
+    },
+    "tracks": {
+      "half_board_brawl": {
+        "games": 16,
+        "wins_a": 6,
+        "draws": 9,
+        "losses_a": 1,
+        "score_rate_a": 0.6562,
+        "avg_plies": 63.6
+      },
+      "fortress_breaker": {
+        "games": 16,
+        "wins_a": 8,
+        "draws": 6,
+        "losses_a": 2,
+        "score_rate_a": 0.6875,
+        "avg_plies": 62.4
+      },
+      "bomb_commander_duel": {
+        "games": 16,
+        "wins_a": 2,
+        "draws": 13,
+        "losses_a": 1,
+        "score_rate_a": 0.5312,
+        "avg_plies": 77.2
+      },
+      "open_endgame_sprint": {
+        "games": 16,
+        "wins_a": 2,
+        "draws": 14,
+        "losses_a": 0,
+        "score_rate_a": 0.5625,
+        "avg_plies": 75.6
+      }
+    }
+  },
+  "clinical_3games_audit": [
+    {
+      "case_id": "G1_idx59_perpetual_chase_save_jun",
+      "idx": 59,
+      "desc": "移开排长打通2x3并借长捉判负救军长",
+      "orig_played": "(11, 1)->(11, 0)",
+      "v7_top3": [
+        [
+          "flip(5, 2)",
+          -309.59
+        ],
+        [
+          "flip(8, 4)",
+          -313.48
+        ],
+        [
+          "flip(5, 0)",
+          -314.91
+        ]
+      ],
+      "root_wdl": [
+        0.0857,
+        0.6829,
+        0.2314
+      ],
+      "depth": 5,
+      "mcts_sims": 922,
+      "elapsed_s": 2.545
+    },
+    {
+      "case_id": "G1_idx163_no_rail_hang",
+      "idx": 163,
+      "desc": "拒走营长滑入红军长铁道枪口",
+      "orig_played": "(9, 2)->(10, 2)",
+      "v7_top3": [
+        [
+          "(8, 2)->(8, 3)",
+          -570.82
+        ],
+        [
+          "(8, 2)->(8, 1)",
+          -575.79
+        ],
+        [
+          "(8, 2)->(7, 2)",
+          -580.61
+        ]
+      ],
+      "root_wdl": [
+        0.0067,
+        0.2038,
+        0.7895
+      ],
+      "depth": 6,
+      "mcts_sims": 870,
+      "elapsed_s": 2.516
+    },
+    {
+      "case_id": "G2_idx14_opening_flip_tempo",
+      "idx": 14,
+      "desc": "开局弃边角无害排长优先邻营翻棋",
+      "orig_played": "(7, 3)->(7, 4)",
+      "v7_top3": [
+        [
+          "flip(10, 0)",
+          67.25
+        ],
+        [
+          "flip(4, 4)",
+          66.65
+        ],
+        [
+          "flip(6, 3)",
+          62.49
+        ]
+      ],
+      "root_wdl": [
+        0.4238,
+        0.3741,
+        0.2021
+      ],
+      "depth": 6,
+      "mcts_sims": 855,
+      "elapsed_s": 2.533
+    },
+    {
+      "case_id": "G2_idx142_preserve_live_sapper",
+      "idx": 142,
+      "desc": "大优面对3雷铁桶拒兑唯一活工兵",
+      "orig_played": "(8, 0)->(3, 0)",
+      "v7_top3": [
+        [
+          "(7, 1)->(6, 0)",
+          267.72
+        ],
+        [
+          "(8, 0)->(8, 4)",
+          260.97
+        ],
+        [
+          "(8, 0)->(6, 2)",
+          260.9
+        ]
+      ],
+      "root_wdl": [
+        0.6184,
+        0.3554,
+        0.0263
+      ],
+      "depth": 6,
+      "mcts_sims": 1134,
+      "elapsed_s": 2.564
+    },
+    {
+      "case_id": "G3_idx136_inferior_bomb_or_safe",
+      "idx": 136,
+      "desc": "劣势双师守营期炸弹威慑/护旗翻棋",
+      "orig_played": "(9, 2)->(10, 2)",
+      "v7_top3": [
+        [
+          "(8, 2)->(8, 3)",
+          -183.49
+        ],
+        [
+          "flip(11, 2)",
+          -183.96
+        ],
+        [
+          "flip(11, 3)",
+          -186.06
+        ]
+      ],
+      "root_wdl": [
+        0.0069,
+        0.1731,
+        0.82
+      ],
+      "depth": 5,
+      "mcts_sims": 1392,
+      "elapsed_s": 2.543
+    },
+    {
+      "case_id": "G3_idx164_inferior_bomb_activity",
+      "idx": 164,
+      "desc": "劣势双炸对军师梯队寻机拆核求拖和",
+      "orig_played": "flip(0, 4)",
+      "v7_top3": [
+        [
+          "(4, 1)->(3, 0)",
+          -236.75
+        ],
+        [
+          "flip(0, 4)",
+          -249.83
+        ],
+        [
+          "(4, 1)->(4, 0)",
+          -254.8
+        ]
+      ],
+      "root_wdl": [
+        0.0079,
+        0.3855,
+        0.6066
+      ],
+      "depth": 5,
+      "mcts_sims": 528,
+      "elapsed_s": 2.523
+    },
+    {
+      "case_id": "G3_idx180_no_jun_hang",
+      "idx": 180,
+      "desc": "旅长拒送红军长且守营连长不乱弃营",
+      "orig_played": "(0, 1)->(1, 1)",
+      "v7_top3": [
+        [
+          "(4, 1)->(5, 0)",
+          -270.56
+        ],
+        [
+          "(4, 1)->(4, 0)",
+          -274.26
+        ],
+        [
+          "flip(1, 2)",
+          -274.79
+        ]
+      ],
+      "root_wdl": [
+        0.004,
+        0.2994,
+        0.6966
+      ],
+      "depth": 6,
+      "mcts_sims": 554,
+      "elapsed_s": 2.524
+    },
+    {
+      "case_id": "G3_idx204_hold_camp_fortress",
+      "idx": 204,
+      "desc": "尾盘师长安全入营坚守不盲返出营送死",
+      "orig_played": "(9, 3)->(10, 3)",
+      "v7_top3": [
+        [
+          "(9, 2)->(9, 1)",
+          -306.11
+        ],
+        [
+          "(9, 3)->(8, 3)",
+          -308.76
+        ],
+        [
+          "(9, 2)->(10, 2)",
+          -308.8
+        ]
+      ],
+      "root_wdl": [
+        0.006,
+        0.1091,
+        0.8849
+      ],
+      "depth": 5,
+      "mcts_sims": 1400,
+      "elapsed_s": 2.524
+    }
+  ]
+}

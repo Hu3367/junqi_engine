@@ -183,6 +183,7 @@ private:
     std::vector<PathStep> path_{};      // 树内重复局面与单向捉子轨迹（LIFO）
     JunqiBoard root_board_snap_{};
     bool has_root_snap_{false};
+    bool in_null_move_{false};
 
     // 同节点相邻翻棋共享 null_b 基线缓存（纯缓存，零数值偏差）
     bool null_cache_valid_{false};
