@@ -40,6 +40,7 @@ NNUE_OUT_SCALE = 1.0 / 16384.0  # 1 / (256 * 64)
 NNUE_CLIP_ABS = 80.0
 
 NNUE_CANDIDATE_PATHS: Tuple[str, ...] = (
+    "models/nnue_v8_mb.jnnue",
     "models/nnue_v5_mb.jnnue",
     "models/nnue_v4_v5co.jnnue",
     "models/nnue_v2.jnnue",

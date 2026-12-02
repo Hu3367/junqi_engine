@@ -20,6 +20,24 @@
 > sha256 可复现），探针/重锚/审计脚本的默认路径都已迁移。
 > 详见第二十四批（根因与修复）与第二十五批（泄漏、认输、上限、稳健性）。
 
+## [2026-12-03] 第七十二批 — 阶段 2 收官：全新 48 题实战临床基准 `JBS-v3 Clinical` 上线 + 零漂移 Batch 70/71 教师重标定（`mean_d = 3.74`）+ 五分桶 `models/nnue_v8_mb.jnnue` 全维通关正式晋升默认叶评估器（`expert3_nnue40` 冻结 `JBS-v2 Hard = 90.67` 历史新高、`JBS-L2 = 61.72% / +114.71`，P1/P2/P4）
+
+阶段归属：**`P1/P4 全新 48 题实战临床基准 JBS-v3 Clinical（4 大正交轨道 × 12 题、100% 自包含/50 子守恒/纯公共态、嵌入 2 组高区分度真人实盘分水岭）+ P2 零漂移纯手工 Batch 70/71 教师集 datasets/p2_teacher_v8_nnue_62ch（32,000 train + 3,600 val，nnue_weight=0.0，exact_root=False，mean_d 较旧 v6 暴涨 +1.03 ply 至 3.74）+ 五分桶 NNUE v8（models/nnue_v8_mb.jnnue，真正分桶先手去偏 + V7.4_Soup 宏观 WDL 协同蒸馏）空载权威门控全胜与默认叶评估器晋升`**（全程 `world=None` / `ch35 == 0.0` 零底牌泄漏、零中间奖励塑造；严格按官方 `list.cfg` 终局码赋予复盘 Value；`models/best.pt`、`v6_1`、`v7_1~v7_4*`、`nnue_v1/v2/v4_v5co/v5_mb/v6_mb/v7_mb.jnnue` 与冻结 `junqi/jbs_v2_hard.py` SHA256 逐字节零改动）。
+
+1. **全新实战临床与中盘高区分度基准 `JBS-v3 Clinical (48)` 上线（`junqi/jbs_v3_clinical.py`）**：
+   - 在严格不动冻结 `junqi/jbs_v2_hard.py` 与 `junqi/jbs_v2_audited.py` 的前提下，新建 100% 自包含、50 子编制守恒、左右镜像对称、纯公共态（`world=None, ch35 == 0.0`）的 48 题临床标尺，覆盖 4 大实战正交轨道（各 12 题）：`camp_discipline_and_anti_coffin`（守营与防死棺，含 `game_20261129_152235#188` 实盘残局）、`rail_see_and_bomb_ambush`（长铁道 SEE 与防炸弹伏击，含 `game_20261202_211537#176` 24 子实盘长轨突袭）、`sapper_and_fortress_endgame`（保活工兵与堡垒攻防）及 `midgame_tactical_horizon`（中盘多暗子视界与主动防反）；配套 `±900` 限幅零 NNUE 深搜 Oracle（`compute_jbs_v3_oracle_scores`）以完整保留大优/大劣实盘分差；
+   - 四引擎盲测形成清晰单调梯度：`nn_policy(v7_4_soup) = 60.94 (Top-1 52.1%, 恶手 25.0%) < expert3 / expert3_nnue40 = 88.33 (Top-1 87.5%) < p4_hybrid(v7_4_soup, 350ms) = 100.00 (Top-1 100.0%, 零恶手)`。
+2. **根治 `NNUE v6 / v7` 败给 `v5_mb` 的底层漂移病灶并构建零漂移教师底座（`scripts/label_nnue_v8_teacher.py`、`scripts/train_nnue_v8.py`）**：
+   - **根因证伪与清零**：实测旧 `p2_teacher_v6` 与当前 Batch 70/71 `eval_expert` 存在高达 `MAE = 27.43`（`pb0 = 31.22`）的系统性评估漂移且内嵌了旧版 `nnue_v2(0.40)`，叠加旧 `train_nnue.py` 仅打印未实际应用分桶先手偏置与 2× 合成沙盒过采样，迫使旧版 `nnue_v6/v7` 反向拟合过期基线；
+   - **零漂移高深教师集（`datasets/p2_teacher_v8_nnue_62ch`）**：在 `p1_v7_74ch` `train/val` 严格零泄漏切分（严禁触碰 `test` 与根目录 `games/game_2026*.json`）+ 7 轨微战区 + 哈希隔离引擎对局 + 限步/重复边缘 + `v7_2_real_midgame_forks`（仅 train）上，使用当前 Batch 70/71 纯手工 `eval_expert(nnue_weight=0.0)` + `EndgameTB` 以 `exact_root_scores=False` 14 进程重标定 `32,000 train + 3,600 val`，平均到达深度由旧 `v6` 的 `2.75 / 2.71` 暴涨 **`+1.0 ply`** 至 **`3.73 / 3.74`（`d>=4: 50.0%`、`d>=5: 28.2%`）**；
+   - **真正逐桶去偏与 `V7.4_Soup` 协同蒸馏（`models/nnue_v8_mb.jnnue`，`493.2 KB`，`reports/nnue_v8_mb_train.json`）**：对 `pb0..pb4` 逐桶真实扣除先手权偏置（`[+11.22, +12.42, +8.74, +7.37, +5.46]`），联合 `models/v7_4_soup_74ch_wdl_rl.pt` 分桶去偏宏观 WDL 与官方 `list.cfg` 终局真值从现役 `nnue_v5_mb` 温和热启动（Klein 四元群增强 + QAT-STE + 验证集五分桶幅度校准）：零漂移 `V8-Val` 在实战档 `@0.40` 将 `SearchMAE` 由 `19.26` 压至 **`16.77`**（优于现役 `v5_mb = 17.08`，**全 5 相位桶均为严格正增益**），`@1.00` 单调压至 **`16.41`**（`v5_mb` 为 `17.66`），冻结人类测试集 `p1_v7_74ch/test` 决胜 `AUC@1.00` 刷新嵌入式 NNUE 历史纪录达 **`0.8473`**（vs `v5_mb = 0.8447`）。
+3. **零并发空载权威门控全胜与正式晋升默认叶评估器（`junqi/nnue.py`、`models/MANIFEST.jsonl`、`reports/batch72_nnue_v8_and_jbs_v3_gate.json`、`tests/test_batch72_jbs_v3_and_nnue_v8.py`）**：
+   - **双端零误差一致性**：跨全部 5 个相位桶 `[0, 1, 2, 3, 4]` Python 与 C++ AVX2 逐位一致 **`max_abs_diff == 0.0`**，`nnue_weight=0.40` 下 `evaluate_expert` 与 `eval_expert_auto` 残差 `< 1e-11`；
+   - **四大静态靶场全线零退化并刷新最高分**：`p4_hybrid(v7_4_soup, 350ms)` 稳守 **`JBS-L1 = 100.00`、`JBS-v2.1 Audited = 100.00`、冻结 `JBS-v2 Hard = 86.17`、`JBS-v3 Clinical = 100.00`（全部 274 题 `0.00%` 恶手）**；纯 CPU **`expert3_nnue40(nnue_v8_mb)` 在冻结 `JBS-v2 Hard` 上由 `90.00` 刷新全项目全引擎历史新高至 `90.67`（`+0.67`，`0.00%` 恶手）**；
+   - **128 局镜像直接对抗双种子全胜**：`expert3_nnue40(nnue_v8_mb)` vs 现役 `nnue_v5_mb` 在两组独立 64 局种子上均胜出（`seed=20261202: 10W/45D/9L = 50.78%`、`seed=20261129: 12W/41D/11L = 50.78%`，合计 **`22胜86和20负 = 50.78%`**，彻底扭转 `nnue_v7_mb` 此前 `47.66%` 败绩）；
+   - **64 局 `JBS-L2` 刷新 V7 实战新高**：`p4_hybrid(v7_4_soup + nnue_v8_mb, 350ms)` vs `expert2`（`seed=20261129`）斩获 **`20胜39和5负 = 61.72%`（较 Batch 71 `60.94%` 再涨 `+0.78pp`，`SPRT = accept_h1 [LLR=+4.54]`，`paired_z = +4.68 [p=2.9e-6]`，`paired_delta = +114.71 [t=+4.04, p=5.3e-5]`，主帅炸弹对决 `4W/12D/0L = 62.50%` 零败绩，优势转化率 `100.0%`）**；
+   - 正式将 `DEFAULT_NNUE_PATH` 晋升为 `models/nnue_v8_mb.jnnue`（保留 `nnue_v5_mb.jnnue` 完好作为兼容回退）并登记入 `models/MANIFEST.jsonl`；13 文件核心扩展回归测试套件（含 `tests/test_batch72_jbs_v3_and_nnue_v8.py`、受保护权重 SHA256 校验、三局+本局临床测试与 `test_p4_cpp_search.py`）**55/55 全部通过**。
+
 ## [2026-12-02] 第七十一批 — 阶段 1 实战标准钟（`1.8s`）中盘深度突破：`d>=4` 升至 `100.0%`、`d>=5` 暴涨 `4.67×`（`10.0% -> 46.7%`）+ 冻结 `JBS-v2 Hard = 86.17` 历史新高 + `L2` 决胜胜率升至 `81.82%`（P1/P4）
 
 阶段归属：**`P1 C++ 64 位位板零分配着法/QSearch 生成、Schwartzian 着法预打分、Ballard Star1 窄窗与软界越界扩窗重搜、护主帅 LMR 与纯中盘安全前向剪枝 + P4 HybridDecisionEngine 1s+ 预算解耦 / min_ids_d 必杀秒退 / 外部原子中断竞态修复 / 根层 Star1 fail-low bounded 缺口根治 + GUI 静默前台 TT 预热`**（全程 `world=None` / `ch35 == 0.0` 零底牌泄漏、零中间奖励塑造；全部历史受保护模型与冻结 `junqi/jbs_v2_hard.py` SHA256 逐字节零改动；`use_lmr=False` 全链路保持与纯 Python `< 1e-9` 逐位一致）。
