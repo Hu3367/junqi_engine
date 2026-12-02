@@ -503,6 +503,7 @@ def default_play_model_path() -> str:
 def default_v3_model_path() -> str:
     """选择推荐的 V7/V6/V5/V4/V3 (74ch 显式铁道射线 + 20维大局观WDL胜和相变 + 12×128 + RailGlobalAttn + Pointer/Card) 树搜索与 P4 强混合推理模型权重（原历史权重保留不动）。"""
     for cand in (
+        "models/v7_5_74ch_wdl_rl.pt",
         "models/v7_4_soup_74ch_wdl_rl.pt",
         "models/v7_4_74ch_wdl_rl.pt",
         "models/v7_2_74ch_wdl_rl.pt",

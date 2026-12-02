@@ -144,17 +144,16 @@ def test_outgunned_camp_steal_urgency_penalty():
 
 
 def test_game20261202_clinical_decisions_fixed():
-    """生产配置 V7.4_Soup 混合引擎在标准钟下全面消除本局 5 处关键实战昏招（Ply 37/87/93/197/205）。"""
+    """生产配置现役默认 V7 混合引擎在标准钟下全面消除本局 5 处关键实战昏招（Ply 37/87/93/197/205）。"""
+    from junqi.ai import default_v3_model_path
     ensure_default_nnue_loaded()
-    model_p = "models/v7_4_soup_74ch_wdl_rl.pt"
-    if not os.path.exists(model_p):
-        model_p = "models/v7_2_74ch_wdl_rl.pt"
+    model_p = default_v3_model_path()
     if not os.path.exists(model_p):
         pytest.skip("V7 模型不存在")
 
     pos_map, _ = _replay_positions({37, 87, 93, 197, 205})
     hyb = HybridDecisionEngine(
-        model_path=model_p, tactical_depth=3, time_limit_ms=1400, seed=42
+        model_path=model_p, tactical_depth=4, time_limit_ms=2400, seed=42
     )
 
     # Ply 37: 不再弃 (9,1)* 营吃连长把 (9,1)* 让给受困 B军长

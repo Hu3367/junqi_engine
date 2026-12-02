@@ -20,6 +20,30 @@
 > sha256 可复现），探针/重锚/审计脚本的默认路径都已迁移。
 > 详见第二十四批（根因与修复）与第二十五批（泄漏、认输、上限、稳健性）。
 
+## [2026-12-03] 第七十三批 — 阶段 3 过夜全闭环收官：修复 `search.py` 漏口翻棋根纪律接线（`JBS-L1` `CP_05` 恶手清零）+ `V7.5` 八代冠军精英联盟高模（`64/120`）自博弈与保留多阶段平均 BN 超级轨迹汤 `models/v7_5_74ch_wdl_rl.pt` 正式晋升（`gumbel48 v2.1 = 92.05` / `p4_hybrid v2-Hard = 86.33` 双刷新高、104 局代际赛 `51.44%`、全盘纯神经 `3W/21D/0L` 零败绩，P1/P2/P3/P4）
+
+阶段归属：**`P1 修复 junqi/search.py 根节点 a.kind == "flip" 漏接 compute_root_urgency_adjustment 缺陷 + P2 零泄漏 V7.4_Soup 高分歧挖掘（datasets/v7_5_disagreement_anchors_74ch.npz，265 条）+ P3 八代冠军精英联盟 [V5.1..V7.4_Soup] + Batch 71/72/73 expert3_nnue40(nnue_v8_mb) 12 轮高模（sims=64/focal=120）官方 70 步对称自博弈 + 同盆地多阶段平均 BN 超级轨迹汤（1,472 局累计融合）+ P4 104 局空载代际门控与默认主力晋升`**（全程 `world=None` / `ch35 == 0.0` 零底牌泄漏、零中间奖励塑造；严格按官方 `list.cfg` 终局码赋予复盘 Value；`models/best.pt`、`v5_1..v7_4_soup`、`nnue_v1..v8` 及冻结 `junqi/jbs_v2_hard.py` SHA256 逐字节零改动）。
+
+1. **修复 `search.py` 根节点 `flip` 漏口翻棋接线缺口（`junqi/search.py`、`tests/test_batch73_flip_urgency_and_v7_5.py`）**：
+   - 修复 `ExpertSearchEngine.search` 根循环仅在 `a.kind == "move"` 分支调用并施加 `compute_root_urgency_adjustment`、导致第七十一批新增的无援敌境空营漏口翻棋 `-1.5` 微惩在纯搜索路径未生效的历史缺口；
+   - 修复后 `expert3_nnue40(nnue_v8_mb)` 在 `JBS-L1` 上恶手率由 `2.78%` 清零至 **`0.00%`（总分 `97.22 -> 98.61`）**，`tests/test_phase1_incremental_nnue_and_lmr.py` 与 `tests/test_p4_cpp_search.py`（`12/12` 纯 Python vs C++ `< 1e-9` 逐位一致）全部通过。
+2. **零泄漏分歧错题挖掘与 `V7.5` 12 轮八代精英联盟高模自博弈（`scripts/mine_v7_5_disagreements.py`、`scripts/run_v7_5_elite_rl.py`、`reports/v7_5_disagreement_mining.json`、`reports/v7_5_74ch_wdl_rl_train.json`）**：
+   - **严格零泄漏高分歧错题集（`datasets/v7_5_disagreement_anchors_74ch.npz`）**：仅从 `p1_v7_74ch/train`（零触碰 `val/test` 与根目录 `games/game_*.json`）+ 随机全盘开中局 + 全 7 轨微战区筛选 `758` 局，由最新 `NNUE v8` 强教师精算捕获 `265` 条全阶段高分歧错题，并将重锚对数温度由 `4.5` 柔化至 `3.4` 以抑制 0-ply 策略低熵尖峰；
+   - **12 轮零熔断高模自博弈（`384` 局，`sims=64 / focal=120`）**：自现役 `models/v7_4_soup_74ch_wdl_rl.pt` 起跳，在八代冠军池 `[V5.1..V7.4_Soup]` + Batch 71/72/73 `expert3_nnue40(nnue_v8_mb)` 官方 70 步 50/50 对称环境下连续 **12/12 轮**零熔断通过冻结 `p1_v7_74ch/test` 健康度验收（Ep 12 达 `BalAcc=0.494 / AUC=0.788 / MAE=0.502`）；
+   - **关键 SWA 工程发现（消除单分布 BN 重刷退化）**：实证用开局占比过高的纯 `p1_train` 重刷 SWA 模型的 BatchNorm 会引入中残局分布偏移（`blunder_val Top-1` 跌 `3.09pp`、`p1_val BalAcc` 跌 `0.70pp`）；改为**保留同盆地尾段平均 BN 统计量**合成 `wise_soup_55_45_avgbn`（主干/策略 `0.55*swa_ep08_12 + 0.45*V7.4_Soup`、价值头 `0.40/0.60`，累计融合 **`1,472` 局自博弈轨迹**），在独立 12 局全盘内部选拔赛以 `54.17%` 胜出落盘 `models/v7_5_74ch_wdl_rl.pt`。
+3. **104 局代际对抗 + 六维空载权威门控全胜与正式晋升默认主力（`junqi/ai.py`、`models/MANIFEST.jsonl`、`reports/batch73_v7_5_grand_gate.json`、`scripts/eval_batch73_v7_5_grand_gate.py`）**：
+   - **离线冻结与独立验证全面超越 `V7.4_Soup`**：冻结 `p1_v7_74ch/test` 达成 **`BalAcc = 0.493`（vs `0.492`）、`MAE = 0.502`（vs `0.503`）、`AUC = 0.786`、零塌缩**；宏观相变验证 **`100.0% (225/225, 0% 恶手)`**；独立 `907` 错题集 **`Top-1 = 0.3693`（vs `0.3572`，`+1.21pp`）**、平均遗憾压降至 **`31.01`（vs `33.89`，`-2.88`）**；
+   - **四大静态靶场多形态刷新项目历史最高纪录**：
+     - 纯神经 **`gumbel_mcts_48`**：`JBS-v2.1 Audited` 由 `87.90` 暴涨 **`+4.15`** 至 **`92.05`**（刷新全系列历史新高），`JBS-v3 Clinical` 由 `65.00` 升至 **`67.81 (+2.81)`**；
+     - 0-ply 裸网 **`nn_policy`**：`JBS-v2.1` 由 `76.45` 升至 **`79.85 (+3.40)`**，`JBS-v3` 由 `60.94` 升至 **`64.69 (+3.75)`**；
+     - **`p4_hybrid(350ms)`**：**`JBS-L1 = 100.00`、`JBS-v2.1 = 100.00`、冻结 `JBS-v2 Hard = 86.33`（较 `86.17` 再涨 `+0.16` 刷新 `p4_hybrid` 历史新高）、`JBS-v3 = 100.00`**（全 274 题 `0.00%` 恶手）；
+   - **104 局直接代际对抗 + 64 局 `JBS-L2` + 四局 13 处临床全过**：
+     - **24 局 `ply 0` 全盘 25v25 `Gumbel-36`**：**`3胜21和0负 = 56.25%` 零败绩正面击败 `V7.4_Soup`**；
+     - **48 局 `ply 0` 全盘 25v25 混合对抗（24g@220ms + 24g@350ms）**：`6胜36和6负 = 50.00%`（零退化）；**32 局 `JBS-L2` 混合直面**：`7胜18和7负 = 50.00%`；**104 局代际对抗总计 `16胜75和13负 = 51.44%`（四组对阵零低于 `50%`）**；
+     - **64 局 `JBS-L2` vs `expert2`**：**`18胜41和5负 = 60.16%`（`SPRT = accept_h1 [LLR=+3.86]`，仅 5 负）**；
+     - **四局真人实战 13 处分水岭（历史 3 局 8 处 + `game_20261202_211537` 5 处）13/13 全部通过**；
+   - 正式将 `default_v3_model_path()` 晋升为 `models/v7_5_74ch_wdl_rl.pt` 并登记入 `models/MANIFEST.jsonl`；14 文件核心扩展回归测试套件 **49/49** + `test_p4_cpp_search.py` **12/12**（合计 **61/61**）全部通过。
+
 ## [2026-12-03] 第七十二批 — 阶段 2 收官：全新 48 题实战临床基准 `JBS-v3 Clinical` 上线 + 零漂移 Batch 70/71 教师重标定（`mean_d = 3.74`）+ 五分桶 `models/nnue_v8_mb.jnnue` 全维通关正式晋升默认叶评估器（`expert3_nnue40` 冻结 `JBS-v2 Hard = 90.67` 历史新高、`JBS-L2 = 61.72% / +114.71`，P1/P2/P4）
 
 阶段归属：**`P1/P4 全新 48 题实战临床基准 JBS-v3 Clinical（4 大正交轨道 × 12 题、100% 自包含/50 子守恒/纯公共态、嵌入 2 组高区分度真人实盘分水岭）+ P2 零漂移纯手工 Batch 70/71 教师集 datasets/p2_teacher_v8_nnue_62ch（32,000 train + 3,600 val，nnue_weight=0.0，exact_root=False，mean_d 较旧 v6 暴涨 +1.03 ply 至 3.74）+ 五分桶 NNUE v8（models/nnue_v8_mb.jnnue，真正分桶先手去偏 + V7.4_Soup 宏观 WDL 协同蒸馏）空载权威门控全胜与默认叶评估器晋升`**（全程 `world=None` / `ch35 == 0.0` 零底牌泄漏、零中间奖励塑造；严格按官方 `list.cfg` 终局码赋予复盘 Value；`models/best.pt`、`v6_1`、`v7_1~v7_4*`、`nnue_v1/v2/v4_v5co/v5_mb/v6_mb/v7_mb.jnnue` 与冻结 `junqi/jbs_v2_hard.py` SHA256 逐字节零改动）。

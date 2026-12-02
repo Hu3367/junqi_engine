@@ -1993,7 +1993,7 @@ class ExpertSearchEngine:
                         interrupted = True
                         break
 
-                    root_move_adj = 0.0
+                    root_move_adj = compute_root_urgency_adjustment(state, a)
                     root_avoid_hit = False
                     root_chase_forfeit = False
                     if a.kind == "move":
@@ -2006,7 +2006,6 @@ class ExpertSearchEngine:
                                     root_chase_forfeit = True
                                 elif rep_kind == "draw":
                                     root_avoid_hit = True
-                        root_move_adj = compute_root_urgency_adjustment(state, a)
                         shuttle_pen = idle_camp_shuttle_penalty(state, a)
                         if shuttle_pen > 0.0:
                             root_move_adj -= shuttle_pen
@@ -2099,10 +2098,10 @@ class ExpertSearchEngine:
                             # fail-low（score <= s_alpha）时这个值只是上界，绝不得靠 -0.5 伪战胜当前最佳翻棋！
                             bounded = score <= s_alpha
 
-                    # 避免命中 avoid 集合、无目的营间空窜、主动拿炸弹碰小子及无章法出营/路边逛街
-                    if a.kind == "move":
-                        if root_avoid_hit:
-                            score -= 150.0
+                    # 避免命中 avoid 集合、无目的营间空窜、主动拿炸弹碰小子、无章法出营/路边逛街及无援空营漏口盲翻
+                    if a.kind == "move" and root_avoid_hit:
+                        score -= 150.0
+                    if root_move_adj != 0.0:
                         soft_scale = 0.0 if abs(score) >= WIN_SCORE * 0.5 else 1.0
                         score += soft_scale * root_move_adj
 

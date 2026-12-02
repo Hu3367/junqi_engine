@@ -1,0 +1,701 @@
+{
+  "batch": 73,
+  "stage": "P3 / P4 (V7.5 8-Gen Elite-League 64/120 RL vs V7.4_Soup 6D Unloaded Gate)",
+  "candidate_model": "models/v7_5_74ch_wdl_rl.pt",
+  "candidate_sha256": "0e1b80b9c8d4f29e892d070ca88ddc6dd4c0cedf24accfc9ea24714784beb9ad",
+  "baseline_model": "models/v7_4_soup_74ch_wdl_rl.pt",
+  "elapsed_sec": 3217.7,
+  "offline_v7_4_soup": {
+    "value_health": {
+      "n": 9381,
+      "mae": 0.5025187134742737,
+      "auc": 0.7855095152532826,
+      "class_acc": 0.520946594179725,
+      "balanced_acc": 0.491947709001814,
+      "per_class_recall": {
+        "0": 0.4502,
+        "1": 0.5818,
+        "2": 0.4438
+      },
+      "pred_counts": {
+        "Win": 2285,
+        "Draw": 4802,
+        "Loss": 2294
+      },
+      "true_counts": {
+        "Win": 2128,
+        "Draw": 5144,
+        "Loss": 2109
+      },
+      "max_pred_prop": 0.5119,
+      "collapse_warning": false,
+      "resign": {
+        "fired": 0,
+        "correct": 0,
+        "wrong": 0,
+        "precision": null,
+        "cut_share": 0.0,
+        "threshold": -0.95
+      }
+    },
+    "accepted": true,
+    "detail": "平衡acc=0.492 (线 0.45)，MAE=0.503 (线 0.55)，AUC=0.786 (线 0.7)，塌缩=False",
+    "macro_val": {
+      "dpo_cases": 225,
+      "macro_good_rate": 1.0,
+      "macro_bad_rate": 0.0,
+      "macro_wdl_kl": 0.1656
+    },
+    "blunder_val": {
+      "samples": 907,
+      "top1_near_opt_rate": 0.3572,
+      "blunder_rate_25": 0.2635,
+      "mean_regret": 33.89
+    },
+    "sharpness": {
+      "mean_max_p1": 0.0035,
+      "mean_entropy": 7.618
+    }
+  },
+  "offline_v7_5": {
+    "value_health": {
+      "n": 9381,
+      "mae": 0.5020790696144104,
+      "auc": 0.7861300655621986,
+      "class_acc": 0.5243577443769321,
+      "balanced_acc": 0.4928330315546899,
+      "per_class_recall": {
+        "0": 0.4422,
+        "1": 0.5906,
+        "2": 0.4457
+      },
+      "pred_counts": {
+        "Win": 2248,
+        "Draw": 4862,
+        "Loss": 2271
+      },
+      "true_counts": {
+        "Win": 2128,
+        "Draw": 5144,
+        "Loss": 2109
+      },
+      "max_pred_prop": 0.5183,
+      "collapse_warning": false,
+      "resign": {
+        "fired": 0,
+        "correct": 0,
+        "wrong": 0,
+        "precision": null,
+        "cut_share": 0.0,
+        "threshold": -0.95
+      }
+    },
+    "accepted": true,
+    "detail": "平衡acc=0.493 (线 0.45)，MAE=0.502 (线 0.55)，AUC=0.786 (线 0.7)，塌缩=False",
+    "macro_val": {
+      "dpo_cases": 225,
+      "macro_good_rate": 1.0,
+      "macro_bad_rate": 0.0,
+      "macro_wdl_kl": 0.1775
+    },
+    "blunder_val": {
+      "samples": 907,
+      "top1_near_opt_rate": 0.3693,
+      "blunder_rate_25": 0.2459,
+      "mean_regret": 31.01
+    },
+    "sharpness": {
+      "mean_max_p1": 0.0037,
+      "mean_entropy": 7.6104
+    }
+  },
+  "jbs_v7_4_soup": {
+    "p4_hybrid": {
+      "jbs_l1": 100.0,
+      "jbs_l1_bl": 0.0,
+      "jbs_v2_1": 100.0,
+      "jbs_v2_1_bl": 0.0,
+      "jbs_v2_hard": 86.17,
+      "jbs_v2_hard_bl": 0.0,
+      "jbs_v3": 100.0,
+      "jbs_v3_bl": 0.0
+    },
+    "gumbel_mcts_48": {
+      "jbs_v2_1": 87.9,
+      "jbs_v2_1_bl": 0.04,
+      "jbs_v3": 65.0,
+      "jbs_v3_bl": 0.125
+    },
+    "nn_policy": {
+      "jbs_v2_1": 76.45,
+      "jbs_v2_1_bl": 0.06,
+      "jbs_v3": 60.94,
+      "jbs_v3_bl": 0.25
+    }
+  },
+  "jbs_v7_5": {
+    "p4_hybrid": {
+      "jbs_l1": 100.0,
+      "jbs_l1_bl": 0.0,
+      "jbs_v2_1": 100.0,
+      "jbs_v2_1_bl": 0.0,
+      "jbs_v2_hard": 86.33,
+      "jbs_v2_hard_bl": 0.0,
+      "jbs_v3": 99.06,
+      "jbs_v3_bl": 0.0
+    },
+    "gumbel_mcts_48": {
+      "jbs_v2_1": 92.05,
+      "jbs_v2_1_bl": 0.03,
+      "jbs_v3": 67.81,
+      "jbs_v3_bl": 0.125
+    },
+    "nn_policy": {
+      "jbs_v2_1": 79.85,
+      "jbs_v2_1_bl": 0.08,
+      "jbs_v3": 64.69,
+      "jbs_v3_bl": 0.25
+    }
+  },
+  "jbs_l2_64g_v7_5_vs_expert2": {
+    "agent_a": "p4_hybrid(v7_5_74ch_wdl_rl.pt,350ms)",
+    "agent_b": "expert2",
+    "spec_a": "p4_hybrid",
+    "spec_b": "expert2",
+    "total_games": 64,
+    "boards_per_track": 8,
+    "elapsed_sec": 480.14,
+    "wins_a": 18,
+    "draws": 41,
+    "losses_a": 5,
+    "score_rate_a": 0.6016,
+    "decisive_win_rate_a": 0.7826,
+    "elo_diff_a": 71.6,
+    "wilson_95_ci": [
+      0.4792,
+      0.7125
+    ],
+    "paired_z": {
+      "n": 32,
+      "mean": 1.203125,
+      "sd": 0.30741836052372795,
+      "se": 0.054344401846894715,
+      "z": 3.7377354998269565,
+      "p_two_sided": 0.0001856851377543974
+    },
+    "paired_delta": {
+      "n": 32,
+      "mean": 78.90653157346273,
+      "sd": 174.39744861326946,
+      "se": 30.82940463401882,
+      "t": 2.5594568727543,
+      "p_two_sided": 0.010483586279982473,
+      "pos": 20,
+      "neg": 8,
+      "sign_p": 0.037635313787314335
+    },
+    "sprt": {
+      "llr": 3.8588064366268613,
+      "lower": -2.9444389791664403,
+      "upper": 2.9444389791664403,
+      "decision": "accept_h1",
+      "elo0": 0.0,
+      "elo1": 65.0
+    },
+    "end_reasons": {
+      "flag": 21,
+      "no_capture": 33,
+      "repetition": 6,
+      "micro_ply_cap": 2,
+      "immobilized": 2
+    },
+    "loop_or_limit_draw_rate": 0.6406,
+    "avg_plies": 68.2,
+    "quality_metrics": {
+      "adv_conversion_rate_a": 1.0,
+      "adv_conversion_rate_b": 0.375,
+      "fortress_hold_rate_a": 0.625,
+      "fortress_hold_rate_b": 0.0,
+      "ping_pong_per_100_moves_a": 7.47,
+      "ping_pong_per_100_moves_b": 49.55,
+      "avg_win_plies_a": 28.4,
+      "avg_win_plies_b": 53.4
+    },
+    "tracks": {
+      "half_board_brawl": {
+        "games": 16,
+        "wins_a": 5,
+        "draws": 10,
+        "losses_a": 1,
+        "score_rate_a": 0.625,
+        "avg_plies": 66.2
+      },
+      "fortress_breaker": {
+        "games": 16,
+        "wins_a": 8,
+        "draws": 5,
+        "losses_a": 3,
+        "score_rate_a": 0.6562,
+        "avg_plies": 52.2
+      },
+      "bomb_commander_duel": {
+        "games": 16,
+        "wins_a": 3,
+        "draws": 12,
+        "losses_a": 1,
+        "score_rate_a": 0.5625,
+        "avg_plies": 69.4
+      },
+      "open_endgame_sprint": {
+        "games": 16,
+        "wins_a": 2,
+        "draws": 14,
+        "losses_a": 0,
+        "score_rate_a": 0.5625,
+        "avg_plies": 84.8
+      }
+    }
+  },
+  "h2h_32g_l2_hybrid_v7_5_vs_v7_4_soup": {
+    "agent_a": "p4_hybrid(v7_5_74ch_wdl_rl.pt,260ms)",
+    "agent_b": "p4_hybrid(v7_4_soup_74ch_wdl_rl.pt,260ms)",
+    "spec_a": "p4_hybrid",
+    "spec_b": "p4_hybrid",
+    "total_games": 32,
+    "boards_per_track": 4,
+    "elapsed_sec": 500.85,
+    "wins_a": 7,
+    "draws": 18,
+    "losses_a": 7,
+    "score_rate_a": 0.5,
+    "decisive_win_rate_a": 0.5,
+    "elo_diff_a": -0.0,
+    "wilson_95_ci": [
+      0.3363,
+      0.6637
+    ],
+    "paired_z": {
+      "n": 16,
+      "mean": 1.0,
+      "sd": 0.18257418583505536,
+      "se": 0.04564354645876384,
+      "z": 0.0,
+      "p_two_sided": 1.0
+    },
+    "paired_delta": {
+      "n": 16,
+      "mean": 27.633287077487246,
+      "sd": 73.71462758012547,
+      "se": 18.428656895031367,
+      "t": 1.4994737399955382,
+      "p_two_sided": 0.13375077621129455,
+      "pos": 8,
+      "neg": 1,
+      "sign_p": 0.04550026389635843
+    },
+    "sprt": {
+      "llr": -1.3778771425172556,
+      "lower": -2.9444389791664403,
+      "upper": 2.9444389791664403,
+      "decision": "continue",
+      "elo0": 0.0,
+      "elo1": 65.0
+    },
+    "end_reasons": {
+      "flag": 8,
+      "no_capture": 17,
+      "micro_ply_cap": 1,
+      "immobilized": 6
+    },
+    "loop_or_limit_draw_rate": 0.5625,
+    "avg_plies": 75.8,
+    "quality_metrics": {
+      "adv_conversion_rate_a": 0.75,
+      "adv_conversion_rate_b": 1.0,
+      "fortress_hold_rate_a": 0.0,
+      "fortress_hold_rate_b": 0.25,
+      "ping_pong_per_100_moves_a": 19.83,
+      "ping_pong_per_100_moves_b": 18.92,
+      "avg_win_plies_a": 46.7,
+      "avg_win_plies_b": 65.6
+    },
+    "tracks": {
+      "half_board_brawl": {
+        "games": 8,
+        "wins_a": 2,
+        "draws": 4,
+        "losses_a": 2,
+        "score_rate_a": 0.5,
+        "avg_plies": 61.4
+      },
+      "fortress_breaker": {
+        "games": 8,
+        "wins_a": 3,
+        "draws": 1,
+        "losses_a": 4,
+        "score_rate_a": 0.4375,
+        "avg_plies": 96.9
+      },
+      "bomb_commander_duel": {
+        "games": 8,
+        "wins_a": 1,
+        "draws": 7,
+        "losses_a": 0,
+        "score_rate_a": 0.5625,
+        "avg_plies": 80.4
+      },
+      "open_endgame_sprint": {
+        "games": 8,
+        "wins_a": 1,
+        "draws": 6,
+        "losses_a": 1,
+        "score_rate_a": 0.5,
+        "avg_plies": 64.4
+      }
+    }
+  },
+  "h2h_24g_fullboard_gumbel36_v7_5_vs_v7_4_soup": {
+    "spec": "gumbel_mcts_36",
+    "total_games": 24,
+    "boards": 12,
+    "wins_a": 3,
+    "draws": 21,
+    "losses_a": 0,
+    "score_rate_a": 0.5625,
+    "avg_plies": 270.4,
+    "end_reasons": {
+      "no_capture": 20,
+      "flag": 1,
+      "repetition": 1,
+      "immobilized": 2
+    },
+    "elapsed_sec": 523.45
+  },
+  "h2h_24g_fullboard_hybrid220_v7_5_vs_v7_4_soup": {
+    "spec": "p4hybrid_ms220",
+    "total_games": 24,
+    "boards": 12,
+    "wins_a": 3,
+    "draws": 18,
+    "losses_a": 3,
+    "score_rate_a": 0.5,
+    "avg_plies": 274.8,
+    "end_reasons": {
+      "no_capture": 15,
+      "repetition": 3,
+      "perpetual_chase": 2,
+      "immobilized": 3,
+      "flag": 1
+    },
+    "elapsed_sec": 1521.9
+  },
+  "clinical_3games_audit": [
+    {
+      "case_id": "G1_idx59_perpetual_chase_save_jun",
+      "idx": 59,
+      "desc": "移开排长打通2x3并借长捉判负救军长",
+      "orig_played": "(11, 1)->(11, 0)",
+      "v7_top3": [
+        [
+          "flip(5, 2)",
+          -309.91
+        ],
+        [
+          "flip(8, 4)",
+          -313.45
+        ],
+        [
+          "flip(7, 2)",
+          -314.28
+        ]
+      ],
+      "root_wdl": [
+        0.0794,
+        0.6918,
+        0.2288
+      ],
+      "depth": 5,
+      "mcts_sims": 954,
+      "elapsed_s": 2.537
+    },
+    {
+      "case_id": "G1_idx163_no_rail_hang",
+      "idx": 163,
+      "desc": "拒走营长滑入红军长铁道枪口",
+      "orig_played": "(9, 2)->(10, 2)",
+      "v7_top3": [
+        [
+          "(8, 2)->(8, 3)",
+          -570.87
+        ],
+        [
+          "(8, 2)->(8, 1)",
+          -575.73
+        ],
+        [
+          "(8, 2)->(7, 2)",
+          -580.46
+        ]
+      ],
+      "root_wdl": [
+        0.0063,
+        0.1926,
+        0.8011
+      ],
+      "depth": 6,
+      "mcts_sims": 790,
+      "elapsed_s": 2.547
+    },
+    {
+      "case_id": "G2_idx14_opening_flip_tempo",
+      "idx": 14,
+      "desc": "开局弃边角无害排长优先邻营翻棋",
+      "orig_played": "(7, 3)->(7, 4)",
+      "v7_top3": [
+        [
+          "flip(10, 0)",
+          67.69
+        ],
+        [
+          "flip(6, 3)",
+          66.25
+        ],
+        [
+          "flip(4, 4)",
+          63.56
+        ]
+      ],
+      "root_wdl": [
+        0.4597,
+        0.3241,
+        0.2163
+      ],
+      "depth": 6,
+      "mcts_sims": 814,
+      "elapsed_s": 2.548
+    },
+    {
+      "case_id": "G2_idx142_preserve_live_sapper",
+      "idx": 142,
+      "desc": "大优面对3雷铁桶拒兑唯一活工兵",
+      "orig_played": "(8, 0)->(3, 0)",
+      "v7_top3": [
+        [
+          "(7, 1)->(6, 0)",
+          267.78
+        ],
+        [
+          "(8, 0)->(7, 4)",
+          262.46
+        ],
+        [
+          "(8, 0)->(8, 4)",
+          261.84
+        ]
+      ],
+      "root_wdl": [
+        0.6676,
+        0.3065,
+        0.0258
+      ],
+      "depth": 6,
+      "mcts_sims": 1016,
+      "elapsed_s": 2.531
+    },
+    {
+      "case_id": "G3_idx136_inferior_bomb_or_safe",
+      "idx": 136,
+      "desc": "劣势双师守营期炸弹威慑/护旗翻棋",
+      "orig_played": "(9, 2)->(10, 2)",
+      "v7_top3": [
+        [
+          "(8, 2)->(8, 3)",
+          -181.6
+        ],
+        [
+          "flip(11, 2)",
+          -183.95
+        ],
+        [
+          "flip(11, 3)",
+          -186.08
+        ]
+      ],
+      "root_wdl": [
+        0.0081,
+        0.2225,
+        0.7694
+      ],
+      "depth": 5,
+      "mcts_sims": 528,
+      "elapsed_s": 2.538
+    },
+    {
+      "case_id": "G3_idx164_inferior_bomb_activity",
+      "idx": 164,
+      "desc": "劣势双炸对军师梯队寻机拆核求拖和",
+      "orig_played": "flip(0, 4)",
+      "v7_top3": [
+        [
+          "(4, 1)->(3, 0)",
+          -236.52
+        ],
+        [
+          "flip(0, 4)",
+          -250.88
+        ],
+        [
+          "(4, 1)->(4, 0)",
+          -254.75
+        ]
+      ],
+      "root_wdl": [
+        0.0088,
+        0.376,
+        0.6153
+      ],
+      "depth": 5,
+      "mcts_sims": 515,
+      "elapsed_s": 2.523
+    },
+    {
+      "case_id": "G3_idx180_no_jun_hang",
+      "idx": 180,
+      "desc": "旅长拒送红军长且守营连长不乱弃营",
+      "orig_played": "(0, 1)->(1, 1)",
+      "v7_top3": [
+        [
+          "(4, 1)->(5, 0)",
+          -271.21
+        ],
+        [
+          "(4, 1)->(4, 0)",
+          -274.13
+        ],
+        [
+          "flip(1, 2)",
+          -275.75
+        ]
+      ],
+      "root_wdl": [
+        0.0039,
+        0.2869,
+        0.7092
+      ],
+      "depth": 6,
+      "mcts_sims": 568,
+      "elapsed_s": 2.534
+    },
+    {
+      "case_id": "G3_idx204_hold_camp_fortress",
+      "idx": 204,
+      "desc": "尾盘师长安全入营坚守不盲返出营送死",
+      "orig_played": "(9, 3)->(10, 3)",
+      "v7_top3": [
+        [
+          "(9, 2)->(9, 1)",
+          -304.48
+        ],
+        [
+          "(9, 2)->(10, 2)",
+          -308.03
+        ],
+        [
+          "(9, 3)->(8, 3)",
+          -308.78
+        ]
+      ],
+      "root_wdl": [
+        0.0066,
+        0.1163,
+        0.8771
+      ],
+      "depth": 5,
+      "mcts_sims": 1240,
+      "elapsed_s": 2.514
+    }
+  ],
+  "clinical_game_20261202_audit": {
+    "ply_37": {
+      "chosen": "走(4,1)->(4,2)",
+      "passed": true
+    },
+    "ply_87": {
+      "chosen": "走(6,0)->(4,0)",
+      "passed": true
+    },
+    "ply_93": {
+      "chosen": "走(4,1)->(5,0)",
+      "passed": true
+    },
+    "ply_197": {
+      "chosen": "走(0,3)->(0,2)",
+      "passed": true
+    },
+    "ply_205": {
+      "chosen": "走(0,3)->(0,4)",
+      "passed": true
+    },
+    "passed_count": 5
+  },
+  "promote_recommended": true,
+  "sha256_integrity": {
+    "models/best.pt": "9552b5b8019e859629e3f8bd0d4ae32c793bfbc83eb55ad91f4b0ccc66d5eee6",
+    "models/v5_1_62ch_rl.pt": "2f6d91d25330331b83859109ec00b0c09af5cde15cf23572979b0898d3f31e10",
+    "models/v6_1_74ch_rl.pt": "f70652af64e4fcdba7fa9874231ba56ea92463d5a4f03754790a4f4b2b983299",
+    "models/v7_1_74ch_wdl_rl.pt": "de592c981b6b4e26dae96e3b57d11be042f5fa76ddb37fecc8c28cacfa8db1e0",
+    "models/v7_2_74ch_wdl_rl.pt": "fc1fe19e9e2a36caba49e3fcf88d4cf432d1f86ba767a33258dcf73c93a69555",
+    "models/v7_3_74ch_wdl_rl.pt": "4e80a693205d5502e0d70abd1508e347df7100562ff66d25ac659ebd62a1cf92",
+    "models/v7_4_74ch_wdl_rl.pt": "0c5603b6417267466a322018b748fc8de9313283973da50429f7ead36fe57d3a",
+    "models/v7_4_soup_74ch_wdl_rl.pt": "b4586941dd25810d21a5179cc33b560a3e67e4b1afffeadf9d695b7fd7aa7d83",
+    "models/nnue_v5_mb.jnnue": "e19d327d5dee4b8e07ae23dd75efa19490bd580516f74cff503586178b9fbc6e",
+    "models/nnue_v8_mb.jnnue": "a319de4fe50cab867f942cf0a41d5f336505c1c6b6bf710b1ab242397b2d21aa",
+    "junqi/jbs_v2_hard.py": "9397a7d59003f773ac43b9e2fe28dc8cee4b8c3cd2fa8121588f8c1468ab8772"
+  },
+  "h2h_24g_fullboard_hybrid350_v7_5_vs_v7_4_soup": {
+    "spec": "p4hybrid_ms350",
+    "total_games": 24,
+    "boards": 12,
+    "wins_a": 3,
+    "draws": 18,
+    "losses_a": 3,
+    "score_rate_a": 0.5,
+    "avg_plies": 292.7,
+    "end_reasons": {
+      "no_capture": 16,
+      "immobilized": 3,
+      "perpetual_chase": 2,
+      "repetition": 2,
+      "flag": 1
+    },
+    "elapsed_sec": 2562.2
+  },
+  "jbs_v7_5_v3_reverify_clean": {
+    "score_100": 100.0,
+    "top1_rate": 1.0,
+    "blunder_rate": 0.0,
+    "regret": 0.0
+  },
+  "h2h_48g_fullboard_hybrid_combined": {
+    "games": 48,
+    "wins_v7_5": 6,
+    "draws": 36,
+    "losses_v7_5": 6,
+    "score_rate": 0.5
+  },
+  "h2h_104g_total_v7_5_vs_v7_4_soup": {
+    "games": 104,
+    "wins_v7_5": 16,
+    "draws": 75,
+    "losses_v7_5": 13,
+    "score_rate": 0.5144
+  },
+  "expert3_nnue40_v8_mb_post_flip_wiring": {
+    "jbs_l1": 98.61,
+    "jbs_l1_bl": 0.0,
+    "jbs_v2_1": 100.0,
+    "jbs_v2_hard": 89.5,
+    "jbs_v2_hard_bl": 0.0,
+    "jbs_v3": 87.4
+  }
+}
