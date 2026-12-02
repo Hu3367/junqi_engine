@@ -1,0 +1,74 @@
+{
+  "stage": "Batch 69 Step 3 — P3 V7.4-74ch-WDL-RL (12-Epoch Elite-League Official-70-Ply Symmetric Full-Board RL)",
+  "base_model": "models/v7_2_74ch_wdl_rl.pt",
+  "out_model": "models/v7_4_74ch_wdl_rl.pt",
+  "chosen_variant": "swa_pure",
+  "internal_12g_pure_vs_wise_score": 0.5833,
+  "epochs": 12,
+  "games_per_epoch": 32,
+  "sims": 56,
+  "focal_sims": 104,
+  "opp_preset": "elite_league",
+  "official_rules_70ply": true,
+  "seat_symmetry_50_50": true,
+  "total_selfplay_games": 384,
+  "snapshots_averaged": [
+    "models_v7_4_rl\\traj_ep08.pt",
+    "models_v7_4_rl\\traj_ep09.pt",
+    "models_v7_4_rl\\traj_ep10.pt",
+    "models_v7_4_rl\\traj_ep11.pt",
+    "models_v7_4_rl\\traj_ep12.pt"
+  ],
+  "anchor_pool": {
+    "total": 8036,
+    "blunder": 5831,
+    "macro": 1400,
+    "counterfactual_3x": 627,
+    "disagree_1x": 178
+  },
+  "elapsed_sec": 4529.32,
+  "p1_v7_test_value_health": {
+    "n": 9381,
+    "mae": 0.5023044347763062,
+    "auc": 0.7883698399626378,
+    "class_acc": 0.525530327257222,
+    "balanced_acc": 0.4954999024328646,
+    "per_class_recall": {
+      "0": 0.4436,
+      "1": 0.5886,
+      "2": 0.4542
+    },
+    "pred_counts": {
+      "Win": 2232,
+      "Draw": 4843,
+      "Loss": 2306
+    },
+    "true_counts": {
+      "Win": 2128,
+      "Draw": 5144,
+      "Loss": 2109
+    },
+    "max_pred_prop": 0.5163,
+    "collapse_warning": false,
+    "resign": {
+      "fired": 0,
+      "correct": 0,
+      "wrong": 0,
+      "precision": null,
+      "cut_share": 0.0,
+      "threshold": -0.95
+    }
+  },
+  "macro_val": {
+    "dpo_cases": 225,
+    "macro_good_rate": 0.9956,
+    "macro_bad_rate": 0.0,
+    "macro_wdl_kl": 0.1464
+  },
+  "blunder_val": {
+    "samples": 907,
+    "top1_near_opt_rate": 0.355,
+    "blunder_rate_25": 0.2591,
+    "mean_regret": 33.24
+  }
+}

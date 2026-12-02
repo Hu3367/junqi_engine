@@ -21,9 +21,9 @@ def _sha256(path: str) -> str:
     return h.hexdigest()
 
 
-def test_default_v3_model_points_to_v7_2():
+def test_default_v3_model_points_to_v7_4_soup():
     mp = default_v3_model_path()
-    assert mp == "models/v7_2_74ch_wdl_rl.pt"
+    assert mp == "models/v7_4_soup_74ch_wdl_rl.pt"
     assert os.path.isfile(mp)
     hyb = HybridDecisionEngine(model_path=mp, tactical_depth=2, time_limit_ms=60, device="cpu", seed=42)
     assert getattr(hyb.net, "in_channels", 0) == 74

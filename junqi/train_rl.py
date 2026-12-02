@@ -74,6 +74,8 @@ OPP_MIX_PRESETS: Dict[str, Dict[str, float]] = {
     # best（已发布模型 + 池内历史快照）维持 0.30。一次只改这一个变量。
     "diverse_hard": {"mirror": 0.20, "best": 0.30, "expert": 0.30,
                      "greedy": 0.15, "random": 0.05},
+    "elite_league": {"mirror": 0.35, "best": 0.40, "expert": 0.25,
+                     "greedy": 0.00, "random": 0.00},
 }
 
 # 生成/评测夹具分离（2026-09-13 计划修订）：自对弈"生成侧"调稀平局触发器
@@ -1167,11 +1169,16 @@ def _selfplay_worker_chunk(job_args):
     use_gumbel = bool(extra_args[7]) if len(extra_args) > 7 else False
     tactical_leaf_qsearch = bool(extra_args[8]) if len(extra_args) > 8 else False
     strategic_prob = float(extra_args[9]) if len(extra_args) > 9 else 0.0
+    official_rules = bool(extra_args[10]) if len(extra_args) > 10 else False
+    elite_expert = bool(extra_args[11]) if len(extra_args) > 11 else False
     torch.set_num_threads(1)
     random.seed(base_seed)
     np.random.seed(base_seed % (2 ** 32))
     torch.manual_seed(base_seed % (2 ** 31))
     device = torch.device(device_str)
+    if elite_expert:
+        from .nnue import ensure_default_nnue_loaded
+        ensure_default_nnue_loaded()
 
     # 支持单卡集中推理槽位代理（int 槽位号 -> RemoteJunqiNet）与常规字典载入双模式
     if isinstance(net_dict, int):
@@ -1206,7 +1213,11 @@ def _selfplay_worker_chunk(job_args):
             target_net1 = net1          # 池快照仅 1 个时即已发布 best 本体
         elif opp_type == "expert":
             from .selfplay import ExpertStrategy
-            opp_strat = ExpertStrategy(depth=2, seed=seed)
+            if elite_expert:
+                from .config import EvalWeights
+                opp_strat = ExpertStrategy(depth=3, time_limit_ms=45, weights=EvalWeights(nnue_weight=0.40), seed=seed)
+            else:
+                opp_strat = ExpertStrategy(depth=2, seed=seed)
         elif opp_type == "greedy":
             from .selfplay import AgentStrategy
             opp_strat = AgentStrategy(depth=0, samples=4, seed=seed)
@@ -1234,10 +1245,12 @@ def _selfplay_worker_chunk(job_args):
         # P3 手术 1：仅在同水平对称博弈（mirror / best 且非不对称破和局）中采集无偏终局 Value 样本；
         # 非对称外部陪练局（expert / greedy / random / asym）只采集 MCTS 策略样本，杜绝优势/劣势标偏！
         collect_val = (opp_type in ("mirror", "best")) and (not is_asym)
+        eff_game_cfg = RuleConfig() if official_rules else GENERATION_CFG
+        eff_cand_seat = (seed & 1) if (official_rules or elite_expert) else 0
         p_samples, v_samples, pub_v_samples, game_record = play_selfplay_game(
             net0, net1=target_net1, opp_strategy=opp_strat,
             sims=eff_sims0, c_puct=c_puct, device=device_str,
-            cfg=GENERATION_CFG,
+            cfg=eff_game_cfg,
             seed=seed, curriculum_prob=cur_prob, midgame_prob=mid_prob,
             resign_enabled=resign_enabled,
             mcts_batch_size=mcts_batch_size,
@@ -1253,6 +1266,7 @@ def _selfplay_worker_chunk(job_args):
             use_gumbel=use_gumbel,
             tactical_leaf_qsearch=tactical_leaf_qsearch,
             strategic_prob=strategic_prob,
+            cand_seat=eff_cand_seat,
         )
         all_p_samples.extend(p_samples)
         all_v_samples.extend(v_samples)
@@ -1720,7 +1734,8 @@ def play_selfplay_game(net0: JunqiNet, net1: Optional[JunqiNet] = None,
                        dead_draw_min_quiet: int = EARLY_DEAD_DRAW_MIN_QUIET,
                        use_gumbel: bool = False,
                        tactical_leaf_qsearch: bool = False,
-                       strategic_prob: float = 0.0) -> Tuple[List, List, List, dict]:
+                       strategic_prob: float = 0.0,
+                       cand_seat: int = 0) -> Tuple[List, List, List, dict]:
     """执行一局自对弈（支持混合对手、课程采样与认输加速），返回
     (policy_samples, value_samples, public_value_samples, game_record)。
     - curriculum_prob > 0 时按概率从残局生成器开始对弈；S2 决胜课程：
@@ -1790,6 +1805,9 @@ def play_selfplay_game(net0: JunqiNet, net1: Optional[JunqiNet] = None,
     eff_sims1 = int(opp_sims) if opp_sims is not None else int(sims)
     eff_contempt1 = float(opp_contempt) if opp_contempt is not None else float(contempt)
     is_asym_opp = (opp_sims is not None and eff_sims1 < int(sims))
+    is_pure_mirror = (net1 is None and opp_strategy is None and not is_asym_opp)
+    c_seat = 0 if is_pure_mirror else (1 if int(cand_seat) == 1 else 0)
+    opp_seat = 1 - c_seat
     mcts0 = MCTS(net0, simulations=sims, c_puct=c_puct, device=device,
                  batch_size=mcts_batch_size, contempt=contempt, use_gumbel=use_gumbel,
                  tactical_leaf_qsearch=tactical_leaf_qsearch)
@@ -1807,7 +1825,7 @@ def play_selfplay_game(net0: JunqiNet, net1: Optional[JunqiNet] = None,
         MCTS(net0, simulations=int(focal_sims), c_puct=c_puct, device=device,
              batch_size=mcts_batch_size, contempt=eff_contempt1, use_gumbel=use_gumbel,
              tactical_leaf_qsearch=tactical_leaf_qsearch)
-        if (use_focal and net1 is None and not is_asym_opp) else None
+        if (use_focal and is_pure_mirror) else None
     )
 
     root_records = []
@@ -1843,37 +1861,38 @@ def play_selfplay_game(net0: JunqiNet, net1: Optional[JunqiNet] = None,
         temp = TEMP_BY_PHASE[current_phase]
         avoid = {k for k, n in seen.items() if n >= cfg.repetition_draw_count - 1}
 
-        # 若黑方配置了外部多样化策略（专家/贪心/随机）
-        if st.turn == 1 and opp_strategy is not None:
+        # 若对手座位配置了外部多样化策略（专家/贪心/随机；支持 cand_seat=0/1 先后手对称轮换）
+        if st.turn == opp_seat and opp_strategy is not None:
             # S1 修复：对手走子不再写入 one-hot 策略目标（违背 AlphaZero 语义：
             # 策略目标必须来自训练方自身 MCTS 访问分布），该手不产生任何训练样本。
             act = opp_strategy.choose(st, rng=rng, avoid=avoid, history_counts=seen)
         else:
-            # 编码目标通道数（支持 38ch 标准版与 62ch V3 记牌扩展版，注入历史重复计数）
+            # 编码目标通道数（支持 38ch 标准版与 62ch/74ch 扩展版，注入历史重复计数）
             cand_in_ch = int(getattr(net0, "in_channels", NUM_CHANNELS))
             state_arr = encode_state_np(st, seat=st.turn, world=None,
                                         history_counts=seen, in_channels=cand_in_ch)
             mask_arr = legal_action_mask(st)
-            focal_mcts = mcts0_focal if st.turn == 0 else mcts1_focal
+            is_cand_turn = is_pure_mirror or (st.turn == c_seat)
+            base_mcts = mcts0 if st.turn == c_seat else mcts1
+            focal_mcts = mcts0_focal if st.turn == c_seat else mcts1_focal
             if use_focal:
                 is_focal_step = False
                 if focal_mcts is not None:
                     eff_fp = min(1.0, float(focal_prob) * 2.0) if is_high_tension_state(st) else float(focal_prob)
                     is_focal_step = (rng.random() < eff_fp)
-                chosen_mcts = focal_mcts if is_focal_step else (mcts0 if st.turn == 0 else mcts1)
+                chosen_mcts = focal_mcts if is_focal_step else base_mcts
                 act, pi_vec, _pi_dict, leaf_samples, root_value = chosen_mcts.search(
                     st, temperature=temp, add_noise=is_focal_step, rng=rng,
                     history_counts=seen, avoid=avoid
                 )
-                if is_focal_step and (st.turn == 0 or not is_asym_opp):
+                if is_focal_step and is_cand_turn:
                     root_records.append((state_arr, mask_arr, pi_vec, st.turn, current_phase, st.quiet))
             else:
-                active_mcts = mcts0 if st.turn == 0 else mcts1
-                act, pi_vec, _pi_dict, leaf_samples, root_value = active_mcts.search(
+                act, pi_vec, _pi_dict, leaf_samples, root_value = base_mcts.search(
                     st, temperature=temp, add_noise=True, rng=rng,
                     history_counts=seen, avoid=avoid
                 )
-                if st.turn == 0 or not is_asym_opp:
+                if is_cand_turn or (cand_seat == 0 and not is_asym_opp):
                     root_records.append((state_arr, mask_arr, pi_vec, st.turn, current_phase, st.quiet))
             # S2：公共模式根局面同步作为 Value 样本（与靶场/GUI/混合引擎评测分布对齐）
             root_value_records.append((state_arr, st.turn, current_phase, st.quiet))
@@ -2163,7 +2182,9 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
                  snapshot_every: int = 0,
                  strategic_prob: float = 0.0,
                  rep_trip_limit: float = 0.10,
-                 rep_consec_limit: float = 0.05) -> JunqiNet:
+                 rep_consec_limit: float = 0.05,
+                 official_rules: bool = False,
+                 elite_expert: bool = False) -> JunqiNet:
     """深度强化学习自对弈训练主闭环（V2.3 + S0/S1/S2 整改）。
 
     candidate/best 分离（§3.1.3）：net 是持续训练的候选模型，门控失败不回滚；
@@ -2461,7 +2482,7 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
                     curriculum_prob, midgame_prob, resign_enabled, opp_mix,
                     mcts_batch_size, opp_tag, contempt, focal_sims, focal_prob, micro_prob,
                     draw_policy_max_quiet, asym_prob, early_dead_draw, use_gumbel,
-                    tactical_leaf_qsearch, strategic_prob,
+                    tactical_leaf_qsearch, strategic_prob, official_rules, elite_expert,
                 ))
 
             ctx = mp.get_context("spawn")
@@ -2494,7 +2515,7 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
                     curriculum_prob, midgame_prob, resign_enabled, opp_mix,
                     mcts_batch_size, opp_tag, contempt, focal_sims, focal_prob, micro_prob,
                     draw_policy_max_quiet, asym_prob, early_dead_draw, use_gumbel,
-                    tactical_leaf_qsearch, strategic_prob,
+                    tactical_leaf_qsearch, strategic_prob, official_rules, elite_expert,
                 ))
             if workers > 1 and len(jobs) > 1:
                 with Pool(len(jobs)) as pool:
