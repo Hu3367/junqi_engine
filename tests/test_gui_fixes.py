@@ -222,3 +222,55 @@ class TestGuiFixes(unittest.TestCase):
         self.assertNotIn(Action("move", (6, 3), (5, 0)), top4_acts)
         self.assertNotIn(Action("move", (6, 3), (7, 0)), top4_acts)
         self.assertNotIn(Action("move", (6, 3), (8, 4)), top4_acts)
+
+    def test_gui_visible_engines_and_pure_nn_gumbel_v7_5(self):
+        """测试 GUI 面板仅展示实战引擎（移除混合智能与原生APK按钮）并将纯神经MCTS接入 V7.5 + Gumbel MCTS。"""
+        from junqi.ai import NNAgent, default_v3_model_path
+        from junqi.gui import DIFFICULTY_PRESETS, VISIBLE_ENGINES
+
+        expected_vals = ("p4_hybrid", "expert", "nn")
+        self.assertEqual(tuple(v for v, _ in VISIBLE_ENGINES), expected_vals)
+        self.assertEqual(tuple(self.app.engine_radiobuttons.keys()), expected_vals)
+        self.assertNotIn("hybrid", self.app.engine_radiobuttons)
+        self.assertNotIn("apk", self.app.engine_radiobuttons)
+        self.assertEqual(self.app.engine_radiobuttons["nn"].cget("text"), "纯神经MCTS")
+
+        self.app.new_game(human_seat=0)
+        self.app.ai_engine.set("nn")
+        self.assertEqual(self.app._active_model_path(), default_v3_model_path())
+
+        ag1, spec1 = self.app._get_configured_agent("nn", diff_level=1, seed=42)
+        self.assertIsInstance(ag1, NNAgent)
+        self.assertTrue(ag1.use_gumbel)
+        self.assertTrue(ag1.mcts.use_gumbel)
+        self.assertFalse(ag1.mcts.tactical_leaf_qsearch)
+        self.assertEqual(ag1.simulations, DIFFICULTY_PRESETS[1]["nn_sims"])
+        self.assertEqual(ag1.mcts.simulations, DIFFICULTY_PRESETS[1]["nn_sims"])
+        self.assertEqual(getattr(ag1, "_model_path", None), default_v3_model_path())
+
+        # 切换算力档位时复用同一缓存实例并同步更新模拟预算
+        ag2, _ = self.app._get_configured_agent("nn", diff_level=2, seed=43)
+        self.assertIs(ag1, ag2)
+        self.assertEqual(ag2.simulations, DIFFICULTY_PRESETS[2]["nn_sims"])
+        self.assertEqual(ag2.mcts.simulations, DIFFICULTY_PRESETS[2]["nn_sims"])
+
+        # 真实调用纯神经 Gumbel MCTS 决策与胜率条
+        scored, reached_d, elapsed_s = self.app._run_agent_decision(
+            "nn", self.app.state, diff_level=1, seed=42, avoid=set(), topn=3
+        )
+        self.assertIsNone(reached_d)
+        self.assertGreaterEqual(elapsed_s, 0.0)
+        self.assertGreaterEqual(len(scored), 1)
+        self.assertIn(scored[0][0], self.app.state.legal_actions())
+        self.assertGreater(scored[0][1], 0.0)
+        self.assertLessEqual(scored[0][1], 1.0 + 1e-6)
+
+        r_pct, d_pct, b_pct = self.app.get_winrate()
+        self.assertAlmostEqual(r_pct + d_pct + b_pct, 100.0, places=3)
+
+        # 着法日志正确回显 Gumbel 模拟数而非搜索层数
+        act0 = scored[0][0]
+        self.app.do_action(act0, ai_meta={"engine": "nn", "nn_sims": spec1["nn_sims"], "elapsed_s": 0.15})
+        last_log = self.app.log_lines[-1][1]
+        self.assertIn(f"[Gumbel {spec1['nn_sims']}sims, 0.1s]", last_log)
+

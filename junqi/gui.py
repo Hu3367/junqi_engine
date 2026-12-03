@@ -92,12 +92,27 @@ REASON_CN = {
     "resign": "认输",
 }
 
-# P4 人机对弈算力档位预设（按时间预算自适应迭代加深，最高支持 20s 大师长考）
+# P4 人机对弈算力档位预设（按时间预算自适应迭代加深，最高支持 20s 大师长考；纯神经 MCTS 同步映射 Gumbel 模拟数）
 DIFFICULTY_PRESETS = {
-    1: {"label": "快",   "max_depth": 6,  "time_ms": 400,   "qdepth": 12, "k_worlds": 4,  "samples": 4, "apk_level": "beginner"},
-    2: {"label": "标准", "max_depth": 10, "time_ms": 1800,  "qdepth": 16, "k_worlds": 4,  "samples": 6, "apk_level": "intermediate"},
-    3: {"label": "深算", "max_depth": 14, "time_ms": 5000,  "qdepth": 18, "k_worlds": 8,  "samples": 8, "apk_level": "advanced"},
-    4: {"label": "大师", "max_depth": 20, "time_ms": 20000, "qdepth": 20, "k_worlds": 12, "samples": 8, "apk_level": "advanced"},
+    1: {"label": "快",   "max_depth": 6,  "time_ms": 400,   "qdepth": 12, "k_worlds": 4,  "samples": 4, "nn_sims": 64,   "apk_level": "beginner"},
+    2: {"label": "标准", "max_depth": 10, "time_ms": 1800,  "qdepth": 16, "k_worlds": 4,  "samples": 6, "nn_sims": 256,  "apk_level": "intermediate"},
+    3: {"label": "深算", "max_depth": 14, "time_ms": 5000,  "qdepth": 18, "k_worlds": 8,  "samples": 8, "nn_sims": 640,  "apk_level": "advanced"},
+    4: {"label": "大师", "max_depth": 20, "time_ms": 20000, "qdepth": 20, "k_worlds": 12, "samples": 8, "nn_sims": 1600, "apk_level": "advanced"},
+}
+
+# GUI 主面板展示的有效对战引擎（旧版 hybrid / apk 仅保留后端兼容，不再展示）
+VISIBLE_ENGINES = (
+    ("p4_hybrid", "P4混合智能"),
+    ("expert", "专家搜索"),
+    ("nn", "纯神经MCTS"),
+)
+
+ENGINE_LABELS = {
+    "p4_hybrid": "P4混合智能",
+    "expert": "专家搜索",
+    "nn": "纯神经MCTS",
+    "hybrid": "混合智能",
+    "apk": "原生APK",
 }
 
 
@@ -293,17 +308,18 @@ class GuiApp:
 
         self.ai_engine = tk.StringVar(value="p4_hybrid")
         self._agent_cache: dict = {}
+        self.engine_radiobuttons: dict[str, tk.Radiobutton] = {}
         adv_engine = tk.Frame(p, bg=BG)
         adv_engine.pack(pady=2, fill="x", padx=6)
         tk.Label(adv_engine, text="AI引擎:", font=FONT_S, bg=BG).grid(row=0, column=0, rowspan=2, sticky="w", padx=(0, 4))
-        tk.Radiobutton(adv_engine, text="专家搜索", variable=self.ai_engine, value="expert",
-                       font=FONT_S, bg=BG, command=self._on_setting_changed).grid(row=0, column=1, sticky="w")
-        tk.Radiobutton(adv_engine, text="混合智能", variable=self.ai_engine, value="hybrid",
-                       font=FONT_S, bg=BG, command=self._on_setting_changed).grid(row=0, column=2, sticky="w", padx=(4, 0))
-        tk.Radiobutton(adv_engine, text="P4混合智能", variable=self.ai_engine, value="p4_hybrid",
-                       font=FONT_S, bg=BG, command=self._on_setting_changed).grid(row=1, column=1, sticky="w")
-        tk.Radiobutton(adv_engine, text="原生APK", variable=self.ai_engine, value="apk",
-                       font=FONT_S, bg=BG, command=self._on_setting_changed).grid(row=1, column=2, sticky="w", padx=(4, 0))
+        for idx, (eng_val, eng_txt) in enumerate(VISIBLE_ENGINES):
+            r_idx, c_idx = divmod(idx, 2)
+            rb = tk.Radiobutton(
+                adv_engine, text=eng_txt, variable=self.ai_engine, value=eng_val,
+                font=FONT_S, bg=BG, command=self._on_setting_changed,
+            )
+            rb.grid(row=r_idx, column=c_idx + 1, sticky="w", padx=(4 if c_idx else 0, 0))
+            self.engine_radiobuttons[eng_val] = rb
 
         adv = tk.Frame(p, bg=BG)
         adv.pack(pady=2)
@@ -388,7 +404,7 @@ class GuiApp:
         self.log_lines = []
         self.logbox.delete(0, "end")
         eng = self.ai_engine.get()
-        eng_name = {"apk": "原生APK", "expert": "专家搜索", "p4_hybrid": "P4混合智能", "hybrid": "混合智能"}.get(eng, eng)
+        eng_name = ENGINE_LABELS.get(eng, eng)
         self.log("new", f"新局 种子={seed} 你执座位{self.human_seat}"
                         f"（{'先手' if self.human_seat == 0 else '后手'}） [{eng_name}]")
         # 对战记录（用于人类战法分析与审计回放，结束自动存 games/）
@@ -618,6 +634,8 @@ class GuiApp:
         extra_tag = ""
         if ai_meta and ai_meta.get("reached_depth"):
             extra_tag = f" [d={ai_meta['reached_depth']}, {ai_meta.get('elapsed_s', 0.0):.1f}s]"
+        elif ai_meta and ai_meta.get("nn_sims"):
+            extra_tag = f" [Gumbel {ai_meta['nn_sims']}sims, {ai_meta.get('elapsed_s', 0.0):.1f}s]"
         self.log("move", f"{'你' if st.turn == self.human_seat else 'AI'}{extra_tag}: {desc}")
         self._save_live_snapshot()
         self.refresh()
@@ -633,7 +651,7 @@ class GuiApp:
 
     def _active_model_path(self) -> str:
         from .ai import default_play_model_path, default_v3_model_path
-        if self.ai_engine.get() == "p4_hybrid":
+        if self.ai_engine.get() in ("p4_hybrid", "nn"):
             return default_v3_model_path()
         return default_play_model_path()
 
@@ -793,8 +811,22 @@ class GuiApp:
                 agent.time_limit_ms = budget_ms
                 agent.qsearch_depth = qdepth
         elif engine_type == "nn":
-            sims = {1: 30, 2: 80, 3: 160, 4: 400}.get(diff_level, 80)
-            agent = NNAgent(model_path=mp, simulations=sims, seed=seed)
+            sims = int(spec.get("nn_sims", 256))
+            nn_mp = default_v3_model_path()
+            if agent is None or getattr(agent, "_model_path", None) != nn_mp:
+                agent = NNAgent(
+                    model_path=nn_mp,
+                    simulations=sims,
+                    use_gumbel=True,
+                    tactical_leaf_qsearch=False,
+                    seed=seed,
+                )
+                agent._model_path = nn_mp
+                cache[engine_type] = agent
+            else:
+                agent.simulations = sims
+                agent.mcts.simulations = sims
+                agent.rng = random.Random(seed)
         else:
             agent = Agent(SearchConfig(depth=min(4, diff_level + 1), samples=spec["samples"]),
                           weights=self.weights, seed=seed)
@@ -811,6 +843,9 @@ class GuiApp:
         elif engine_type == "expert":
             scored, stats = agent.choose_actions(st, topn=topn, avoid=avoid, return_stats=True)
             reached_depth = stats.max_depth
+        elif engine_type == "nn":
+            scored = agent.choose_actions(st, topn=topn, avoid=avoid, history_counts=self.pos_seen)
+            reached_depth = None
         else:
             scored = agent.choose_actions(st, topn=topn, avoid=avoid)
             if hasattr(agent, "search_depth"):
@@ -1094,7 +1129,7 @@ class GuiApp:
         engine_type = self.ai_engine.get()
         diff_level = self.depth.get()
         spec = DIFFICULTY_PRESETS.get(diff_level, DIFFICULTY_PRESETS[2])
-        engine_name = {"apk": "原生APK", "expert": "专家搜索", "p4_hybrid": "P4混合智能", "hybrid": "混合智能"}.get(engine_type, engine_type)
+        engine_name = ENGINE_LABELS.get(engine_type, engine_type)
         rule_line = (f"第 {self.state.ply}/{self.cfg.max_plies} 手 · "
                      f"无吃子 {self.state.quiet}/{self.cfg.no_capture_draw_plies}"
                      f" · 循环线 {self.cfg.repetition_draw_count} 次")
@@ -1134,9 +1169,14 @@ class GuiApp:
                     "ai_seed": seed,
                     "reached_depth": reached_d,
                     "elapsed_s": round(elapsed_s, 3),
-                    "top_scored": [(str(a), round(float(s), 2)) for a, s in scored[:5]],
+                    "top_scored": [
+                        (str(a), round(float(s), 4 if engine_type == "nn" else 2))
+                        for a, s in scored[:5]
+                    ],
                     "katago_top": kg_top,
                 }
+                if engine_type == "nn":
+                    ai_meta["nn_sims"] = int(spec.get("nn_sims", 256))
                 self.result_q.put(("move", (best_act, ai_meta), gen))
             except Exception as e:
                 import traceback
@@ -1158,7 +1198,7 @@ class GuiApp:
         self.gen = getattr(self, "gen", 0)
         engine_type = self.ai_engine.get()
         diff_level = self.depth.get()
-        engine_name = {"apk": "原生APK", "expert": "专家搜索", "p4_hybrid": "P4混合智能", "hybrid": "混合智能"}.get(engine_type, engine_type)
+        engine_name = ENGINE_LABELS.get(engine_type, engine_type)
         self.status.config(text=f"计算提示 ({engine_name}) 中…")
         self.root.update_idletasks()
         st, seed = self.state.copy(), random.randrange(2 ** 30)
@@ -1210,8 +1250,11 @@ class GuiApp:
             elif kind == "hint":
                 if payload:
                     self.hint_action = payload[0][0]
-                    tips = "  |  ".join(f"{i}.{a} ({v:+.0f})"
-                                        for i, (a, v) in enumerate(payload, 1))
+                    is_nn = self.ai_engine.get() == "nn"
+                    tips = "  |  ".join(
+                        f"{i}.{a} ({v * 100:.1f}%)" if is_nn else f"{i}.{a} ({v:+.0f})"
+                        for i, (a, v) in enumerate(payload, 1)
+                    )
                     self.log("hint", f"提示: {tips}")
                 self.refresh()
             break

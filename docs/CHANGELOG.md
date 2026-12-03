@@ -20,6 +20,17 @@
 > sha256 可复现），探针/重锚/审计脚本的默认路径都已迁移。
 > 详见第二十四批（根因与修复）与第二十五批（泄漏、认输、上限、稳健性）。
 
+## [2026-12-03] 第七十四批 — P4 GUI 对战面板精简与纯神经 `V7.5 + Gumbel MCTS` 模式上线
+
+阶段归属：**`P4 人机对战 GUI 引擎面板精简与纯神经主战选项接线`**
+
+1. **精简 GUI 主面板引擎选项（`junqi/gui.py`）**：
+   - 从右侧面板移除实战价值较低的旧版 `混合智能`（`hybrid`）与 `原生APK`（`apk`）单选按钮（后端分支保留兼容历史测试与脚本），仅展示三项核心对战引擎：**`P4混合智能`（默认）、`专家搜索`、`纯神经MCTS`**。
+2. **升级隐藏 `nn` 分支至 `V7.5 + Gumbel Stochastic MCTS`（`junqi/gui.py`、`tests/test_gui_fixes.py`）**：
+   - `nn` 模式切换至 `default_v3_model_path()`（现役 `models/v7_5_74ch_wdl_rl.pt`），启用 `use_gumbel=True`、`tactical_leaf_qsearch=False`（纯神经网络主导 + 显式分层暗池机会节点），按四档算力映射 `64 / 256 / 640 / 1600 sims` 并跨步复用缓存实例；
+   - `_active_model_path()`、`_run_agent_decision()`（透传 `history_counts=self.pos_seen`）、着法日志（回显 `[Gumbel Nsims, X.Xs]`）与【提示】栏（回显策略概率百分比）全链路适配 `nn` 模式；
+   - 同步更新 `README.md` 与 `tests/test_gui_fixes.py` 专项回归测试。
+
 ## [2026-12-03] 第七十三批 — 阶段 3 过夜全闭环收官：修复 `search.py` 漏口翻棋根纪律接线（`JBS-L1` `CP_05` 恶手清零）+ `V7.5` 八代冠军精英联盟高模（`64/120`）自博弈与保留多阶段平均 BN 超级轨迹汤 `models/v7_5_74ch_wdl_rl.pt` 正式晋升（`gumbel48 v2.1 = 92.05` / `p4_hybrid v2-Hard = 86.33` 双刷新高、104 局代际赛 `51.44%`、全盘纯神经 `3W/21D/0L` 零败绩，P1/P2/P3/P4）
 
 阶段归属：**`P1 修复 junqi/search.py 根节点 a.kind == "flip" 漏接 compute_root_urgency_adjustment 缺陷 + P2 零泄漏 V7.4_Soup 高分歧挖掘（datasets/v7_5_disagreement_anchors_74ch.npz，265 条）+ P3 八代冠军精英联盟 [V5.1..V7.4_Soup] + Batch 71/72/73 expert3_nnue40(nnue_v8_mb) 12 轮高模（sims=64/focal=120）官方 70 步对称自博弈 + 同盆地多阶段平均 BN 超级轨迹汤（1,472 局累计融合）+ P4 104 局空载代际门控与默认主力晋升`**（全程 `world=None` / `ch35 == 0.0` 零底牌泄漏、零中间奖励塑造；严格按官方 `list.cfg` 终局码赋予复盘 Value；`models/best.pt`、`v5_1..v7_4_soup`、`nnue_v1..v8` 及冻结 `junqi/jbs_v2_hard.py` SHA256 逐字节零改动）。
