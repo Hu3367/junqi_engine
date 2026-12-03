@@ -20,6 +20,27 @@
 > sha256 可复现），探针/重锚/审计脚本的默认路径都已迁移。
 > 详见第二十四批（根因与修复）与第二十五批（泄漏、认输、上限、稳健性）。
 
+## [2026-12-04] 第七十六批 — 5.8 小时过夜全自动双螺旋演进（Phase 0~4：`711` 条新零泄漏分歧错题 + `V7.7` 768 局 + `NNUE v9` 87.6k 蒸馏 + `V7.8` 576 局高精镜像自博弈）与严格硬门控严选收官（保留现役 `V7.5 + NNUE v8`，P1/P2/P3/P4）
+
+阶段归属：**`P2 两轮零泄漏 V7.5 高分歧挖掘（324 + 387 = 711 条，ch35 == 0.0）与 Batch 73 纯手工零漂移 44,000 + 4,400 NNUE v9 教师重标定 + P3 过夜双螺旋自博弈（V7.7 16 轮 768 局真对称 PCR 镜像双局；V7.8 12 轮 576 局零快步稀释 64/128 高精镜像双局）+ P4 三段全空载权威门控（80g + 128g + 104g，合计 312 局直面 + 192 局 JBS-L2）与严守门控纪律归档`**（全程 `world=None` / `ch35 == 0.0` 零底牌泄漏、零中间奖励塑造、客观离散 WDL 终局标签；`models/best.pt`、`v5_1..v7_6`、`nnue_v1..v8` 与冻结 `junqi/jbs_v2_hard.py` SHA256 逐字节零改动）。
+
+1. **Phase 0 & Phase 3.1：两轮独立种子零泄漏 `V7.5` 高分歧错题挖掘（`reports/v7_7_disagreement_mining.json`、`reports/v7_8_disagreement_mining.json`）**：
+   - 使用 Batch 73 修复漏口翻棋接线后的 `NNUE v8` 强教师，在 `p1_v7_74ch/train`（零触碰 `val/test` 与根目录 `games/game_2026*.json`）、随机全盘与全 7 轨微战区分别按独立种子 `202677` / `202678` 挖掘 `324/1038` 与 `387/1120`（合计 **`711` 条**，`ch35_max_abs == 0.0`）全新高分歧错题池。
+2. **Phase 1：`V7.7` 16 轮 768 局真对称 PCR + 384 副镜像双局与空载 80 局门控（`scripts/run_v7_7_overnight_spiral_rl.py`、`reports/v7_7_74ch_wdl_rl_train.json`、`reports/batch76_v7_7_gate.json`）**：
+   - 连续 **16/16 轮**零熔断通过冻结 `p1_v7_74ch/test` 探针，仅耗时 **`76.4 min`**（RTX 4080 SUPER 吞吐 **`2,480.8 局面/s`**），内部三候选（保留同盆地平均 BN）择优输出 `wise_soup_35_65_avgbn` -> `models/v7_7_74ch_wdl_rl.pt`；
+   - 空载门控实测：**80 局直面 `V7.5` 以 `11胜59和10负 = 50.62%` 胜出**（24 局全盘 `p4hybrid_ms220 = 52.08% [5W/15D/4L]`、32 局 `JBS-L2 = 51.56% [5W/23D/4L]`、24 局全盘 `Gumbel-36 = 47.92%`），冻结 `p1_test BalAcc` 刷新至 **`0.4963`**（vs `V7.5 0.4928`）、宏观 `100.0%`、四局临床 **13/13** 全过；
+   - 因 64 局 `JBS-L2 vs expert2` 为 `17W/42D/5L = 59.38% (SPRT=accept_h1, LLR=+3.46)` 距 `60.0%` 线差 `0.62pp`，且 `gumbel48 v2.1 = 90.35`（vs `V7.5 92.05`）、`Gumbel-36 = 47.92% < 48%`，硬门控 `promote_recommended=False`，严格保持 `CHAMP_1 = models/v7_5_74ch_wdl_rl.pt`。
+3. **Phase 2：零漂移 `NNUE v9`（`models/nnue_v9_mb.jnnue`）全量重标定、蒸馏与空载 128 局门控（`scripts/eval_nnue_v9_gate.py`、`reports/nnue_v9_mb_train.json`、`reports/batch76_nnue_v9_gate.json`）**：
+   - 使用 Batch 73 纯手工 `nnue_weight=0.0` 重标定 `44,000 train + 4,400 val`（`14.7 min`，`mean_d=3.85`，跨 split Zobrist 零重叠），联合 `V7.5` 宏观 WDL 在 `N=87,623` 样本上从 `nnue_v8_mb` 热启动蒸馏 20 轮产出 `models/nnue_v9_mb.jnnue`（`493.2 KB`，跨全 5 桶 Python/C++ **`max_abs_diff == 0.0`**，`2272 ns/叶`）；
+   - 离线指标全线优于 `v8`：`V9-Val@0.40 SearchMAE 16.530 -> 16.397`（全 5 桶严格正增益），冻结 `p1_test@1.00 AUC 0.8473 -> 0.8483`；`p4_hybrid` 四大靶场全平 `v8`（`L1=100 / v2.1=100 / v2-Hard=86.17 / v3=100.0`），64 局 `JBS-L2 vs expert2 = 60.16% (accept_h1, LLR=+3.86)`；
+   - 因双种子 128 局直面 `nnue_v8_mb` 战成 **`24W/80D/24L = 50.00%`**（`48.44% + 51.56%`）且 `expert3_nnue40 JBS-L1` 微降至 `97.22`，硬门控 `promote_recommended=False`，严守“不得仅凭离线 MAE/AUC 下降覆写现役主力”原则保留 `DEFAULT_NNUE_PATH = models/nnue_v8_mb.jnnue`。
+4. **Phase 3 & 4：`V7.8` 12 轮 576 局零快步稀释（`64/128, p=0.38`）十代精英池高精自博弈与空载 104 局终极门控（`scripts/eval_overnight_final_gate.py`、`reports/v7_8_74ch_wdl_rl_train.json`、`reports/batch76_overnight_final_gate.json`）**：
+   - 连续 **12/12 轮**零熔断完成 576 局高精镜像双局（仅耗时 **`73.8 min`**，峰值吞吐 **`3,525.1 局面/s`**），`p1_val BalAcc` 刷出历史新高 **`0.5202`**（内部 12 局决胜选出 `wise_soup_55_45_avgbn` -> `models/v7_8_74ch_wdl_rl.pt`）；
+   - 空载 104 局门控实测：在生产预算 **`24g FullBoard p4hybrid_ms350` 以 `9胜11和4负 = 60.42%` 强势击败 `V7.5`**、`p1_test BalAcc = 0.4957`、四局临床 **13/13** 全过；但受 `p4hybrid_ms220 (41.67%)`、`32g L2 (45.31%)` 与 `Gumbel-36 (47.92%)` 拖累，104 局合计 **`15W/71D/18L = 48.56%`**，`64g L2 vs expert2 = 59.38% (accept_h1)`，`gumbel48 v2.1 = 89.15 < 92.05`，`promote_recommended=False`；
+   - **严格保留现役双冠主力 `models/v7_5_74ch_wdl_rl.pt + models/nnue_v8_mb.jnnue`**，将 `V7.7 / NNUE v9 / V7.8` 三份过夜候选及完整 SHA256/空载证据诚实归档入 `models/MANIFEST.jsonl`。
+5. **关键工程定证（饱和平台诊断与下代突破方向）**：
+   - `V7.6r2 / V7.7 / V7.8` 三代对照一致表明：在现役 `74ch 12×128` 主干 + 含大量早期弱代（`V5.1..V7.3`）的 `elite_league` 池 + `MCTS` 单纯续训下，`V7.5` 已逼近该盆地 0-ply 战术锐度上限（继续续训虽能小幅提升 `p1_test BalAcc` 至 `0.496` 并产出局部混合爆发，但会稳定将 `bare v2.1` 从 `79.85` 柔化至 `75.5~77.5`）；`NNUE v9` 在 1648 稀疏特征 + 纯手工 `nnue_w=0.0` 基线上也已逼近容量瓶颈。后续突破应转向：**剔除 `V5.1..V7.3` 弱代重构纯强手池 + 引入 `p4_hybrid` C++ 根搜教师协同蒸馏 + V8 架构/特征换代**。
+
 ## [2026-12-04] 第七十五批 — P3 自博弈四维提速与显式探索基础设施落地（端到端 `2.24×` 提速 / 决胜产出 `3.73×` / RTX 4080 SUPER 动态攒批优化）+ `V7.6` 实盘验证与空载门控严选（保留 `V7.5` 默认位，P3/P4）
 
 阶段归属：**`P3 真对称 Playout Cap Randomization + 同初始暗阵镜像双局 + 开中局受控非恶手分叉探索 + 多档 Contempt 对手池 + MCTS 零和步距速胜打破平局项 + GPU 集中推理动态攒批升级 + P4 V7.6 80 局空载代际门控严选`**（全程 `world=None` / `ch35 == 0.0` 零底牌泄漏、零中间奖励塑造；严格保持客观终局 WDL 训练标签；`models/best.pt`、`v5_1..v7_5`、`nnue_v1..v8` 及冻结 `junqi/jbs_v2_hard.py` SHA256 逐字节零改动）。

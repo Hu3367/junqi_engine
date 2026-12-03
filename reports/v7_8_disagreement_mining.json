@@ -1,0 +1,20 @@
+{
+  "stage": "Batch 73 Step 2 — P2 V7.5 Zero-Leakage V7.4_Soup Disagreement Mining (NNUE v8 Teacher)",
+  "base_model": "models/v7_5_74ch_wdl_rl.pt",
+  "inspected": 1120,
+  "kept_anchors": 387,
+  "by_source": {
+    "half_board_brawl": 31,
+    "simplify_3v2": 7,
+    "open_endgame_sprint": 40,
+    "sapper_escort": 34,
+    "fortress_breaker": 25,
+    "human_p1_train": 147,
+    "encirclement_2v1": 16,
+    "open_fullboard": 67,
+    "bomb_commander_duel": 20
+  },
+  "ch35_max_abs": 0.0,
+  "elapsed_sec": 215.26,
+  "out_npz": "datasets/v7_8_disagreement_anchors_74ch.npz"
+}

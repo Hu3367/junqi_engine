@@ -1,0 +1,685 @@
+{
+  "batch": 76,
+  "stage": "P3 / P4 (V7.8 Overnight Spiral Final Unloaded 6D + 104g Gate vs V7.5)",
+  "tag": "V7.8",
+  "active_nnue": "models/nnue_v8_mb.jnnue",
+  "candidate_model": "models/v7_8_74ch_wdl_rl.pt",
+  "candidate_sha256": "2edccb3a5819bdff054c10e53634f81bee910b4f8978fdc680f5c630c794fffa",
+  "baseline_model": "models/v7_5_74ch_wdl_rl.pt",
+  "elapsed_sec": 6073.5,
+  "offline_base": {
+    "value_health": {
+      "n": 9381,
+      "mae": 0.5020790696144104,
+      "auc": 0.7861300655621986,
+      "class_acc": 0.5243577443769321,
+      "balanced_acc": 0.4928330315546899,
+      "per_class_recall": {
+        "0": 0.4422,
+        "1": 0.5906,
+        "2": 0.4457
+      },
+      "pred_counts": {
+        "Win": 2248,
+        "Draw": 4862,
+        "Loss": 2271
+      },
+      "true_counts": {
+        "Win": 2128,
+        "Draw": 5144,
+        "Loss": 2109
+      },
+      "max_pred_prop": 0.5183,
+      "collapse_warning": false,
+      "resign": {
+        "fired": 0,
+        "correct": 0,
+        "wrong": 0,
+        "precision": null,
+        "cut_share": 0.0,
+        "threshold": -0.95
+      }
+    },
+    "accepted": true,
+    "detail": "平衡acc=0.493 (线 0.45)，MAE=0.502 (线 0.55)，AUC=0.786 (线 0.7)，塌缩=False",
+    "macro_val": {
+      "dpo_cases": 225,
+      "macro_good_rate": 1.0,
+      "macro_bad_rate": 0.0,
+      "macro_wdl_kl": 0.2043
+    },
+    "blunder_val": {
+      "samples": 907,
+      "top1_near_opt_rate": 0.3693,
+      "blunder_rate_25": 0.2459,
+      "mean_regret": 31.01
+    },
+    "sharpness": {
+      "mean_max_p1": 0.0037,
+      "mean_entropy": 7.6104
+    }
+  },
+  "offline_cand": {
+    "value_health": {
+      "n": 9381,
+      "mae": 0.5042477250099182,
+      "auc": 0.7815486885777745,
+      "class_acc": 0.5195608144121096,
+      "balanced_acc": 0.495741109829061,
+      "per_class_recall": {
+        "0": 0.4591,
+        "1": 0.5696,
+        "2": 0.4585
+      },
+      "pred_counts": {
+        "Win": 2346,
+        "Draw": 4647,
+        "Loss": 2388
+      },
+      "true_counts": {
+        "Win": 2128,
+        "Draw": 5144,
+        "Loss": 2109
+      },
+      "max_pred_prop": 0.4954,
+      "collapse_warning": false,
+      "resign": {
+        "fired": 0,
+        "correct": 0,
+        "wrong": 0,
+        "precision": null,
+        "cut_share": 0.0,
+        "threshold": -0.95
+      }
+    },
+    "accepted": true,
+    "detail": "平衡acc=0.496 (线 0.45)，MAE=0.504 (线 0.55)，AUC=0.782 (线 0.7)，塌缩=False",
+    "macro_val": {
+      "dpo_cases": 225,
+      "macro_good_rate": 1.0,
+      "macro_bad_rate": 0.0,
+      "macro_wdl_kl": 0.2045
+    },
+    "blunder_val": {
+      "samples": 907,
+      "top1_near_opt_rate": 0.3649,
+      "blunder_rate_25": 0.2481,
+      "mean_regret": 31.8
+    },
+    "sharpness": {
+      "mean_max_p1": 0.004,
+      "mean_entropy": 7.5972
+    }
+  },
+  "jbs_base": {
+    "p4_hybrid": {
+      "jbs_l1": 100.0,
+      "jbs_l1_bl": 0.0,
+      "jbs_v2_1": 100.0,
+      "jbs_v2_1_bl": 0.0,
+      "jbs_v2_hard": 86.33,
+      "jbs_v2_hard_bl": 0.0,
+      "jbs_v3": 99.06,
+      "jbs_v3_bl": 0.0
+    },
+    "gumbel_mcts_48": {
+      "jbs_v2_1": 92.05,
+      "jbs_v2_1_bl": 0.03,
+      "jbs_v3": 67.81,
+      "jbs_v3_bl": 0.125
+    },
+    "nn_policy": {
+      "jbs_v2_1": 79.85,
+      "jbs_v2_1_bl": 0.08,
+      "jbs_v3": 64.69,
+      "jbs_v3_bl": 0.25
+    }
+  },
+  "jbs_cand": {
+    "p4_hybrid": {
+      "jbs_l1": 100.0,
+      "jbs_l1_bl": 0.0,
+      "jbs_v2_1": 100.0,
+      "jbs_v2_1_bl": 0.0,
+      "jbs_v2_hard": 85.67,
+      "jbs_v2_hard_bl": 0.0,
+      "jbs_v3": 98.12,
+      "jbs_v3_bl": 0.0
+    },
+    "gumbel_mcts_48": {
+      "jbs_v2_1": 89.15,
+      "jbs_v2_1_bl": 0.05,
+      "jbs_v3": 67.4,
+      "jbs_v3_bl": 0.1667
+    },
+    "nn_policy": {
+      "jbs_v2_1": 75.5,
+      "jbs_v2_1_bl": 0.11,
+      "jbs_v3": 62.81,
+      "jbs_v3_bl": 0.25
+    }
+  },
+  "h2h_24g_fullboard_gumbel36": {
+    "spec": "gumbel_mcts_36",
+    "total_games": 24,
+    "boards": 12,
+    "wins_a": 1,
+    "draws": 21,
+    "losses_a": 2,
+    "score_rate_a": 0.4792,
+    "avg_plies": 301.8,
+    "end_reasons": {
+      "no_capture": 20,
+      "immobilized": 1,
+      "flag": 2,
+      "repetition": 1
+    },
+    "elapsed_sec": 695.65
+  },
+  "h2h_24g_fullboard_p4hybrid_ms220": {
+    "spec": "p4hybrid_ms220",
+    "total_games": 24,
+    "boards": 12,
+    "wins_a": 3,
+    "draws": 14,
+    "losses_a": 7,
+    "score_rate_a": 0.4167,
+    "avg_plies": 258.2,
+    "end_reasons": {
+      "flag": 4,
+      "no_capture": 11,
+      "repetition": 3,
+      "perpetual_chase": 3,
+      "immobilized": 3
+    },
+    "elapsed_sec": 1571.66
+  },
+  "h2h_24g_fullboard_p4hybrid_ms350": {
+    "spec": "p4hybrid_ms350",
+    "total_games": 24,
+    "boards": 12,
+    "wins_a": 9,
+    "draws": 11,
+    "losses_a": 4,
+    "score_rate_a": 0.6042,
+    "avg_plies": 273.8,
+    "end_reasons": {
+      "no_capture": 8,
+      "immobilized": 6,
+      "repetition": 3,
+      "flag": 5,
+      "perpetual_chase": 2
+    },
+    "elapsed_sec": 2547.16
+  },
+  "h2h_32g_l2_hybrid": {
+    "agent_a": "p4_hybrid(v7_8_74ch_wdl_rl.pt,260ms)",
+    "agent_b": "p4_hybrid(v7_5_74ch_wdl_rl.pt,260ms)",
+    "spec_a": "p4_hybrid",
+    "spec_b": "p4_hybrid",
+    "total_games": 32,
+    "boards_per_track": 4,
+    "elapsed_sec": 574.37,
+    "wins_a": 2,
+    "draws": 25,
+    "losses_a": 5,
+    "score_rate_a": 0.4531,
+    "decisive_win_rate_a": 0.2857,
+    "elo_diff_a": -32.7,
+    "wilson_95_ci": [
+      0.2951,
+      0.6212
+    ],
+    "paired_z": {
+      "n": 16,
+      "mean": 0.90625,
+      "sd": 0.32755406678389243,
+      "se": 0.08188851669597311,
+      "z": -1.1448491654582649,
+      "p_two_sided": 0.25227164484119996
+    },
+    "paired_delta": {
+      "n": 16,
+      "mean": -58.12832234002976,
+      "sd": 135.22514603076692,
+      "se": 33.80628650769173,
+      "t": -1.7194530469001437,
+      "p_two_sided": 0.08553191018819208,
+      "pos": 4,
+      "neg": 11,
+      "sign_p": 0.12133525035848217
+    },
+    "sprt": {
+      "llr": -8.109351672043385,
+      "lower": -2.9444389791664403,
+      "upper": 2.9444389791664403,
+      "decision": "accept_h0",
+      "elo0": 0.0,
+      "elo1": 65.0
+    },
+    "end_reasons": {
+      "flag": 5,
+      "no_capture": 23,
+      "repetition": 1,
+      "immobilized": 2,
+      "micro_ply_cap": 1
+    },
+    "loop_or_limit_draw_rate": 0.7812,
+    "avg_plies": 87.3,
+    "quality_metrics": {
+      "adv_conversion_rate_a": 0.5,
+      "adv_conversion_rate_b": 0.5,
+      "fortress_hold_rate_a": 0.5,
+      "fortress_hold_rate_b": 0.5,
+      "ping_pong_per_100_moves_a": 21.39,
+      "ping_pong_per_100_moves_b": 18.92,
+      "avg_win_plies_a": 110.0,
+      "avg_win_plies_b": 39.4
+    },
+    "tracks": {
+      "half_board_brawl": {
+        "games": 8,
+        "wins_a": 0,
+        "draws": 5,
+        "losses_a": 3,
+        "score_rate_a": 0.3125,
+        "avg_plies": 66.0
+      },
+      "fortress_breaker": {
+        "games": 8,
+        "wins_a": 2,
+        "draws": 4,
+        "losses_a": 2,
+        "score_rate_a": 0.5,
+        "avg_plies": 103.0
+      },
+      "bomb_commander_duel": {
+        "games": 8,
+        "wins_a": 0,
+        "draws": 8,
+        "losses_a": 0,
+        "score_rate_a": 0.5,
+        "avg_plies": 88.0
+      },
+      "open_endgame_sprint": {
+        "games": 8,
+        "wins_a": 0,
+        "draws": 8,
+        "losses_a": 0,
+        "score_rate_a": 0.5,
+        "avg_plies": 92.4
+      }
+    }
+  },
+  "h2h_104g_total": {
+    "games": 104,
+    "wins_cand": 15,
+    "draws": 71,
+    "losses_cand": 18,
+    "score_rate": 0.4856
+  },
+  "jbs_l2_64g_cand_vs_expert2": {
+    "agent_a": "p4_hybrid(v7_8_74ch_wdl_rl.pt,350ms)",
+    "agent_b": "expert2",
+    "spec_a": "p4_hybrid",
+    "spec_b": "expert2",
+    "total_games": 64,
+    "boards_per_track": 8,
+    "elapsed_sec": 480.44,
+    "wins_a": 17,
+    "draws": 42,
+    "losses_a": 5,
+    "score_rate_a": 0.5938,
+    "decisive_win_rate_a": 0.7727,
+    "elo_diff_a": 65.9,
+    "wilson_95_ci": [
+      0.4715,
+      0.7054
+    ],
+    "paired_z": {
+      "n": 32,
+      "mean": 1.1875,
+      "sd": 0.24593468841898236,
+      "se": 0.04347552147751577,
+      "z": 4.312771730569565,
+      "p_two_sided": 1.6122054973377676e-05
+    },
+    "paired_delta": {
+      "n": 32,
+      "mean": 87.82672965957215,
+      "sd": 114.91063955779116,
+      "se": 20.313523115449314,
+      "t": 4.323559687820776,
+      "p_two_sided": 1.535315747305327e-05,
+      "pos": 25,
+      "neg": 2,
+      "sign_p": 2.296710873340749e-05
+    },
+    "sprt": {
+      "llr": 3.457253482389148,
+      "lower": -2.9444389791664403,
+      "upper": 2.9444389791664403,
+      "decision": "accept_h1",
+      "elo0": 0.0,
+      "elo1": 65.0
+    },
+    "end_reasons": {
+      "flag": 18,
+      "no_capture": 35,
+      "micro_ply_cap": 4,
+      "repetition": 3,
+      "immobilized": 4
+    },
+    "loop_or_limit_draw_rate": 0.6562,
+    "avg_plies": 72.9,
+    "quality_metrics": {
+      "adv_conversion_rate_a": 1.0,
+      "adv_conversion_rate_b": 0.375,
+      "fortress_hold_rate_a": 0.625,
+      "fortress_hold_rate_b": 0.0,
+      "ping_pong_per_100_moves_a": 8.21,
+      "ping_pong_per_100_moves_b": 45.42,
+      "avg_win_plies_a": 25.5,
+      "avg_win_plies_b": 68.2
+    },
+    "tracks": {
+      "half_board_brawl": {
+        "games": 16,
+        "wins_a": 4,
+        "draws": 10,
+        "losses_a": 2,
+        "score_rate_a": 0.5625,
+        "avg_plies": 73.4
+      },
+      "fortress_breaker": {
+        "games": 16,
+        "wins_a": 8,
+        "draws": 5,
+        "losses_a": 3,
+        "score_rate_a": 0.6562,
+        "avg_plies": 70.1
+      },
+      "bomb_commander_duel": {
+        "games": 16,
+        "wins_a": 2,
+        "draws": 14,
+        "losses_a": 0,
+        "score_rate_a": 0.5625,
+        "avg_plies": 81.3
+      },
+      "open_endgame_sprint": {
+        "games": 16,
+        "wins_a": 3,
+        "draws": 13,
+        "losses_a": 0,
+        "score_rate_a": 0.5938,
+        "avg_plies": 66.9
+      }
+    }
+  },
+  "clinical_3games_audit": [
+    {
+      "case_id": "G1_idx59_perpetual_chase_save_jun",
+      "idx": 59,
+      "desc": "移开排长打通2x3并借长捉判负救军长",
+      "orig_played": "(11, 1)->(11, 0)",
+      "v7_top3": [
+        [
+          "flip(5, 2)",
+          -310.07
+        ],
+        [
+          "flip(8, 4)",
+          -313.53
+        ],
+        [
+          "flip(7, 2)",
+          -314.31
+        ]
+      ],
+      "root_wdl": [
+        0.0813,
+        0.6661,
+        0.2526
+      ],
+      "depth": 5,
+      "mcts_sims": 1082,
+      "elapsed_s": 2.541
+    },
+    {
+      "case_id": "G1_idx163_no_rail_hang",
+      "idx": 163,
+      "desc": "拒走营长滑入红军长铁道枪口",
+      "orig_played": "(9, 2)->(10, 2)",
+      "v7_top3": [
+        [
+          "(8, 2)->(8, 3)",
+          -570.87
+        ],
+        [
+          "(8, 2)->(8, 1)",
+          -575.77
+        ],
+        [
+          "(8, 2)->(7, 2)",
+          -580.35
+        ]
+      ],
+      "root_wdl": [
+        0.0063,
+        0.185,
+        0.8086
+      ],
+      "depth": 6,
+      "mcts_sims": 886,
+      "elapsed_s": 2.523
+    },
+    {
+      "case_id": "G2_idx14_opening_flip_tempo",
+      "idx": 14,
+      "desc": "开局弃边角无害排长优先邻营翻棋",
+      "orig_played": "(7, 3)->(7, 4)",
+      "v7_top3": [
+        [
+          "flip(10, 0)",
+          67.32
+        ],
+        [
+          "flip(6, 3)",
+          66.06
+        ],
+        [
+          "flip(4, 4)",
+          64.23
+        ]
+      ],
+      "root_wdl": [
+        0.4709,
+        0.3149,
+        0.2142
+      ],
+      "depth": 6,
+      "mcts_sims": 782,
+      "elapsed_s": 2.541
+    },
+    {
+      "case_id": "G2_idx142_preserve_live_sapper",
+      "idx": 142,
+      "desc": "大优面对3雷铁桶拒兑唯一活工兵",
+      "orig_played": "(8, 0)->(3, 0)",
+      "v7_top3": [
+        [
+          "(7, 1)->(6, 0)",
+          267.7
+        ],
+        [
+          "(8, 0)->(6, 2)",
+          259.37
+        ],
+        [
+          "(7, 1)->(6, 1)",
+          259.1
+        ]
+      ],
+      "root_wdl": [
+        0.6634,
+        0.3089,
+        0.0277
+      ],
+      "depth": 6,
+      "mcts_sims": 934,
+      "elapsed_s": 2.531
+    },
+    {
+      "case_id": "G3_idx136_inferior_bomb_or_safe",
+      "idx": 136,
+      "desc": "劣势双师守营期炸弹威慑/护旗翻棋",
+      "orig_played": "(9, 2)->(10, 2)",
+      "v7_top3": [
+        [
+          "(8, 2)->(8, 3)",
+          -183.49
+        ],
+        [
+          "(9, 3)->(8, 4)",
+          -186.08
+        ],
+        [
+          "flip(11, 3)",
+          -186.1
+        ]
+      ],
+      "root_wdl": [
+        0.009,
+        0.2331,
+        0.7579
+      ],
+      "depth": 5,
+      "mcts_sims": 509,
+      "elapsed_s": 2.543
+    },
+    {
+      "case_id": "G3_idx164_inferior_bomb_activity",
+      "idx": 164,
+      "desc": "劣势双炸对军师梯队寻机拆核求拖和",
+      "orig_played": "flip(0, 4)",
+      "v7_top3": [
+        [
+          "(4, 1)->(3, 0)",
+          -249.94
+        ],
+        [
+          "flip(0, 4)",
+          -254.08
+        ],
+        [
+          "(4, 1)->(4, 0)",
+          -254.18
+        ]
+      ],
+      "root_wdl": [
+        0.0102,
+        0.364,
+        0.6258
+      ],
+      "depth": 6,
+      "mcts_sims": 579,
+      "elapsed_s": 2.522
+    },
+    {
+      "case_id": "G3_idx180_no_jun_hang",
+      "idx": 180,
+      "desc": "旅长拒送红军长且守营连长不乱弃营",
+      "orig_played": "(0, 1)->(1, 1)",
+      "v7_top3": [
+        [
+          "(4, 1)->(5, 0)",
+          -271.82
+        ],
+        [
+          "(4, 1)->(4, 0)",
+          -274.12
+        ],
+        [
+          "flip(1, 2)",
+          -275.97
+        ]
+      ],
+      "root_wdl": [
+        0.004,
+        0.2589,
+        0.737
+      ],
+      "depth": 6,
+      "mcts_sims": 610,
+      "elapsed_s": 2.525
+    },
+    {
+      "case_id": "G3_idx204_hold_camp_fortress",
+      "idx": 204,
+      "desc": "尾盘师长安全入营坚守不盲返出营送死",
+      "orig_played": "(9, 3)->(10, 3)",
+      "v7_top3": [
+        [
+          "(9, 2)->(9, 1)",
+          -303.75
+        ],
+        [
+          "(9, 2)->(10, 2)",
+          -307.72
+        ],
+        [
+          "(9, 3)->(8, 3)",
+          -308.81
+        ]
+      ],
+      "root_wdl": [
+        0.0065,
+        0.1049,
+        0.8886
+      ],
+      "depth": 5,
+      "mcts_sims": 1144,
+      "elapsed_s": 2.524
+    }
+  ],
+  "clinical_game_20261202_audit": {
+    "ply_37": {
+      "chosen": "走(4,1)->(4,2)",
+      "passed": true
+    },
+    "ply_87": {
+      "chosen": "走(6,0)->(5,0)",
+      "passed": true
+    },
+    "ply_93": {
+      "chosen": "走(4,1)->(5,0)",
+      "passed": true
+    },
+    "ply_197": {
+      "chosen": "走(0,3)->(0,2)",
+      "passed": true
+    },
+    "ply_205": {
+      "chosen": "走(0,3)->(0,4)",
+      "passed": true
+    },
+    "passed_count": 5
+  },
+  "promote_recommended": false,
+  "sha256_integrity": {
+    "models/best.pt": "9552b5b8019e859629e3f8bd0d4ae32c793bfbc83eb55ad91f4b0ccc66d5eee6",
+    "models/v5_1_62ch_rl.pt": "2f6d91d25330331b83859109ec00b0c09af5cde15cf23572979b0898d3f31e10",
+    "models/v6_1_74ch_rl.pt": "f70652af64e4fcdba7fa9874231ba56ea92463d5a4f03754790a4f4b2b983299",
+    "models/v7_1_74ch_wdl_rl.pt": "de592c981b6b4e26dae96e3b57d11be042f5fa76ddb37fecc8c28cacfa8db1e0",
+    "models/v7_2_74ch_wdl_rl.pt": "fc1fe19e9e2a36caba49e3fcf88d4cf432d1f86ba767a33258dcf73c93a69555",
+    "models/v7_3_74ch_wdl_rl.pt": "4e80a693205d5502e0d70abd1508e347df7100562ff66d25ac659ebd62a1cf92",
+    "models/v7_4_74ch_wdl_rl.pt": "0c5603b6417267466a322018b748fc8de9313283973da50429f7ead36fe57d3a",
+    "models/v7_4_soup_74ch_wdl_rl.pt": "b4586941dd25810d21a5179cc33b560a3e67e4b1afffeadf9d695b7fd7aa7d83",
+    "models/v7_5_74ch_wdl_rl.pt": "0e1b80b9c8d4f29e892d070ca88ddc6dd4c0cedf24accfc9ea24714784beb9ad",
+    "models/v7_6_74ch_wdl_rl.pt": "c574ce28416d1956ee4ed2a64ba7792f6572ee9e3dfd7bd5a04037a377b10b53",
+    "models/nnue_v5_mb.jnnue": "e19d327d5dee4b8e07ae23dd75efa19490bd580516f74cff503586178b9fbc6e",
+    "models/nnue_v8_mb.jnnue": "a319de4fe50cab867f942cf0a41d5f336505c1c6b6bf710b1ab242397b2d21aa",
+    "junqi/jbs_v2_hard.py": "9397a7d59003f773ac43b9e2fe28dc8cee4b8c3cd2fa8121588f8c1468ab8772"
+  }
+}
