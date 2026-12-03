@@ -197,7 +197,7 @@ class GPUInferenceServer:
         num_workers: int,
         device: str = "cuda",
         max_batch_states: int = 256,
-        coalesce_sec: float = 0.0003,
+        coalesce_sec: float = 0.0012,
     ):
         if not models:
             raise ValueError("GPUInferenceServer 至少需要注册 1 个模型")
@@ -310,6 +310,9 @@ class GPUInferenceServer:
             n_states = int(first[2].shape[0])
 
             # 动态微批合并：立刻排空队列中已到达的并发请求，必要时做亚毫秒级等待凑满大 Batch
+            # 在 RTX 4080 等现代显卡上 bs=64..128 与 bs=8 前向耗时几乎相同（~7ms 核启动受限），
+            # 适当凑齐 >= num_workers//2 个并发请求可使吞吐成倍放大。
+            target_reqs = min(self.num_workers, max(4, (self.num_workers * 3) // 4))
             deadline = time.perf_counter() + self.coalesce_sec
             while n_states < self.max_batch_states:
                 try:
@@ -320,8 +323,8 @@ class GPUInferenceServer:
                     reqs.append(nxt)
                     n_states += int(nxt[2].shape[0])
                 except queue.Empty:
-                    if self.num_workers > 1 and len(reqs) < min(4, self.num_workers) and time.perf_counter() < deadline:
-                        time.sleep(0)
+                    if self.num_workers > 1 and len(reqs) < target_reqs and time.perf_counter() < deadline:
+                        time.sleep(0.0001)
                         continue
                     break
 

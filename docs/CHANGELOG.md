@@ -20,6 +20,24 @@
 > sha256 可复现），探针/重锚/审计脚本的默认路径都已迁移。
 > 详见第二十四批（根因与修复）与第二十五批（泄漏、认输、上限、稳健性）。
 
+## [2026-12-04] 第七十五批 — P3 自博弈四维提速与显式探索基础设施落地（端到端 `2.24×` 提速 / 决胜产出 `3.73×` / RTX 4080 SUPER 动态攒批优化）+ `V7.6` 实盘验证与空载门控严选（保留 `V7.5` 默认位，P3/P4）
+
+阶段归属：**`P3 真对称 Playout Cap Randomization + 同初始暗阵镜像双局 + 开中局受控非恶手分叉探索 + 多档 Contempt 对手池 + MCTS 零和步距速胜打破平局项 + GPU 集中推理动态攒批升级 + P4 V7.6 80 局空载代际门控严选`**（全程 `world=None` / `ch35 == 0.0` 零底牌泄漏、零中间奖励塑造；严格保持客观终局 WDL 训练标签；`models/best.pt`、`v5_1..v7_5`、`nnue_v1..v8` 及冻结 `junqi/jbs_v2_hard.py` SHA256 逐字节零改动）。
+
+1. **MCTS 零和步距速胜微调、受控分叉探索与一步夺旗根捷径（`junqi/mcts.py`）**：
+   - 新增 `apply_speed_tiebreak(value, tree_depth, speed_tiebreak)`（严格零和乘性微折扣 $v \cdot (1-\epsilon)^{\min(d,12)}$，仅用于 MCTS 树内反向传播，绝不修改客观终局训练标签）：保证优势快胜严格高于慢胜、劣势顽强延缓严格高于速死，且慢胜仍远高于和棋；
+   - 新增 `select_branching_exploration_action`（从 Top-2..4 且相对概率 $\ge 0.08 \cdot p_{\max}$ 的非恶手候选中抽取替代走法，仅推进探索轨迹、绝不污染存入 Policy 池的高模 `pi_vec`）；
+   - 在 `MCTS.search` 根节点补齐纯公共态一步夺旗捷径，保障低模拟 PCR 快步永不漏杀。
+2. **真对称 PCR、同初始暗阵镜像双局、多档 Contempt 与 GPU 攒批提速（`junqi/train_rl.py`、`junqi/gpu_infer_server.py`、`tests/test_p3_throughput_and_exploration.py`）**：
+   - 抽离 `_sample_selfplay_start` 实现 `paired_antithetic=True` 同初始暗阵镜像双局（两局共享完全一致隐藏底牌，严格互换先后手与激进度配对，并分层低方差抽样对手池）；
+   - 实装真对称 Playout Cap Randomization（`fast_sims` 快步不进 Policy 池仅入客观 Value 池，且在 `best` 对战中对手侧对称挂载 `mcts1_focal`、低暗子残局 `<=8` 纳入高张力保护、`expert` 陪练局保持 `>=32 sims` 战术底线）；
+   - 严格限定 `explore_branch_prob` 仅在开中局暗子充裕时（`remaining_hidden_count() >= 14`）生效，杜绝微战区/残局 `ply=0` 起局误触发分叉送局；
+   - 定位 RTX 4080 SUPER 核启动受限瓶颈（`bs=8` 与 `bs=64` 均约 `7ms`），将 `GPUInferenceServer` 攒批窗口调优至 `1.2ms`、每轮无放回共享至多 2 个活跃对手槽位，实测 24 局空载对照（`reports/p3_pcr_antithetic_bench.json`）端到端提速 **`2.24×`（`257.4s -> 114.9s`，`5.60 -> 12.53 局/min`）**、决胜产出 **`3.73×`**、决胜客观 Value 产出 **`13.6×`**（`ch35 == 0.0`）。
+3. **`V7.6` 实盘验证训练与空载六维 + 80 局代际门控严选（`scripts/run_v7_6_pcr_antithetic_rl.py`、`scripts/eval_batch75_v7_6_gate.py`、`reports/batch75_v7_6_grand_gate.json`、`models/MANIFEST.jsonl`）**：
+   - 首版试训暴露出“微战区 `ply=0` 误触发分叉 + `fast_sims=12` 对低暗子残局过浅”导致 `gumbel48 v2.1` 滑落至 `86.75` 的根因；修复后 `V7.6r2`（8 轮 × 48 局 = 384 局 / 192 副镜像双局，仅耗 `40.0 min`，较 `V7.5` 同 384 局提速 `2.0×`，GPU 吞吐峰达 `2,437.5 局面/s`）`gumbel48 v2.1` 反弹 `+3.25` 至 `90.00`；
+   - 空载门控实测：`V7.6r2` 冻结 `p1_v7_74ch/test` 创 **`BalAcc=0.494`（`MAE=0.502 / AUC=0.785`）**、`bare v3 = 64.90 (+0.21)`、`p4_hybrid` 三靶场满分（`L1=100 / v2.1=100 / v3=100`，`v2-Hard=85.67` 零恶手）、四局真人 13/13 全过，并在 **24 局全盘 25v25 `p4hybrid_ms220` 以 `4胜17和3负 = 52.08%` 正面战胜 `V7.5`**（32 局 `JBS-L2` 战平 `50.00%`）；
+   - 因 24 局全盘 `Gumbel-36` 为 `0W/22D/2L (45.83%)`、80 局合计 `49.38%` 且 64 局 `JBS-L2 vs expert2` 为 `58.59% (SPRT=continue)`，严格遵守 `AGENTS.md` 硬门控纪律**保留 `models/v7_5_74ch_wdl_rl.pt` 默认主力不变**，将 `models/v7_6_74ch_wdl_rl.pt` 诚实归档入 `models/MANIFEST.jsonl` 供后续结合 `V7.5` 新分歧错题开展 12–16 轮长程冲刺。
+
 ## [2026-12-03] 第七十四批 — P4 GUI 对战面板精简与纯神经 `V7.5 + Gumbel MCTS` 模式上线
 
 阶段归属：**`P4 人机对战 GUI 引擎面板精简与纯神经主战选项接线`**

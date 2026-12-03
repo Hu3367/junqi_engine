@@ -472,13 +472,72 @@ def _terminal_value(state: GameState, root_turn: Optional[int] = None,
 VIRTUAL_VALUE = 1.0
 
 
-def _backpropagate(search_path, value: float, leaf_state: GameState) -> None:
+def apply_speed_tiebreak(value: float, tree_depth: int, speed_tiebreak: float) -> float:
+    """KataGo 风格极小零和步距打破平局微调（仅用于搜索树反向传播，绝不修改客观终局训练标签）。
+
+    采用严格零和乘性微折扣：v_adj = v * (1 - eps) ** min(tree_depth, 12)，
+    其中 eps = clip(speed_tiebreak, 0.0, 0.015)：
+    - 胜势 (v > 0)：快胜严格高于慢胜，且最慢胜仍远高于和棋 0.0；
+    - 劣势 (v < 0)：顽强延缓严格高于速死，且和棋 0.0 仍远高于慢负；
+    - 零和对称：(-v) * scale == -(v * scale)，和棋 0.0 不变。
+    """
+    eps = min(0.015, max(0.0, float(speed_tiebreak)))
+    if eps <= 0.0 or tree_depth <= 0 or value == 0.0:
+        return float(value)
+    d = min(12, int(tree_depth))
+    return float(value) * ((1.0 - eps) ** d)
+
+
+def select_branching_exploration_action(
+    chosen_act: Action,
+    pi_dict: Dict[Action, float],
+    rng: random.Random,
+    *,
+    min_rel_prob: float = 0.08,
+    max_rank: int = 4,
+) -> Tuple[Action, bool]:
+    """受控非恶手次优分叉探索（仅用于自博弈行棋探索，绝不污染存入 Policy 池的高模 `pi_vec`）。
+
+    从 `pi_dict` 排名前 `max_rank` 且相对概率不低于 `min_rel_prob * p_max` 的合理次优候选中
+    按概率权重抽取一个异于 `chosen_act` 的替代着法，打开新棋路接受高模搜索与真实终局检验；
+    若无安全次优候选（如唯一救子/必杀），原样返回 `(chosen_act, False)` 绝不强行送子。
+    """
+    if not pi_dict or len(pi_dict) <= 1:
+        return chosen_act, False
+    ranked = sorted(pi_dict.items(), key=lambda kv: kv[1], reverse=True)
+    p_max = float(ranked[0][1])
+    if p_max <= 1e-12:
+        return chosen_act, False
+    threshold = max(1e-9, float(min_rel_prob) * p_max)
+    alts: List[Tuple[Action, float]] = []
+    for act, prob in ranked[: max(2, int(max_rank))]:
+        if act != chosen_act and float(prob) >= threshold:
+            alts.append((act, float(prob)))
+    if not alts:
+        return chosen_act, False
+    acts_alt = [a for a, _ in alts]
+    weights_alt = [p for _, p in alts]
+    picked = rng.choices(acts_alt, weights=weights_alt, k=1)[0]
+    return picked, True
+
+
+def _backpropagate(
+    search_path,
+    value: float,
+    leaf_state: GameState,
+    speed_tiebreak: float = 0.0,
+) -> None:
     """反向传播（串行、波式与 Gumbel Sequential Halving 共用同一套算术）。"""
     leaf_turn = leaf_state.turn if not leaf_state.is_terminal() else (1 - leaf_state.turn)
-    for item in reversed(search_path):
+    for rev_idx, item in enumerate(reversed(search_path)):
         p_node, act, turn = item[0], item[1], item[2]
         out_node: Optional[MCTSNode] = item[3] if len(item) > 3 else None
-        step_val = value if turn == leaf_turn else -value
+        raw_step_val = value if turn == leaf_turn else -value
+        step_val = (
+            apply_speed_tiebreak(raw_step_val, rev_idx + 1, speed_tiebreak)
+            if speed_tiebreak > 0.0
+            else raw_step_val
+        )
         p_node.visit_count += 1
         child_node = p_node.children[act]
         child_node.visit_count += 1
@@ -594,7 +653,8 @@ class MCTS:
                  gumbel_c_scale: float = 0.10,
                  stratified_flip: Optional[bool] = None,
                  tactical_leaf_qsearch: bool = False,
-                 use_wdl_contempt: Optional[bool] = None):
+                 use_wdl_contempt: Optional[bool] = None,
+                 speed_tiebreak: float = 0.0):
         self.net = net
         self.simulations = simulations
         self.c_puct = c_puct
@@ -610,6 +670,7 @@ class MCTS:
         self.gumbel_c_scale = float(gumbel_c_scale)
         self.stratified_flip = bool(use_gumbel) if stratified_flip is None else bool(stratified_flip)
         self.tactical_leaf_qsearch = bool(tactical_leaf_qsearch)
+        self.speed_tiebreak = min(0.015, max(0.0, float(speed_tiebreak)))
         self.use_wdl_contempt = (
             bool(getattr(net, "use_macro_wdl", False))
             if use_wdl_contempt is None
@@ -657,6 +718,24 @@ class MCTS:
             pi_vec = np.zeros(3650, dtype=np.float32)
             pi_vec[action_to_index(acts[0])] = 1.0
             return acts[0], pi_vec, pi_dict, [], None
+
+        # P0 规则级一步夺旗捷径（纯公共信息：仅检查合法走法落点是否为已翻开敌军旗，
+        # 既保证低模拟 PCR 快步永不漏杀，也直接对齐基线 §5 P0 必杀要求）
+        for a in acts:
+            if a.kind == "move" and a.to is not None:
+                tgt = root_state.board.get(a.to)
+                if tgt is not None and tgt.revealed and tgt.rank == Rank.QI:
+                    pi_dict = {a: 1.0}
+                    pi_vec = np.zeros(3650, dtype=np.float32)
+                    pi_vec[action_to_index(a)] = 1.0
+                    ch_win = MCTSNode(prior=1.0)
+                    ch_win.visit_count = max(1, int(self.simulations))
+                    ch_win.value_sum = float(ch_win.visit_count)
+                    root.children[a] = ch_win
+                    root.visit_count = ch_win.visit_count
+                    root.is_expanded = True
+                    self.last_root_wdl = (1.0, 0.0, 0.0)
+                    return a, pi_vec, pi_dict, [], 1.0
 
         rep_limit = tree_repetition_limit(root_state)
         root_turn = root_state.turn
@@ -823,7 +902,7 @@ class MCTS:
                     state.winner, state.win_reason = adjudicate_repetition(sim_quiet_steps, state)
 
             value = _eval_and_expand_single(state, node, sim_history)
-            _backpropagate(search_path, value, state)
+            _backpropagate(search_path, value, state, speed_tiebreak=self.speed_tiebreak)
 
         def _select_leaf(
             virtual: Dict[Tuple[MCTSNode, Action], Tuple[int, float]],
@@ -949,7 +1028,7 @@ class MCTS:
                     _expand_node(picked[k][3], acts_curr, pol_leaf)
 
             for k, (path, state, _hist, _node) in enumerate(picked):
-                _backpropagate(path, values[k], state)
+                _backpropagate(path, values[k], state, speed_tiebreak=self.speed_tiebreak)
 
         # =====================================================================
         # 分支 A：Gumbel Stochastic MCTS（Gumbel Top-k + Sequential Halving + Completed Q）

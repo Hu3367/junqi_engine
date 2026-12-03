@@ -36,7 +36,7 @@ from .encoder import (ACTION_SPACE_SIZE, NUM_CHANNELS, encode_state_np,
                       legal_action_mask)
 from .endgame_gen import gen_endgame
 from .eval_gate import run_gate            # P0 修复 R3：统一门控实现（唯一真源）
-from .mcts import MCTS
+from .mcts import MCTS, select_branching_exploration_action
 from .net import JunqiNet, state_scalars
 from .selfplay import play_game
 from .state import GameState, adjudicate_repetition, deal, position_key
@@ -1146,15 +1146,87 @@ def is_high_tension_state(state: GameState) -> bool:
     return False
 
 
-def _selfplay_worker_chunk(job_args):
-    """子进程任务：执行 n_games 局自对弈（支持残局课程采样、中盘注入与多样化对手池）。
-    P0 修复（§3.1.5）：子进程内所有随机源由 base_seed 统一派生。
+def sample_multi_contempt_pair(
+    base_contempt: float,
+    levels: Tuple[float, ...] | List[float] | None,
+    rng: random.Random,
+) -> Tuple[float, float]:
+    """为一对自博弈对局抽样多档激进度组合 `(c_a, c_b)`（纯函数，可单测）。
+    - 若未配置 `levels`，退化为对称 `(base_contempt, base_contempt)`；
+    - 60% 抽对称档位 `(c, c)`（覆盖稳健 0.0 / 均衡 / 锐利破和），
+      40% 抽高低对抗档位 `(c_hi, c_lo)`，迫使模型同时磨炼攻坚破垒与逆风守和；
+    - 镜像双局中 A/B 互换 `(c_a, c_b)` 与 `(c_b, c_a)`，保证双方先手/激进度期望 100% 对称无偏。
+    """
+    if not levels:
+        c = float(base_contempt)
+        return c, c
+    clean = sorted({max(0.0, min(0.45, float(x))) for x in levels})
+    if not clean:
+        c = float(base_contempt)
+        return c, c
+    if len(clean) == 1 or rng.random() < 0.60:
+        c = rng.choice(clean)
+        return c, c
+    return clean[-1], clean[0]
 
-    P3/B1（2026-09-18）：`opp_net_tag` 把"best 对手"区分为 `best_released`
-    （等于已发布的 best.pt）与 `best_snapshot`（池内历史快照）。P4.4 的
-    "真实对手多样性"门槛要求日志能证明实际占比，且需知道 best 里有多少是
-    历史快照（对手结构去近亲繁殖的量化依据）。5 类主键保持不变，
-    两个子类只是**额外**计数，不改变抽签。
+
+def _sample_selfplay_start(
+    rng: random.Random,
+    cfg: RuleConfig,
+    *,
+    micro_prob: float = 0.0,
+    strategic_prob: float = 0.0,
+    curriculum_prob: float = 0.0,
+    midgame_prob: float = 0.0,
+) -> Tuple[GameState, RuleConfig]:
+    """抽取单局或同阵镜像双局共享的起始盘面与对应规则配置（100% 保持原分布）。"""
+    r_start = rng.random()
+    if micro_prob > 0 and r_start < micro_prob:
+        from .micro_sandbox import ALL_MICRO_TRACKS, gen_micro_scenario
+        from .state import mirror_state
+        track = ALL_MICRO_TRACKS[rng.randrange(len(ALL_MICRO_TRACKS))]
+        st = gen_micro_scenario(track, rng, cfg=cfg)
+        if rng.random() < 0.5:
+            st = mirror_state(st)
+        return st, cfg
+    if strategic_prob > 0 and r_start < micro_prob + strategic_prob:
+        from .strategic_sandbox import sample_strategic_curriculum_state
+        official_cfg = RuleConfig()
+        st, _strat_tag = sample_strategic_curriculum_state(rng, cfg=official_cfg)
+        return st, official_cfg
+    if curriculum_prob > 0 and r_start < micro_prob + strategic_prob + curriculum_prob:
+        mb = rng.uniform(-0.6, 0.6)
+        fortress_flag = rng.random() < 0.5 and abs(mb) < 0.3
+        st = gen_endgame(
+            rng, cfg,
+            material_balance=mb,
+            hidden_k=rng.randint(2, 5),
+            my_engineers=rng.randint(0, 1),
+            opp_engineers=0 if fortress_flag else rng.randint(0, 1),
+            fortress=fortress_flag,
+        )
+        return st, cfg
+    if midgame_prob > 0 and r_start < micro_prob + strategic_prob + curriculum_prob + midgame_prob:
+        starts = _load_midgame_starts()
+        st = None
+        if starts:
+            try:
+                cand = GameState.from_json(rng.choice(starts), cfg)
+                if not cand.is_terminal() and cand.legal_actions():
+                    if cand.hidden_positions():
+                        cand = cand.instantiate(cand.sample_world(rng, reveal=False))
+                    st = cand
+            except (ValueError, KeyError):
+                st = None
+        if st is None:
+            st = deal(rng, cfg)
+        return st, cfg
+    return deal(rng, cfg), cfg
+
+
+def _selfplay_worker_chunk(job_args):
+    """子进程任务：执行 n_games 局自对弈（支持残局课程采样、中盘注入、真 PCR、同阵镜像双局与多档 Contempt）。
+    P0 修复（§3.1.5）：子进程内所有随机源由 base_seed 统一派生。
     """
     (net_dict, opp_net_dict, n_games, sims, c_puct, device_str,
      base_seed, cur_prob, mid_prob, resign_enabled, opp_mix,
@@ -1171,6 +1243,12 @@ def _selfplay_worker_chunk(job_args):
     strategic_prob = float(extra_args[9]) if len(extra_args) > 9 else 0.0
     official_rules = bool(extra_args[10]) if len(extra_args) > 10 else False
     elite_expert = bool(extra_args[11]) if len(extra_args) > 11 else False
+    fast_sims = int(extra_args[12]) if len(extra_args) > 12 else 0
+    paired_antithetic = bool(extra_args[13]) if len(extra_args) > 13 else False
+    explore_branch_prob = float(extra_args[14]) if len(extra_args) > 14 else 0.0
+    explore_branch_max_ply = int(extra_args[15]) if len(extra_args) > 15 else 28
+    multi_contempt_levels = tuple(extra_args[16]) if len(extra_args) > 16 and extra_args[16] else ()
+    speed_tiebreak = float(extra_args[17]) if len(extra_args) > 17 else 0.0
     torch.set_num_threads(1)
     random.seed(base_seed)
     np.random.seed(base_seed % (2 ** 32))
@@ -1200,52 +1278,135 @@ def _selfplay_worker_chunk(job_args):
     opp_counter = Counter()
     game_records = []
 
-    for i in range(n_games):
-        seed = base_seed + i
-        # S1 修复：按 OPP_MIX 显式配比选择对手；net1（已发布模型权重）由主循环无条件注入，
-        # 不再依赖池内快照数（打破“晋升→扩池→多样性”死锁）
-        rng_game = random.Random(seed * 10007 + 7)
-        opp_type = opponent_type_for(rng_game.random(), net1_available=net1 is not None,
-                                     mix=opp_mix)
+    def _build_opp(opp_type: str, seed_i: int):
         opp_strat = None
         target_net1 = None
         if opp_type == "best":
-            target_net1 = net1          # 池快照仅 1 个时即已发布 best 本体
+            target_net1 = net1
         elif opp_type == "expert":
             from .selfplay import ExpertStrategy
             if elite_expert:
                 from .config import EvalWeights
-                opp_strat = ExpertStrategy(depth=3, time_limit_ms=45, weights=EvalWeights(nnue_weight=0.40), seed=seed)
+                opp_strat = ExpertStrategy(depth=3, time_limit_ms=45, weights=EvalWeights(nnue_weight=0.40), seed=seed_i)
             else:
-                opp_strat = ExpertStrategy(depth=2, seed=seed)
+                opp_strat = ExpertStrategy(depth=2, seed=seed_i)
         elif opp_type == "greedy":
             from .selfplay import AgentStrategy
-            opp_strat = AgentStrategy(depth=0, samples=4, seed=seed)
+            opp_strat = AgentStrategy(depth=0, samples=4, seed=seed_i)
         elif opp_type == "random":
             from .selfplay import RandomStrategy
             opp_strat = RandomStrategy()
+        return target_net1, opp_strat
+
+    eff_game_cfg = RuleConfig() if official_rules else GENERATION_CFG
+
+    if paired_antithetic and n_games >= 2:
+        n_pairs = n_games // 2
+        rng_worker = random.Random(base_seed * 2654435761 % (2 ** 32))
+        strat_u = [(p_i + rng_worker.random()) / float(n_pairs) for p_i in range(n_pairs)]
+        rng_worker.shuffle(strat_u)
+
+        for p_i in range(n_pairs):
+            pair_seed = base_seed + p_i * 2
+            rng_pair = random.Random(pair_seed * 10007 + 7)
+            opp_type = opponent_type_for(strat_u[p_i], net1_available=net1 is not None, mix=opp_mix)
+            shared_st, shared_cfg = _sample_selfplay_start(
+                rng_pair, eff_game_cfg,
+                micro_prob=micro_prob, strategic_prob=strategic_prob,
+                curriculum_prob=cur_prob, midgame_prob=mid_prob,
+            )
+            c_hi, c_lo = sample_multi_contempt_pair(contempt, multi_contempt_levels, rng_pair)
+            is_asym = (
+                asym_prob > 0.0
+                and opp_type in ("mirror", "best")
+                and rng_pair.random() < asym_prob
+            )
+            eff_sims0 = max(int(focal_sims), int(round(sims * 1.5))) if is_asym else sims
+            eff_opp_sims = max(32, int(sims) // 2) if is_asym else None
+            collect_val = (opp_type in ("mirror", "best")) and (not is_asym)
+
+            for leg in (0, 1):
+                seed_leg = pair_seed + leg
+                eff_cand_seat = leg
+                target_net1, opp_strat = _build_opp(opp_type, seed_leg)
+                opp_counter[opp_type] += 1
+                if opp_type == "best":
+                    opp_counter[opp_net_tag] += 1
+                if is_asym:
+                    opp_counter["asym_breakout"] += 1
+                    c_cand = min(0.45, float(c_hi) + 0.12)
+                    c_opp = 0.0
+                else:
+                    # 对称互换激进度配对：leg 0 (c_hi vs c_lo), leg 1 (c_lo vs c_hi)，保证双局期望完全无偏
+                    c_cand = c_hi if leg == 0 else c_lo
+                    c_opp = c_lo if leg == 0 else c_hi
+                eff_fast_sims = 0 if is_asym else (
+                    max(32, int(fast_sims)) if (fast_sims > 0 and opp_type == "expert") else fast_sims
+                )
+                p_samples, v_samples, pub_v_samples, game_record = play_selfplay_game(
+                    net0, net1=target_net1, opp_strategy=opp_strat,
+                    sims=eff_sims0, c_puct=c_puct, device=device_str,
+                    cfg=shared_cfg,
+                    seed=seed_leg, curriculum_prob=0.0, midgame_prob=0.0,
+                    resign_enabled=resign_enabled,
+                    mcts_batch_size=mcts_batch_size,
+                    collect_value=collect_val,
+                    contempt=c_cand,
+                    focal_sims=focal_sims if not is_asym else 0,
+                    focal_prob=focal_prob if not is_asym else 0.0,
+                    micro_prob=0.0,
+                    draw_policy_max_quiet=draw_policy_max_quiet,
+                    opp_sims=eff_opp_sims,
+                    opp_contempt=c_opp,
+                    early_dead_draw=early_dead_draw,
+                    use_gumbel=use_gumbel,
+                    tactical_leaf_qsearch=tactical_leaf_qsearch,
+                    strategic_prob=0.0,
+                    cand_seat=eff_cand_seat,
+                    init_state=shared_st.copy(),
+                    init_cfg=shared_cfg,
+                    fast_sims=eff_fast_sims,
+                    explore_branch_prob=explore_branch_prob,
+                    explore_branch_max_ply=explore_branch_max_ply,
+                    speed_tiebreak=speed_tiebreak,
+                )
+                game_record["pair_id"] = pair_seed
+                game_record["cand_seat"] = eff_cand_seat
+                game_record["opp_type"] = opp_type
+                game_record["contempt_cand"] = round(c_cand, 3)
+                game_record["contempt_opp"] = round(c_opp, 3)
+                all_p_samples.extend(p_samples)
+                all_v_samples.extend(v_samples)
+                all_v_samples.extend(pub_v_samples)
+                game_records.append(game_record)
+        rem_start = n_pairs * 2
+    else:
+        rem_start = 0
+
+    for i in range(rem_start, n_games):
+        seed = base_seed + i
+        rng_game = random.Random(seed * 10007 + 7)
+        opp_type = opponent_type_for(rng_game.random(), net1_available=net1 is not None,
+                                     mix=opp_mix)
+        target_net1, opp_strat = _build_opp(opp_type, seed)
         opp_counter[opp_type] += 1
         if opp_type == "best":
             opp_counter[opp_net_tag] += 1      # best_released / best_snapshot（P3/B1）
 
-        # 不对称破和算力采样（仅限 mirror/best，用于高频打出真实残局破阵胜局供 Policy 学习；
-        # 严格禁止不对称局写入 Value 池，确保 Value 校准 100% 无偏）
+        c_a, c_b = sample_multi_contempt_pair(contempt, multi_contempt_levels, rng_game)
         is_asym = (
             asym_prob > 0.0
             and opp_type in ("mirror", "best")
             and rng_game.random() < asym_prob
         )
         eff_sims0 = max(int(focal_sims), int(round(sims * 1.5))) if is_asym else sims
-        eff_contempt0 = min(0.45, float(contempt) + 0.12) if is_asym else contempt
+        eff_contempt0 = min(0.45, float(c_a) + 0.12) if is_asym else c_a
         eff_opp_sims = max(32, int(sims) // 2) if is_asym else None
-        eff_opp_contempt = 0.0 if is_asym else None
+        eff_opp_contempt = 0.0 if is_asym else (c_b if multi_contempt_levels else None)
         if is_asym:
             opp_counter["asym_breakout"] += 1
 
-        # P3 手术 1：仅在同水平对称博弈（mirror / best 且非不对称破和局）中采集无偏终局 Value 样本；
-        # 非对称外部陪练局（expert / greedy / random / asym）只采集 MCTS 策略样本，杜绝优势/劣势标偏！
         collect_val = (opp_type in ("mirror", "best")) and (not is_asym)
-        eff_game_cfg = RuleConfig() if official_rules else GENERATION_CFG
         eff_cand_seat = (seed & 1) if (official_rules or elite_expert) else 0
         p_samples, v_samples, pub_v_samples, game_record = play_selfplay_game(
             net0, net1=target_net1, opp_strategy=opp_strat,
@@ -1267,7 +1428,15 @@ def _selfplay_worker_chunk(job_args):
             tactical_leaf_qsearch=tactical_leaf_qsearch,
             strategic_prob=strategic_prob,
             cand_seat=eff_cand_seat,
+            fast_sims=0 if is_asym else (
+                max(32, int(fast_sims)) if (fast_sims > 0 and opp_type == "expert") else fast_sims
+            ),
+            explore_branch_prob=explore_branch_prob,
+            explore_branch_max_ply=explore_branch_max_ply,
+            speed_tiebreak=speed_tiebreak,
         )
+        game_record["cand_seat"] = eff_cand_seat
+        game_record["opp_type"] = opp_type
         all_p_samples.extend(p_samples)
         all_v_samples.extend(v_samples)
         all_v_samples.extend(pub_v_samples)
@@ -1735,97 +1904,72 @@ def play_selfplay_game(net0: JunqiNet, net1: Optional[JunqiNet] = None,
                        use_gumbel: bool = False,
                        tactical_leaf_qsearch: bool = False,
                        strategic_prob: float = 0.0,
-                       cand_seat: int = 0) -> Tuple[List, List, List, dict]:
-    """执行一局自对弈（支持混合对手、课程采样与认输加速），返回
+                       cand_seat: int = 0,
+                       init_state: Optional[GameState] = None,
+                       init_cfg: Optional[RuleConfig] = None,
+                       fast_sims: int = 0,
+                       explore_branch_prob: float = 0.0,
+                       explore_branch_max_ply: int = 28,
+                       speed_tiebreak: float = 0.0) -> Tuple[List, List, List, dict]:
+    """执行一局自对弈（支持混合对手、课程采样、真 Playout Cap Randomization、同阵镜像双局、
+    受控分叉探索、零和速胜微调与认输加速），返回
     (policy_samples, value_samples, public_value_samples, game_record)。
-    - curriculum_prob > 0 时按概率从残局生成器开始对弈；S2 决胜课程：
-      子力失衡 |mb|≥0.3 时禁用堡垒，优先生成可破局局面（制造 Win/Loss 样本）
-    - midgame_prob > 0 时按概率从 eval_sets/midgame.jsonl 注入中盘起始局面（文件缺失时退回完整发牌）
-    - Value 样本为 4 元组 (arr, z_cls, phase, is_world)：is_world=1 为世界模式叶子，
-      is_world=0 为公共模式根局面（S2 修复训练/评测模式失配）；标签仍为纯终局结果，未引入任何中间奖励。
-    - 认输加速（2026-09-13 计划修订）：走子方根 Value <= resign_threshold 连续
-      resign_consecutive 次己方回合（ply >= resign_min_ply）判该方认输，
-      对局按官方 code 21 语义记 ±1 终局标签——终局奖励定义不变，回滚 = resign_enabled=False。
-    - 和棋局的 quiet >= QUIET_TAIL_CUTOFF 尾部样本段在返回前丢弃（生成夹具下该段必达判和，z 恒 0）。
-    - 认输局的 Value 样本一律丢弃（标签来自模型自身判断，仅保留 Policy 样本）。
-    - game_record: {"winner", "reason", "plies", "resigned_seat"} 供决胜率统计。
     """
-    from .encoder import action_to_index
-    cfg = cfg or RuleConfig()
+    from .rules import Rank
+    cfg = init_cfg or cfg or RuleConfig()
     rng = random.Random(seed)
     resign = ResignTracker(resign_threshold, resign_consecutive, resign_min_ply) \
         if resign_enabled else None
     resigned_seat = None
 
-    r_start = rng.random()
-    if micro_prob > 0 and r_start < micro_prob:
-        from .micro_sandbox import ALL_MICRO_TRACKS, gen_micro_scenario
-        from .state import mirror_state
-        track = ALL_MICRO_TRACKS[rng.randrange(len(ALL_MICRO_TRACKS))]
-        st = gen_micro_scenario(track, rng, cfg=cfg)
-        if rng.random() < 0.5:
-            st = mirror_state(st)
-    elif strategic_prob > 0 and r_start < micro_prob + strategic_prob:
-        # V7 四大宏观大局观沙盒（保工破雷/劣势持炸求拖和/开局抢营翻棋/满营跨界拓荒）：
-        # 严格按官方实战规则 RuleConfig()（70 步无吃子判和 + 3 次重复长捉禁手）推演终局，对齐真实胜/和/负物理标尺！
-        from .strategic_sandbox import sample_strategic_curriculum_state
-        official_cfg = RuleConfig()
-        st, _strat_tag = sample_strategic_curriculum_state(rng, cfg=official_cfg)
-        cfg = official_cfg
-    elif curriculum_prob > 0 and r_start < micro_prob + strategic_prob + curriculum_prob:
-        # S2 决胜课程：扩大子力失衡幅度；失衡大时不筑堡垒，避免课程局面自带和棋答案
-        mb = rng.uniform(-0.6, 0.6)
-        fortress_flag = rng.random() < 0.5 and abs(mb) < 0.3
-        st = gen_endgame(
-            rng, cfg,
-            material_balance=mb,
-            hidden_k=rng.randint(2, 5),
-            my_engineers=rng.randint(0, 1),
-            opp_engineers=0 if fortress_flag else rng.randint(0, 1),
-            fortress=fortress_flag
-        )
-    elif midgame_prob > 0 and r_start < micro_prob + strategic_prob + curriculum_prob + midgame_prob:
-        starts = _load_midgame_starts()
-        st = None
-        if starts:
-            try:
-                cand = GameState.from_json(rng.choice(starts), cfg)
-                if not cand.is_terminal() and cand.legal_actions():
-                    if cand.hidden_positions():
-                        cand = cand.instantiate(cand.sample_world(rng, reveal=False))
-                    st = cand
-            except (ValueError, KeyError):
-                st = None
-        if st is None:
-            st = deal(rng, cfg)
+    if init_state is not None:
+        st = init_state.copy()
     else:
-        st = deal(rng, cfg)
+        st, cfg = _sample_selfplay_start(
+            rng, cfg,
+            micro_prob=micro_prob,
+            strategic_prob=strategic_prob,
+            curriculum_prob=curriculum_prob,
+            midgame_prob=midgame_prob,
+        )
 
-    use_focal = (int(focal_sims) > int(sims)) and (float(focal_prob) > 0.0)
-    eff_sims1 = int(opp_sims) if opp_sims is not None else int(sims)
+    high_sims = max(int(focal_sims), int(sims))
+    pcr_active = (int(fast_sims) > 0) and (high_sims > int(fast_sims)) and (float(focal_prob) > 0.0)
+    use_focal = pcr_active or ((int(focal_sims) > int(sims)) and (float(focal_prob) > 0.0))
+    base_sims0 = int(fast_sims) if pcr_active else int(sims)
+    eff_sims1 = int(opp_sims) if opp_sims is not None else base_sims0
     eff_contempt1 = float(opp_contempt) if opp_contempt is not None else float(contempt)
     is_asym_opp = (opp_sims is not None and eff_sims1 < int(sims))
     is_pure_mirror = (net1 is None and opp_strategy is None and not is_asym_opp)
     c_seat = 0 if is_pure_mirror else (1 if int(cand_seat) == 1 else 0)
     opp_seat = 1 - c_seat
-    mcts0 = MCTS(net0, simulations=sims, c_puct=c_puct, device=device,
+    mcts1_net = net1 if net1 is not None else net0
+
+    fast_gumbel_k = min(6, max(4, base_sims0 // 4)) if pcr_active else 10
+    mcts0 = MCTS(net0, simulations=base_sims0, c_puct=c_puct, device=device,
                  batch_size=mcts_batch_size, contempt=contempt, use_gumbel=use_gumbel,
-                 tactical_leaf_qsearch=tactical_leaf_qsearch)
+                 gumbel_max_considered=fast_gumbel_k,
+                 tactical_leaf_qsearch=tactical_leaf_qsearch,
+                 speed_tiebreak=speed_tiebreak)
     mcts0_focal = (
-        MCTS(net0, simulations=int(focal_sims), c_puct=c_puct, device=device,
+        MCTS(net0, simulations=high_sims, c_puct=c_puct, device=device,
              batch_size=mcts_batch_size, contempt=contempt, use_gumbel=use_gumbel,
-             tactical_leaf_qsearch=tactical_leaf_qsearch)
+             tactical_leaf_qsearch=tactical_leaf_qsearch,
+             speed_tiebreak=speed_tiebreak)
         if use_focal else None
     )
-    mcts1 = MCTS(net1 if net1 is not None else net0, simulations=eff_sims1,
+    mcts1 = MCTS(mcts1_net, simulations=eff_sims1,
                  c_puct=c_puct, device=device, batch_size=mcts_batch_size,
                  contempt=eff_contempt1, use_gumbel=use_gumbel,
-                 tactical_leaf_qsearch=tactical_leaf_qsearch)
+                 gumbel_max_considered=fast_gumbel_k if (pcr_active and not is_asym_opp) else 10,
+                 tactical_leaf_qsearch=tactical_leaf_qsearch,
+                 speed_tiebreak=speed_tiebreak)
     mcts1_focal = (
-        MCTS(net0, simulations=int(focal_sims), c_puct=c_puct, device=device,
+        MCTS(mcts1_net, simulations=high_sims, c_puct=c_puct, device=device,
              batch_size=mcts_batch_size, contempt=eff_contempt1, use_gumbel=use_gumbel,
-             tactical_leaf_qsearch=tactical_leaf_qsearch)
-        if (use_focal and is_pure_mirror) else None
+             tactical_leaf_qsearch=tactical_leaf_qsearch,
+             speed_tiebreak=speed_tiebreak)
+        if (use_focal and (is_pure_mirror or (pcr_active and not is_asym_opp))) else None
     )
 
     root_records = []
@@ -1834,6 +1978,9 @@ def play_selfplay_game(net0: JunqiNet, net1: Optional[JunqiNet] = None,
     seen = Counter()
     recent_quiet_steps = []
     dead_draw_detail: Optional[str] = None
+    pcr_full_steps = 0
+    pcr_fast_steps = 0
+    branch_explores = 0
 
     while not st.is_terminal():
         seen[position_key(st)] += 1
@@ -1863,11 +2010,8 @@ def play_selfplay_game(net0: JunqiNet, net1: Optional[JunqiNet] = None,
 
         # 若对手座位配置了外部多样化策略（专家/贪心/随机；支持 cand_seat=0/1 先后手对称轮换）
         if st.turn == opp_seat and opp_strategy is not None:
-            # S1 修复：对手走子不再写入 one-hot 策略目标（违背 AlphaZero 语义：
-            # 策略目标必须来自训练方自身 MCTS 访问分布），该手不产生任何训练样本。
             act = opp_strategy.choose(st, rng=rng, avoid=avoid, history_counts=seen)
         else:
-            # 编码目标通道数（支持 38ch 标准版与 62ch/74ch 扩展版，注入历史重复计数）
             cand_in_ch = int(getattr(net0, "in_channels", NUM_CHANNELS))
             state_arr = encode_state_np(st, seat=st.turn, world=None,
                                         history_counts=seen, in_channels=cand_in_ch)
@@ -1878,9 +2022,17 @@ def play_selfplay_game(net0: JunqiNet, net1: Optional[JunqiNet] = None,
             if use_focal:
                 is_focal_step = False
                 if focal_mcts is not None:
-                    eff_fp = min(1.0, float(focal_prob) * 2.0) if is_high_tension_state(st) else float(focal_prob)
+                    if pcr_active:
+                        is_sharp_tactic = is_high_tension_state(st) or (st.remaining_hidden_count() <= 8)
+                        eff_fp = min(0.36, float(focal_prob) * 1.70) if is_sharp_tactic else float(focal_prob)
+                    else:
+                        eff_fp = min(1.0, float(focal_prob) * 2.0) if is_high_tension_state(st) else float(focal_prob)
                     is_focal_step = (rng.random() < eff_fp)
                 chosen_mcts = focal_mcts if is_focal_step else base_mcts
+                if is_focal_step:
+                    pcr_full_steps += 1
+                else:
+                    pcr_fast_steps += 1
                 act, pi_vec, _pi_dict, leaf_samples, root_value = chosen_mcts.search(
                     st, temperature=temp, add_noise=is_focal_step, rng=rng,
                     history_counts=seen, avoid=avoid
@@ -1894,13 +2046,37 @@ def play_selfplay_game(net0: JunqiNet, net1: Optional[JunqiNet] = None,
                 )
                 if is_cand_turn or (cand_seat == 0 and not is_asym_opp):
                     root_records.append((state_arr, mask_arr, pi_vec, st.turn, current_phase, st.quiet))
+
+            # 受控开中局主动分叉探索：仅改变实际执行走法以打开全新棋路，绝不污染已写入 root_records 的高模 pi_vec；
+            # 严格限定于开中局暗子充裕阶段（remaining_hidden_count() >= 14），绝不在低暗子残局/微战区战术局
+            # 强行偏离导致送掉必胜残局污染 Value 池，且绝不偏离一步直接吃旗必杀。
+            if (
+                explore_branch_prob > 0.0
+                and st.ply < int(explore_branch_max_ply)
+                and st.remaining_hidden_count() >= 14
+                and len(acts) > 1
+                and rng.random() < float(explore_branch_prob)
+            ):
+                is_flag_cap = (
+                    act.kind == "move"
+                    and act.to is not None
+                    and (tgt_f := st.board.get(act.to)) is not None
+                    and tgt_f.revealed
+                    and tgt_f.rank == Rank.QI
+                )
+                if not is_flag_cap:
+                    act_alt, did_branch = select_branching_exploration_action(
+                        act, _pi_dict, rng, min_rel_prob=0.08, max_rank=4
+                    )
+                    if did_branch:
+                        act = act_alt
+                        branch_explores += 1
+
             # S2：公共模式根局面同步作为 Value 样本（与靶场/GUI/混合引擎评测分布对齐）
             root_value_records.append((state_arr, st.turn, current_phase, st.quiet))
             for leaf_arr, leaf_turn in leaf_samples:
                 leaf_records.append((leaf_arr, leaf_turn, current_phase, st.quiet))
 
-            # 认输加速：走子方根估值持续深负时按官方 code 21 语义判该方认输
-            # （终局奖励定义不变；对手策略回合不参与判定）
             if resign is not None and resign.observe(st.turn, root_value, st.ply):
                 st.winner, st.win_reason = 1 - st.turn, "resign"
                 resigned_seat = st.turn
@@ -1916,9 +2092,6 @@ def play_selfplay_game(net0: JunqiNet, net1: Optional[JunqiNet] = None,
 
     final_winner = st.winner
 
-    # 和棋局的连续无吃子尾部样本丢弃（决胜局全保留；quiet 为各采样点快照）
-    # - Policy 样本采用更紧的 draw_policy_max_quiet（默认 20），剔除后半段营间互倒垃圾步；
-    # - Value 样本保持 quiet_tail_cutoff（60），确保客观 0.0 估值分布不被扭曲。
     def _tail(items, quiet_idx, cutoff=quiet_tail_cutoff):
         return _drop_draw_tail(items, final_winner, quiet_idx, cutoff)
 
@@ -1931,6 +2104,9 @@ def play_selfplay_game(net0: JunqiNet, net1: Optional[JunqiNet] = None,
         "plies": st.ply,
         "resigned_seat": resigned_seat,
         "dropped_draw_policy": dropped_draw_policy,
+        "pcr_full_steps": pcr_full_steps,
+        "pcr_fast_steps": pcr_fast_steps,
+        "branch_explores": branch_explores,
     }
     if dead_draw_detail is not None:
         game_record["dead_draw_detail"] = dead_draw_detail
@@ -2184,7 +2360,13 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
                  rep_trip_limit: float = 0.10,
                  rep_consec_limit: float = 0.05,
                  official_rules: bool = False,
-                 elite_expert: bool = False) -> JunqiNet:
+                 elite_expert: bool = False,
+                 fast_sims: int = 0,
+                 paired_antithetic: bool = False,
+                 explore_branch_prob: float = 0.0,
+                 explore_branch_max_ply: int = 28,
+                 multi_contempt_levels: Tuple[float, ...] | List[float] = (),
+                 speed_tiebreak: float = 0.0) -> JunqiNet:
     """深度强化学习自对弈训练主闭环（V2.3 + S0/S1/S2 整改）。
 
     candidate/best 分离（§3.1.3）：net 是持续训练的候选模型，门控失败不回滚；
@@ -2221,10 +2403,22 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
           else f"（{lr} -> {lr * LR_FLOOR_RATIO:.2e} 余弦衰减）"))
     print(f"Policy 分桶权重模式: {pool_weights}"
           + ("（√桶容量自适应，修复池失衡）" if pool_weights == "adaptive" else "（已验证基线 0.2/0.5/0.3）"))
-    if contempt != 0.0 or (focal_sims > sims and focal_prob > 0.0) or asym_prob > 0.0:
-        print(f"战略战术机制: Dynamic Contempt={contempt:.2f} | "
-              f"Playout Cap Randomization={'开启 (fast=' + str(sims) + ', focal=' + str(focal_sims) + ', p=' + str(focal_prob) + ')' if (focal_sims > sims and focal_prob > 0.0) else '关闭'} | "
-              f"和棋尾段Policy截断(quiet<{draw_policy_max_quiet}) | 不对称破和={asym_prob:.2f} | 真死和早停={'开' if early_dead_draw else '关'}")
+    mc_levels = tuple(float(x) for x in multi_contempt_levels) if multi_contempt_levels else ()
+    if (contempt != 0.0 or (focal_sims > sims and focal_prob > 0.0) or fast_sims > 0
+            or asym_prob > 0.0 or paired_antithetic or explore_branch_prob > 0.0
+            or mc_levels or speed_tiebreak > 0.0):
+        pcr_tag = (
+            f"真对称PCR(fast={fast_sims}, full={max(focal_sims, sims)}, p={focal_prob})"
+            if (fast_sims > 0 and max(focal_sims, sims) > fast_sims and focal_prob > 0.0)
+            else (f"焦点加权(base={sims}, focal={focal_sims}, p={focal_prob})" if (focal_sims > sims and focal_prob > 0.0) else "关闭")
+        )
+        print(f"战略探索与提速机制: Contempt={contempt:.2f}"
+              + (f" (多档池={mc_levels})" if mc_levels else "")
+              + f" | {pcr_tag}"
+              + f" | 同阵镜像双局={'开' if paired_antithetic else '关'}"
+              + f" | 分叉探索={explore_branch_prob:.2f}(ply<{explore_branch_max_ply})"
+              + f" | 零和速胜微调={speed_tiebreak:.4f}"
+              + f" | 和棋Policy截断(quiet<{draw_policy_max_quiet}) | 不对称破和={asym_prob:.2f}")
     if tactical_leaf_qsearch:
         print("MCTS 战术叶校准: 开启 (纯公共态 C++ 3-ply QSearch 无泄漏吃子/反吃校准)")
     if device == "cuda":
@@ -2447,11 +2641,17 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
               f"MCTS Sims={sims}, Batch={mcts_batch_size}, 模式={mode_desc})...", flush=True)
 
         chunk_size = max(1, games_per_epoch // workers)
+        # GPU 单卡集中推理模式下，每轮从历史池中无放回抽选至多 2 个活跃对手槽位跨 Worker 共享，
+        # 既保持多轮跨代全覆盖，又避免 8 个槽位将单次 GPU Batch 切碎导致吞吐腰斩。
+        if use_gpu_srv and len(pool_models) > 2:
+            active_pool = main_rng.sample(pool_models, 2)
+        else:
+            active_pool = pool_models
         worker_specs = []
         for w in range(workers):
             n_g = chunk_size if w < workers - 1 else games_per_epoch - chunk_size * (workers - 1)
             if n_g > 0:
-                opp_path = main_rng.choice(pool_models)
+                opp_path = active_pool[w % len(active_pool)] if use_gpu_srv else main_rng.choice(pool_models)
                 opp_tag = ("best_released"
                            if os.path.abspath(opp_path) == os.path.abspath(best_path)
                            else "best_snapshot")
@@ -2483,6 +2683,8 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
                     mcts_batch_size, opp_tag, contempt, focal_sims, focal_prob, micro_prob,
                     draw_policy_max_quiet, asym_prob, early_dead_draw, use_gumbel,
                     tactical_leaf_qsearch, strategic_prob, official_rules, elite_expert,
+                    fast_sims, paired_antithetic, explore_branch_prob, explore_branch_max_ply,
+                    mc_levels, speed_tiebreak,
                 ))
 
             ctx = mp.get_context("spawn")
@@ -2516,6 +2718,8 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
                     mcts_batch_size, opp_tag, contempt, focal_sims, focal_prob, micro_prob,
                     draw_policy_max_quiet, asym_prob, early_dead_draw, use_gumbel,
                     tactical_leaf_qsearch, strategic_prob, official_rules, elite_expert,
+                    fast_sims, paired_antithetic, explore_branch_prob, explore_branch_max_ply,
+                    mc_levels, speed_tiebreak,
                 ))
             if workers > 1 and len(jobs) > 1:
                 with Pool(len(jobs)) as pool:
@@ -2530,6 +2734,10 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
         n_finished = 0
         new_p_added = 0
         dropped_p_total = 0
+        pcr_full_total = 0
+        pcr_fast_total = 0
+        branch_exp_total = 0
+        paired_buckets: Dict[int, List[dict]] = {}
         for p_samples, v_samples, opp_counts, game_records in results:
             opp_mix_total.update(opp_counts)
             new_p_added += len(p_samples)
@@ -2543,7 +2751,53 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
                     decisive_games += 1
                 total_plies += rec.get("plies", 0)
                 dropped_p_total += int(rec.get("dropped_draw_policy", 0))
+                pcr_full_total += int(rec.get("pcr_full_steps", 0))
+                pcr_fast_total += int(rec.get("pcr_fast_steps", 0))
+                branch_exp_total += int(rec.get("branch_explores", 0))
+                if "pair_id" in rec:
+                    paired_buckets.setdefault(int(rec["pair_id"]), []).append(rec)
                 n_finished += 1
+
+        # 汇总同阵镜像双局遥测（对非 mirror 对手盘面实时反映无运气偏置的候选净胜趋势）
+        paired_summary: Optional[dict] = None
+        if paired_buckets:
+            p_boards = 0
+            p_non_mirror_boards = 0
+            p_cand_pts = 0.0
+            p_non_mirror_pts = 0.0
+            p_cand_w = p_cand_d = p_cand_l = 0
+            for _pid, pair_recs in paired_buckets.items():
+                if len(pair_recs) != 2:
+                    continue
+                p_boards += 1
+                pair_pts = 0.0
+                for pr in pair_recs:
+                    w = pr.get("winner")
+                    cs = int(pr.get("cand_seat", 0))
+                    if w is None or w == -1:
+                        pair_pts += 0.5
+                        p_cand_d += 1
+                    elif w == cs:
+                        pair_pts += 1.0
+                        p_cand_w += 1
+                    else:
+                        p_cand_l += 1
+                p_cand_pts += pair_pts
+                if pair_recs[0].get("opp_type") != "mirror":
+                    p_non_mirror_boards += 1
+                    p_non_mirror_pts += pair_pts
+            paired_summary = {
+                "boards": p_boards,
+                "cand_w": p_cand_w,
+                "cand_d": p_cand_d,
+                "cand_l": p_cand_l,
+                "score_rate": round(p_cand_pts / max(1, p_boards * 2), 4),
+                "vs_opp_boards": p_non_mirror_boards,
+                "vs_opp_score_rate": (
+                    round(p_non_mirror_pts / max(1, p_non_mirror_boards * 2), 4)
+                    if p_non_mirror_boards > 0 else None
+                ),
+            }
 
         # ⚠️ opp_mix_total 同时含 5 个主键与 best 的 2 个子键（best_released/
         # best_snapshot）；汇总口径见 summarize_opponent_mix 的 docstring
@@ -2559,9 +2813,18 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
             print(f"  best 对手来源拆分（占 best 内部比例）: {opp_mix_subsplit}", flush=True)
         # P4.4 门槛口径：配置与实际偏差 >10pp 视为不合格，这里显式给出偏差供熔断/审计
         print(f"  对手占比 vs 配置偏差 (pp): {mix_dev}", flush=True)
+        pcr_tot = pcr_full_total + pcr_fast_total
+        pcr_msg = f" | PCR全步={pcr_full_total}/{pcr_tot} ({100.0 * pcr_full_total / max(1, pcr_tot):.1f}%)" if pcr_tot > 0 else ""
+        br_msg = f" | 分叉探索={branch_exp_total}" if branch_exp_total > 0 else ""
+        pair_msg = (
+            f" | 镜像双局={paired_summary['boards']}副 (vs对手得分={paired_summary['vs_opp_score_rate']})"
+            if paired_summary else ""
+        )
         print(f"对局质量 | 决胜率: {decisive_rate:.1%} ({decisive_games}/{n_finished}) | "
               f"平均局长: {total_plies / max(n_finished, 1):.0f} 手 | 终局原因分布: {reason_mix} | "
-              f"和棋尾段Policy滤除: {dropped_p_total} 步" + (f" | 不对称破和局: {asym_cnt}" if asym_cnt else ""), flush=True)
+              f"和棋尾段Policy滤除: {dropped_p_total} 步"
+              + (f" | 不对称破和局: {asym_cnt}" if asym_cnt else "")
+              + pcr_msg + br_msg + pair_msg, flush=True)
 
         # 网络参数优化（GPU 训练，按本轮新增样本 ~2x 回放比封顶步数防过拟合）
         cur_lr = lr_for_epoch(lr, ep, start_epoch, end_epoch, schedule=lr_schedule)
@@ -2751,6 +3014,13 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
             "circuit_broken": cb_tripped,
             "circuit_triggers": cb_triggers,
             "circuit_warnings": cb_warnings,
+            "pcr_full_steps": pcr_full_total,
+            "pcr_fast_steps": pcr_fast_total,
+            "branch_explores": branch_exp_total,
+            "paired_summary": paired_summary,
+            "games_finished": n_finished,
+            "decisive_games": decisive_games,
+            "avg_plies": round(total_plies / max(n_finished, 1), 1),
             "time_sec": round(elapsed, 1),
         }
         with open(elo_log_path, "a", encoding="utf-8") as f:
@@ -2843,7 +3113,24 @@ def main():
                         help="启用 Gumbel Sequential Halving + 翻棋暗池分层精确期望 MCTS")
     parser.add_argument("--tactical-leaf-qsearch", action="store_true",
                         help="启用纯公共态 C++ 浅层 QSearch 叶节点战术校准")
+    parser.add_argument("--fast-sims", type=int, default=0,
+                        help="真 Playout Cap Randomization 快步模拟数（如 16；>0 时非焦点步快步推进不进 Policy 池）")
+    parser.add_argument("--focal-sims", type=int, default=0,
+                        help="全步/焦点步高模拟数（如 128）")
+    parser.add_argument("--focal-prob", type=float, default=0.0,
+                        help="全步/焦点步采样基础概率（如 0.22）")
+    parser.add_argument("--paired-antithetic", action="store_true",
+                        help="开启同初始暗阵镜像双局（Antithetic Paired Self-Play，抵消牌运方差）")
+    parser.add_argument("--explore-branch-prob", type=float, default=0.0,
+                        help="开中局受控非恶手次优分叉探索概率（如 0.10，不污染 Policy 目标）")
+    parser.add_argument("--explore-branch-max-ply", type=int, default=28,
+                        help="主动分叉探索生效的最大 ply 上限（默认 28）")
+    parser.add_argument("--multi-contempt", type=str, default="",
+                        help="多档激进度列表（逗号分隔，如 0.0,0.18,0.36）")
+    parser.add_argument("--speed-tiebreak", type=float, default=0.0,
+                        help="MCTS 零和步距速胜打破平局微调系数（如 0.004，严禁修改训练 Value 标签）")
     args = parser.parse_args()
+    mc_parsed = tuple(float(x.strip()) for x in args.multi_contempt.split(",") if x.strip()) if args.multi_contempt else ()
     run_training(
         epochs=args.epochs,
         games_per_epoch=args.games,
@@ -2873,6 +3160,14 @@ def main():
         require_resign_safe=args.require_resign_safe,
         use_gumbel=args.use_gumbel,
         tactical_leaf_qsearch=args.tactical_leaf_qsearch,
+        fast_sims=args.fast_sims,
+        focal_sims=args.focal_sims,
+        focal_prob=args.focal_prob,
+        paired_antithetic=args.paired_antithetic,
+        explore_branch_prob=args.explore_branch_prob,
+        explore_branch_max_ply=args.explore_branch_max_ply,
+        multi_contempt_levels=mc_parsed,
+        speed_tiebreak=args.speed_tiebreak,
     )
 
 
