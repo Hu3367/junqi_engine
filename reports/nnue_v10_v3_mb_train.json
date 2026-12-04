@@ -1,0 +1,1378 @@
+{
+  "stage": "Batch 77 — P1/P2/P4 Zero-Drift NNUE v10 (v3 1728x192 5-Bucket)",
+  "format_version": 3,
+  "input_dim": 1728,
+  "h1": 192,
+  "num_buckets": 5,
+  "out_path": "models/nnue_v10_v3_mb.jnnue",
+  "sha256": "32b19498a0355d4ba52bd19f71cbf7e0460663a6b59d328f04f14aa806e2a98e",
+  "file_bytes": 787792,
+  "warmstart_nnue": "models/nnue_v8_mb.jnnue",
+  "wdl_teacher_used": "models/v7_5_74ch_wdl_rl.pt",
+  "source_counts": {
+    "teacher_v9_train": 43976,
+    "teacher_v8_train": 26162,
+    "p1_v7_train": 43315
+  },
+  "train_samples": 113451,
+  "selected_epoch": 10,
+  "selected_checkpoint": "ep_10",
+  "step0_max_diff": 0.0,
+  "new_feat_w1_norm": 3.814,
+  "new_neur_w2_norm": 1.9762,
+  "pb_tempo_offsets": [
+    10.946,
+    12.67,
+    8.862,
+    7.898,
+    4.951
+  ],
+  "pb_wdl_offsets": [
+    0.1532,
+    0.0293,
+    0.0163,
+    0.0056,
+    0.0056
+  ],
+  "pb_val_gammas": [
+    1.15,
+    1.15,
+    0.75,
+    0.75,
+    1.15
+  ],
+  "finny_incremental_bench": {
+    "error": "bench_nnue_incremental_ns(): incompatible function arguments. The following argument types are supported:\n    1. (blob: str, iterations: typing.SupportsInt | typing.SupportsIndex) -> float\n\nInvoked with: 20000"
+  },
+  "elapsed_sec": 99.56,
+  "blend_sweep": {
+    "0.25": {
+      "teacher_v9_val": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 17.289,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.991,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5167,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4253,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9236
+      },
+      "p1_test": {
+        "wdl_mae_base": 0.5559,
+        "wdl_mae_nnue": 0.5545,
+        "wdl_mse_base": 0.475,
+        "wdl_mse_nnue": 0.4724,
+        "decisive_auc_base": 0.8419,
+        "decisive_auc_nnue": 0.8443
+      }
+    },
+    "0.35": {
+      "teacher_v9_val": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 16.651,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9915,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5159,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4241,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9244
+      },
+      "p1_test": {
+        "wdl_mae_base": 0.5559,
+        "wdl_mae_nnue": 0.554,
+        "wdl_mse_base": 0.475,
+        "wdl_mse_nnue": 0.4715,
+        "decisive_auc_base": 0.8419,
+        "decisive_auc_nnue": 0.8452
+      }
+    },
+    "0.40": {
+      "teacher_v9_val": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 16.371,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9917,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5155,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4236,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9248
+      },
+      "p1_test": {
+        "wdl_mae_base": 0.5559,
+        "wdl_mae_nnue": 0.5538,
+        "wdl_mse_base": 0.475,
+        "wdl_mse_nnue": 0.471,
+        "decisive_auc_base": 0.8419,
+        "decisive_auc_nnue": 0.8456
+      }
+    },
+    "0.50": {
+      "teacher_v9_val": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 15.908,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9921,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5147,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4225,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9254
+      },
+      "p1_test": {
+        "wdl_mae_base": 0.5559,
+        "wdl_mae_nnue": 0.5534,
+        "wdl_mse_base": 0.475,
+        "wdl_mse_nnue": 0.4703,
+        "decisive_auc_base": 0.8419,
+        "decisive_auc_nnue": 0.8464
+      }
+    },
+    "1.00": {
+      "teacher_v9_val": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 15.952,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.992,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5112,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4179,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.928
+      },
+      "p1_test": {
+        "wdl_mae_base": 0.5559,
+        "wdl_mae_nnue": 0.5519,
+        "wdl_mse_base": 0.475,
+        "wdl_mse_nnue": 0.4677,
+        "decisive_auc_base": 0.8419,
+        "decisive_auc_nnue": 0.8497
+      }
+    }
+  },
+  "bucket_val_breakdown": {
+    "pb_0": {
+      "count": 1309,
+      "mae_base": 22.445,
+      "mae_040": 17.558,
+      "gain_040": 4.887,
+      "mae_100": 16.329,
+      "gain_100": 6.116
+    },
+    "pb_1": {
+      "count": 805,
+      "mae_base": 17.246,
+      "mae_040": 14.712,
+      "gain_040": 2.535,
+      "mae_100": 14.293,
+      "gain_100": 2.954
+    },
+    "pb_2": {
+      "count": 727,
+      "mae_base": 18.74,
+      "mae_040": 18.007,
+      "gain_040": 0.732,
+      "mae_100": 18.511,
+      "gain_100": 0.229
+    },
+    "pb_3": {
+      "count": 385,
+      "mae_base": 17.116,
+      "mae_040": 16.271,
+      "gain_040": 0.845,
+      "mae_100": 16.7,
+      "gain_100": 0.416
+    },
+    "pb_4": {
+      "count": 277,
+      "mae_base": 14.348,
+      "mae_040": 11.428,
+      "gain_040": 2.92,
+      "mae_100": 11.237,
+      "gain_100": 3.112
+    }
+  },
+  "baseline_comparison": {
+    "v8_mb": {
+      "0.40": {
+        "teacher_v9_val": {
+          "search_mae_base": 19.255,
+          "search_mae_nnue": 16.603,
+          "search_corr_base": 0.9892,
+          "search_corr_nnue": 0.9914,
+          "wdl_mae_base": 0.5188,
+          "wdl_mae_nnue": 0.5156,
+          "wdl_mse_base": 0.4284,
+          "wdl_mse_nnue": 0.4237,
+          "decisive_auc_base": 0.9218,
+          "decisive_auc_nnue": 0.9249
+        },
+        "p1_test": {
+          "wdl_mae_base": 0.5559,
+          "wdl_mae_nnue": 0.5544,
+          "wdl_mse_base": 0.475,
+          "wdl_mse_nnue": 0.4722,
+          "decisive_auc_base": 0.8419,
+          "decisive_auc_nnue": 0.8445
+        }
+      },
+      "1.00": {
+        "teacher_v9_val": {
+          "search_mae_base": 19.255,
+          "search_mae_nnue": 16.062,
+          "search_corr_base": 0.9892,
+          "search_corr_nnue": 0.992,
+          "wdl_mae_base": 0.5188,
+          "wdl_mae_nnue": 0.5114,
+          "wdl_mse_base": 0.4284,
+          "wdl_mse_nnue": 0.4177,
+          "decisive_auc_base": 0.9218,
+          "decisive_auc_nnue": 0.9286
+        },
+        "p1_test": {
+          "wdl_mae_base": 0.5559,
+          "wdl_mae_nnue": 0.5531,
+          "wdl_mse_base": 0.475,
+          "wdl_mse_nnue": 0.47,
+          "decisive_auc_base": 0.8419,
+          "decisive_auc_nnue": 0.8473
+        }
+      }
+    },
+    "v9_mb": {
+      "0.40": {
+        "teacher_v9_val": {
+          "search_mae_base": 19.255,
+          "search_mae_nnue": 16.469,
+          "search_corr_base": 0.9892,
+          "search_corr_nnue": 0.9916,
+          "wdl_mae_base": 0.5188,
+          "wdl_mae_nnue": 0.5154,
+          "wdl_mse_base": 0.4284,
+          "wdl_mse_nnue": 0.4231,
+          "decisive_auc_base": 0.9218,
+          "decisive_auc_nnue": 0.9253
+        },
+        "p1_test": {
+          "wdl_mae_base": 0.5559,
+          "wdl_mae_nnue": 0.5541,
+          "wdl_mse_base": 0.475,
+          "wdl_mse_nnue": 0.4713,
+          "decisive_auc_base": 0.8419,
+          "decisive_auc_nnue": 0.845
+        }
+      },
+      "1.00": {
+        "teacher_v9_val": {
+          "search_mae_base": 19.255,
+          "search_mae_nnue": 16.02,
+          "search_corr_base": 0.9892,
+          "search_corr_nnue": 0.992,
+          "wdl_mae_base": 0.5188,
+          "wdl_mae_nnue": 0.511,
+          "wdl_mse_base": 0.4284,
+          "wdl_mse_nnue": 0.4166,
+          "decisive_auc_base": 0.9218,
+          "decisive_auc_nnue": 0.9293
+        },
+        "p1_test": {
+          "wdl_mae_base": 0.5559,
+          "wdl_mae_nnue": 0.5525,
+          "wdl_mse_base": 0.475,
+          "wdl_mse_nnue": 0.4681,
+          "decisive_auc_base": 0.8419,
+          "decisive_auc_nnue": 0.8483
+        }
+      }
+    }
+  },
+  "history": [
+    {
+      "epoch": 1,
+      "phase": "warmup",
+      "loss": 1.4597,
+      "teacher_v9_val_040": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 16.598,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9915,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5157,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4237,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9249
+      },
+      "teacher_v9_val_100": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 15.849,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9921,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5118,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4179,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9283
+      },
+      "p1_val_100": {
+        "wdl_mae_base": 0.5569,
+        "wdl_mae_nnue": 0.5513,
+        "wdl_mse_base": 0.4647,
+        "wdl_mse_nnue": 0.4581,
+        "decisive_auc_base": 0.8687,
+        "decisive_auc_nnue": 0.8737
+      },
+      "pb_gammas": [
+        1.15,
+        1.15,
+        0.9,
+        1.15,
+        1.15
+      ],
+      "sel_score": 12.437
+    },
+    {
+      "epoch": 2,
+      "phase": "warmup",
+      "loss": 1.42937,
+      "teacher_v9_val_040": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 16.508,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9916,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5152,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4231,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9252
+      },
+      "teacher_v9_val_100": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 16.01,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9921,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5104,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4164,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9288
+      },
+      "p1_val_100": {
+        "wdl_mae_base": 0.5569,
+        "wdl_mae_nnue": 0.5502,
+        "wdl_mse_base": 0.4647,
+        "wdl_mse_nnue": 0.4569,
+        "decisive_auc_base": 0.8687,
+        "decisive_auc_nnue": 0.8745
+      },
+      "pb_gammas": [
+        1.15,
+        1.15,
+        1.075,
+        1.0,
+        1.15
+      ],
+      "sel_score": 12.735
+    },
+    {
+      "epoch": 3,
+      "phase": "warmup",
+      "loss": 1.408,
+      "teacher_v9_val_040": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 16.549,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9916,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5154,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4235,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.925
+      },
+      "teacher_v9_val_100": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 15.797,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9922,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5111,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4173,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9285
+      },
+      "p1_val_100": {
+        "wdl_mae_base": 0.5569,
+        "wdl_mae_nnue": 0.5506,
+        "wdl_mse_base": 0.4647,
+        "wdl_mse_nnue": 0.4572,
+        "decisive_auc_base": 0.8687,
+        "decisive_auc_nnue": 0.8746
+      },
+      "pb_gammas": [
+        1.15,
+        1.15,
+        0.8,
+        1.0,
+        1.15
+      ],
+      "sel_score": 12.887
+    },
+    {
+      "epoch": 4,
+      "phase": "warmup",
+      "loss": 1.38847,
+      "teacher_v9_val_040": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 16.417,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9916,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5152,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.423,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9253
+      },
+      "teacher_v9_val_100": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 15.903,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9921,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5106,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4164,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9292
+      },
+      "p1_val_100": {
+        "wdl_mae_base": 0.5569,
+        "wdl_mae_nnue": 0.5501,
+        "wdl_mse_base": 0.4647,
+        "wdl_mse_nnue": 0.4568,
+        "decisive_auc_base": 0.8687,
+        "decisive_auc_nnue": 0.8746
+      },
+      "pb_gammas": [
+        1.15,
+        1.15,
+        0.825,
+        1.0,
+        1.15
+      ],
+      "sel_score": 13.155
+    },
+    {
+      "epoch": 5,
+      "phase": "joint",
+      "loss": 1.37728,
+      "teacher_v9_val_040": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 16.428,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9916,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5154,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4233,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9251
+      },
+      "teacher_v9_val_100": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 16.002,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.992,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5113,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.417,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9289
+      },
+      "p1_val_100": {
+        "wdl_mae_base": 0.5569,
+        "wdl_mae_nnue": 0.55,
+        "wdl_mse_base": 0.4647,
+        "wdl_mse_nnue": 0.456,
+        "decisive_auc_base": 0.8687,
+        "decisive_auc_nnue": 0.8753
+      },
+      "pb_gammas": [
+        1.15,
+        1.15,
+        0.8,
+        1.0,
+        1.15
+      ],
+      "sel_score": 13.149
+    },
+    {
+      "epoch": 6,
+      "phase": "joint",
+      "loss": 1.35209,
+      "teacher_v9_val_040": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 16.444,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9917,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5156,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4234,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.925
+      },
+      "teacher_v9_val_100": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 15.881,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9921,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5117,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4174,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9285
+      },
+      "p1_val_100": {
+        "wdl_mae_base": 0.5569,
+        "wdl_mae_nnue": 0.5509,
+        "wdl_mse_base": 0.4647,
+        "wdl_mse_nnue": 0.4571,
+        "decisive_auc_base": 0.8687,
+        "decisive_auc_nnue": 0.8745
+      },
+      "pb_gammas": [
+        1.15,
+        1.15,
+        0.75,
+        0.925,
+        1.15
+      ],
+      "sel_score": 13.026
+    },
+    {
+      "epoch": 7,
+      "phase": "joint",
+      "loss": 1.33198,
+      "teacher_v9_val_040": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 16.371,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9917,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5154,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4234,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9249
+      },
+      "teacher_v9_val_100": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 15.972,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9921,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5111,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4175,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9283
+      },
+      "p1_val_100": {
+        "wdl_mae_base": 0.5569,
+        "wdl_mae_nnue": 0.5499,
+        "wdl_mse_base": 0.4647,
+        "wdl_mse_nnue": 0.4569,
+        "decisive_auc_base": 0.8687,
+        "decisive_auc_nnue": 0.8742
+      },
+      "pb_gammas": [
+        1.15,
+        1.15,
+        0.775,
+        0.775,
+        1.125
+      ],
+      "sel_score": 13.142
+    },
+    {
+      "epoch": 8,
+      "phase": "joint",
+      "loss": 1.32092,
+      "teacher_v9_val_040": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 16.425,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9917,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5156,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4236,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9247
+      },
+      "teacher_v9_val_100": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 15.895,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.992,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5117,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.418,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9276
+      },
+      "p1_val_100": {
+        "wdl_mae_base": 0.5569,
+        "wdl_mae_nnue": 0.5507,
+        "wdl_mse_base": 0.4647,
+        "wdl_mse_nnue": 0.4575,
+        "decisive_auc_base": 0.8687,
+        "decisive_auc_nnue": 0.8739
+      },
+      "pb_gammas": [
+        1.15,
+        1.15,
+        0.75,
+        1.0,
+        1.15
+      ],
+      "sel_score": 12.957
+    },
+    {
+      "epoch": 9,
+      "phase": "joint",
+      "loss": 1.30551,
+      "teacher_v9_val_040": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 16.398,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9917,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5156,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4237,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9245
+      },
+      "teacher_v9_val_100": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 15.878,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9921,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5116,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4181,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9273
+      },
+      "p1_val_100": {
+        "wdl_mae_base": 0.5569,
+        "wdl_mae_nnue": 0.5507,
+        "wdl_mse_base": 0.4647,
+        "wdl_mse_nnue": 0.4574,
+        "decisive_auc_base": 0.8687,
+        "decisive_auc_nnue": 0.8736
+      },
+      "pb_gammas": [
+        1.15,
+        1.15,
+        0.8,
+        0.775,
+        1.15
+      ],
+      "sel_score": 12.949
+    },
+    {
+      "epoch": 10,
+      "phase": "joint",
+      "loss": 1.29235,
+      "teacher_v9_val_040": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 16.371,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9917,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5155,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4236,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9248
+      },
+      "teacher_v9_val_100": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 15.952,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.992,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5112,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4179,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.928
+      },
+      "p1_val_100": {
+        "wdl_mae_base": 0.5569,
+        "wdl_mae_nnue": 0.5501,
+        "wdl_mse_base": 0.4647,
+        "wdl_mse_nnue": 0.4564,
+        "decisive_auc_base": 0.8687,
+        "decisive_auc_nnue": 0.8746
+      },
+      "pb_gammas": [
+        1.15,
+        1.15,
+        0.75,
+        0.75,
+        1.15
+      ],
+      "sel_score": 13.238
+    },
+    {
+      "epoch": 11,
+      "phase": "joint",
+      "loss": 1.28275,
+      "teacher_v9_val_040": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 16.376,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9917,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5156,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4237,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9245
+      },
+      "teacher_v9_val_100": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 15.89,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9921,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5116,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4181,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9275
+      },
+      "p1_val_100": {
+        "wdl_mae_base": 0.5569,
+        "wdl_mae_nnue": 0.5504,
+        "wdl_mse_base": 0.4647,
+        "wdl_mse_nnue": 0.4568,
+        "decisive_auc_base": 0.8687,
+        "decisive_auc_nnue": 0.8739
+      },
+      "pb_gammas": [
+        1.15,
+        1.15,
+        0.75,
+        0.825,
+        1.15
+      ],
+      "sel_score": 13.121
+    },
+    {
+      "epoch": 12,
+      "phase": "joint",
+      "loss": 1.27231,
+      "teacher_v9_val_040": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 16.411,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9917,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5155,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4236,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9246
+      },
+      "teacher_v9_val_100": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 15.879,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9921,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5112,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4179,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9278
+      },
+      "p1_val_100": {
+        "wdl_mae_base": 0.5569,
+        "wdl_mae_nnue": 0.5499,
+        "wdl_mse_base": 0.4647,
+        "wdl_mse_nnue": 0.4565,
+        "decisive_auc_base": 0.8687,
+        "decisive_auc_nnue": 0.8741
+      },
+      "pb_gammas": [
+        1.15,
+        1.15,
+        0.825,
+        0.775,
+        1.15
+      ],
+      "sel_score": 13.113
+    },
+    {
+      "epoch": 13,
+      "phase": "joint",
+      "loss": 1.26541,
+      "teacher_v9_val_040": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 16.323,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9918,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5154,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4233,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9248
+      },
+      "teacher_v9_val_100": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 16.099,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.992,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5112,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4173,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.928
+      },
+      "p1_val_100": {
+        "wdl_mae_base": 0.5569,
+        "wdl_mae_nnue": 0.5502,
+        "wdl_mse_base": 0.4647,
+        "wdl_mse_nnue": 0.4568,
+        "decisive_auc_base": 0.8687,
+        "decisive_auc_nnue": 0.8738
+      },
+      "pb_gammas": [
+        1.15,
+        1.15,
+        0.8,
+        0.8,
+        1.15
+      ],
+      "sel_score": 12.991
+    },
+    {
+      "epoch": 14,
+      "phase": "joint",
+      "loss": 1.25883,
+      "teacher_v9_val_040": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 16.405,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9917,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5157,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4238,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9246
+      },
+      "teacher_v9_val_100": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 15.863,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9921,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5117,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4182,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9275
+      },
+      "p1_val_100": {
+        "wdl_mae_base": 0.5569,
+        "wdl_mae_nnue": 0.5502,
+        "wdl_mse_base": 0.4647,
+        "wdl_mse_nnue": 0.4569,
+        "decisive_auc_base": 0.8687,
+        "decisive_auc_nnue": 0.8737
+      },
+      "pb_gammas": [
+        1.15,
+        1.15,
+        0.75,
+        0.75,
+        1.15
+      ],
+      "sel_score": 13.029
+    },
+    {
+      "epoch": 15,
+      "phase": "joint",
+      "loss": 1.24811,
+      "teacher_v9_val_040": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 16.373,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9917,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5155,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4234,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9247
+      },
+      "teacher_v9_val_100": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 15.91,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9921,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5113,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4174,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9279
+      },
+      "p1_val_100": {
+        "wdl_mae_base": 0.5569,
+        "wdl_mae_nnue": 0.5501,
+        "wdl_mse_base": 0.4647,
+        "wdl_mse_nnue": 0.4566,
+        "decisive_auc_base": 0.8687,
+        "decisive_auc_nnue": 0.8739
+      },
+      "pb_gammas": [
+        1.15,
+        1.15,
+        0.75,
+        0.8,
+        1.15
+      ],
+      "sel_score": 13.113
+    },
+    {
+      "epoch": 16,
+      "phase": "joint",
+      "loss": 1.24065,
+      "teacher_v9_val_040": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 16.38,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9917,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5156,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4235,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9247
+      },
+      "teacher_v9_val_100": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 15.948,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.992,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5116,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4177,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9277
+      },
+      "p1_val_100": {
+        "wdl_mae_base": 0.5569,
+        "wdl_mae_nnue": 0.5501,
+        "wdl_mse_base": 0.4647,
+        "wdl_mse_nnue": 0.4565,
+        "decisive_auc_base": 0.8687,
+        "decisive_auc_nnue": 0.8739
+      },
+      "pb_gammas": [
+        1.15,
+        1.15,
+        0.75,
+        0.775,
+        1.15
+      ],
+      "sel_score": 13.041
+    },
+    {
+      "epoch": 17,
+      "phase": "joint",
+      "loss": 1.23721,
+      "teacher_v9_val_040": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 16.374,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9917,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5155,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4234,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9249
+      },
+      "teacher_v9_val_100": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 15.989,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.992,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5114,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4174,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9281
+      },
+      "p1_val_100": {
+        "wdl_mae_base": 0.5569,
+        "wdl_mae_nnue": 0.55,
+        "wdl_mse_base": 0.4647,
+        "wdl_mse_nnue": 0.4565,
+        "decisive_auc_base": 0.8687,
+        "decisive_auc_nnue": 0.8742
+      },
+      "pb_gammas": [
+        1.15,
+        1.15,
+        0.775,
+        0.825,
+        1.15
+      ],
+      "sel_score": 13.108
+    },
+    {
+      "epoch": 18,
+      "phase": "joint",
+      "loss": 1.23334,
+      "teacher_v9_val_040": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 16.39,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9917,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5154,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4234,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9248
+      },
+      "teacher_v9_val_100": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 15.962,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.992,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5113,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4174,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.928
+      },
+      "p1_val_100": {
+        "wdl_mae_base": 0.5569,
+        "wdl_mae_nnue": 0.5498,
+        "wdl_mse_base": 0.4647,
+        "wdl_mse_nnue": 0.4563,
+        "decisive_auc_base": 0.8687,
+        "decisive_auc_nnue": 0.8742
+      },
+      "pb_gammas": [
+        1.15,
+        1.15,
+        0.75,
+        0.825,
+        1.15
+      ],
+      "sel_score": 13.113
+    },
+    {
+      "epoch": 19,
+      "phase": "joint",
+      "loss": 1.22945,
+      "teacher_v9_val_040": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 16.384,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9917,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5155,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4235,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9247
+      },
+      "teacher_v9_val_100": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 15.973,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.992,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5113,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4176,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9278
+      },
+      "p1_val_100": {
+        "wdl_mae_base": 0.5569,
+        "wdl_mae_nnue": 0.55,
+        "wdl_mse_base": 0.4647,
+        "wdl_mse_nnue": 0.4566,
+        "decisive_auc_base": 0.8687,
+        "decisive_auc_nnue": 0.874
+      },
+      "pb_gammas": [
+        1.15,
+        1.15,
+        0.75,
+        0.75,
+        1.125
+      ],
+      "sel_score": 13.048
+    },
+    {
+      "epoch": 20,
+      "phase": "joint",
+      "loss": 1.22381,
+      "teacher_v9_val_040": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 16.377,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9918,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5156,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4236,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9246
+      },
+      "teacher_v9_val_100": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 15.99,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.992,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5115,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4178,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9278
+      },
+      "p1_val_100": {
+        "wdl_mae_base": 0.5569,
+        "wdl_mae_nnue": 0.5499,
+        "wdl_mse_base": 0.4647,
+        "wdl_mse_nnue": 0.4564,
+        "decisive_auc_base": 0.8687,
+        "decisive_auc_nnue": 0.8741
+      },
+      "pb_gammas": [
+        1.15,
+        1.15,
+        0.75,
+        0.75,
+        1.15
+      ],
+      "sel_score": 13.065
+    },
+    {
+      "epoch": 21,
+      "phase": "joint",
+      "loss": 1.22162,
+      "teacher_v9_val_040": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 16.37,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9918,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5153,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4232,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9249
+      },
+      "teacher_v9_val_100": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 16.049,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9919,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.511,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.417,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9283
+      },
+      "p1_val_100": {
+        "wdl_mae_base": 0.5569,
+        "wdl_mae_nnue": 0.5496,
+        "wdl_mse_base": 0.4647,
+        "wdl_mse_nnue": 0.4557,
+        "decisive_auc_base": 0.8687,
+        "decisive_auc_nnue": 0.8747
+      },
+      "pb_gammas": [
+        1.15,
+        1.15,
+        0.775,
+        0.825,
+        1.15
+      ],
+      "sel_score": 13.185
+    },
+    {
+      "epoch": 22,
+      "phase": "joint",
+      "loss": 1.21561,
+      "teacher_v9_val_040": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 16.356,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9918,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5154,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4233,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9249
+      },
+      "teacher_v9_val_100": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 16.032,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.992,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5112,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4172,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9281
+      },
+      "p1_val_100": {
+        "wdl_mae_base": 0.5569,
+        "wdl_mae_nnue": 0.5497,
+        "wdl_mse_base": 0.4647,
+        "wdl_mse_nnue": 0.456,
+        "decisive_auc_base": 0.8687,
+        "decisive_auc_nnue": 0.8745
+      },
+      "pb_gammas": [
+        1.15,
+        1.15,
+        0.75,
+        0.8,
+        1.15
+      ],
+      "sel_score": 13.18
+    },
+    {
+      "epoch": 23,
+      "phase": "joint",
+      "loss": 1.21575,
+      "teacher_v9_val_040": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 16.355,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9918,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5154,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4232,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9249
+      },
+      "teacher_v9_val_100": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 16.086,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9919,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.511,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.417,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9281
+      },
+      "p1_val_100": {
+        "wdl_mae_base": 0.5569,
+        "wdl_mae_nnue": 0.5496,
+        "wdl_mse_base": 0.4647,
+        "wdl_mse_nnue": 0.456,
+        "decisive_auc_base": 0.8687,
+        "decisive_auc_nnue": 0.8744
+      },
+      "pb_gammas": [
+        1.15,
+        1.15,
+        0.775,
+        0.8,
+        1.15
+      ],
+      "sel_score": 13.118
+    },
+    {
+      "epoch": 24,
+      "phase": "joint",
+      "loss": 1.21239,
+      "teacher_v9_val_040": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 16.356,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9918,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5154,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4232,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9249
+      },
+      "teacher_v9_val_100": {
+        "search_mae_base": 19.255,
+        "search_mae_nnue": 16.066,
+        "search_corr_base": 0.9892,
+        "search_corr_nnue": 0.9919,
+        "wdl_mae_base": 0.5188,
+        "wdl_mae_nnue": 0.5111,
+        "wdl_mse_base": 0.4284,
+        "wdl_mse_nnue": 0.4171,
+        "decisive_auc_base": 0.9218,
+        "decisive_auc_nnue": 0.9281
+      },
+      "p1_val_100": {
+        "wdl_mae_base": 0.5569,
+        "wdl_mae_nnue": 0.5496,
+        "wdl_mse_base": 0.4647,
+        "wdl_mse_nnue": 0.4559,
+        "decisive_auc_base": 0.8687,
+        "decisive_auc_nnue": 0.8745
+      },
+      "pb_gammas": [
+        1.15,
+        1.15,
+        0.775,
+        0.8,
+        1.15
+      ],
+      "sel_score": 13.153
+    }
+  ]
+}

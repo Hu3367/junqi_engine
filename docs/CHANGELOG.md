@@ -20,6 +20,31 @@
 > sha256 可复现），探针/重锚/审计脚本的默认路径都已迁移。
 > 详见第二十四批（根因与修复）与第二十五批（泄漏、认输、上限、稳健性）。
 
+## [2026-12-05] 第七十七批 — V8 动态盘面边图架构换代 + NNUE v3 (`1728×192`) 双端升维 + `p4_hybrid` 根搜协同蒸馏与纯强手 Tier-S 对手池 RL 突破 `V7.5` 平台期（`V8.1` 104 局直面 `V7.5` 首胜 `52.88% [19W/72D/13L]` 零败项、`NNUE v10` 128 局双种子胜 `v8` 且 `JBS-L2 = 64.06%`，严守未改门槛硬门控归档，P1/P2/P3/P4）
+
+阶段归属：**`P1/P4 C++/Python NNUE v3 (1728×192×5 桶) 80 维纯公共战术特征与 AVX2 12-YMM 零溢出核 + P2 V8 动态边图神经架构、15.4k p4_hybrid 根搜教师集与 V8.0 协同蒸馏 + P3 纯强手 Tier-S 对手池 (strong_v8_league) 与 d=4/90ms C++/NNUE 陪练 V8.1 自博弈 + P4 四轮全空载硬门控（128g×2 + 80g + 104g + 64g×4）与完整归档`**（全程 `world=None` / `ch35 == 0.0` 零底牌泄漏、零中间奖励塑造、客观离散 WDL 终局标签；`models/best.pt`、`v5_1..v7_8`、`nnue_v1..v9` 与冻结 `junqi/jbs_v2_hard.py` SHA256 逐字节零改动）。
+
+1. **V8 动态盘面边图神经架构（`junqi/v6_tactical_planes.py`、`junqi/net.py`、`tests/test_v8_architecture_and_strong_pool.py`）**：
+   - 新增 `compute_v8_dynamic_edges_torch(x)` 实时计算纯公共 `[B, 60, 60, 4]` 有向战术边图（无阻断直线铁道、工兵拐弯铁道、1 步交战期望收益、入营/邻营辐射），强制仅读公开通道（修改 `ch35` 输出严格恒等 `0.0`）；
+   - 升级 `JunqiNet(..., use_v8_arch=True)`：在原 3 层注意力注入动态边偏置 `v8_dyn_attn_biases`，后接 2 层 8 头全盘动态边图交互块 `v8_global_attn`，并新增边图条件策略精修头 `V8EdgePolicyRefiner` 与 4 头注意力价值池化 `V8ValueAttnPool`（仅末层零初始化避免双重零初始化鞍点；Step-0 与 `V7.5` 严格 `0.0` 零扰动等价、Step-1 全链路梯度非零，100% 向后兼容 `V1..V7`）。
+2. **C++/Python 双端 NNUE v3 (`1728 -> 192×2 -> 32 -> 1`, 5 桶) 升维与零漂移蒸馏（`src_cpp/include/nnue.h`、`src_cpp/src/nnue.cpp`、`junqi/nnue.py`、`scripts/train_nnue_v10_v3.py`、`scripts/eval_nnue_v9_gate.py`、`tests/test_nnue_v3_dual_parity.py`）**：
+   - 新增 80 维纯公共战术特征（`1648..1687` 10 行营 × 4 军阶档位、`1688..1707` 10 行营敌军围攻计数、`1708..1727` 司令/军长在营与暴露、明炸威慑、独苗工兵破雷、高营守和护盾、静步 >= 45 等）；
+   - 模板化 AVX2 `12-YMM` 零溢出核（单桶 `24.8 KB < 32 KB L1D`）并扩展 Finny Table 至 256 位 `meta_mask[2][4]`，实测 Finny 单叶增量延迟 `297 ns`，全 5 桶 Python/C++ 与 Dense 批量差异恒为 **`0.0`**，支持 `v1/v2` 无缝兼容与 `v2 -> v3` 零扰动升维热启动；
+   - 联合双份零漂移教师（`p2_teacher_v9 + p2_teacher_v8` 经 64-bit 字节签名物理去重与防泄漏屏蔽，总 `N=113,451`）+ 精确 1728 维 Klein 四元群增强训练产出：
+     - **`models/nnue_v10_v3_mb.jnnue`**（`reports/batch77_nnue_v10_v3_gate.json`）：`Val@0.40 SearchMAE 16.530 -> 16.290`、`p1_test@1.00 AUC 0.8473 -> 0.8497`、`expert3_nnue40 JBS-v3 Clinical 88.33 -> 90.21`（`camp_discipline 85.0 -> 92.5 [+7.50]`）、128g H2H **`19W/93D/16L = 51.17%`** 胜 `v8_mb`、64g `JBS-L2 vs expert2` **`20W/42D/2L = 64.06% (Elo +100.4, LLR=+7.07, accept_h1)`**（仅 `expert3 v2-Hard = 88.50 < 89.67` 未过硬门控）；
+     - **`models/nnue_v10c_v3_mb.jnnue`**（`gamma_max=1.08`，`reports/batch77_nnue_v10c_v3_gate.json`）：`Val@0.40 SearchMAE = 16.354`、冻结 `p1_test@1.00 AUC = 0.8500` 刷新历史极值、128g H2H 双种子全胜 **`21W/90D/17L = 51.56%`**、`p4_hybrid` 全四大靶场平齐 `v8`（`100/100/86.17/100`）、64g `JBS-L2 = 60.16% (accept_h1)`，仅 `expert3 v2-Hard = 89.50` 距门槛 `89.67` 差 **`0.17`** 分；严格遵守门控纪律保留 `models/nnue_v8_mb.jnnue` 默认位。
+3. **`p4_hybrid` 根搜教师集打标与 `V8.0` 协同蒸馏（`scripts/label_p4_hybrid_teacher.py`、`scripts/train_v8_0_hybrid_distill.py`、`reports/batch77_v8_0_gate.json`）**：
+   - 14 进程冷启动 `p4_hybrid(V7.5 + nnue_v8_mb, d=4..5, 140ms)` 零泄漏打标 `datasets/p2_teacher_v8_hybrid_74ch/{train,val}.npz`（`14,000 + 1,400`，Top-7 最优 + Bottom-3 恶手软策略与校准 WDL，`ch35 == 0.0`、跨 split Zobrist 零重叠）；
+   - 从 `V7.5` Step-0 零扰动热启动并采用策略/价值严格解耦三阶段蒸馏产出 `models/v8_0_74ch_hybrid_distill.pt`（`11.63M` 参数）：`hybrid_val top1 0.4793 -> 0.5164 (+3.71%)`、冻结 `p1_test MAE 0.5021 -> 0.4992`、**0-ply 裸网 `JBS-v3 Clinical` 暴涨 `+10.21`（`64.69 -> 74.90`，恶手率 `0.250 -> 0.167`）**、`p4_hybrid v3 = 100.00`、`64g JBS-L2 vs expert2 = 21W/39D/4L = 63.28% (LLR=+5.57, accept_h1)`、四局临床 `13/13` 全过（纯监督未 RL 阶段 80g 直面 `V7.5` 为 `46.88%`）。
+4. **`V8.1` 纯强手 Tier-S 对手池自博弈与空载 104 局代际突破（`junqi/train_rl.py`、`scripts/run_v8_1_strong_pool_rl.py`、`reports/batch77_v8_1_final_gate.json`、`models/MANIFEST.jsonl`）**：
+   - 在 `junqi/train_rl.py` 新增 `strong_v8_league` 预置（`mirror 0.35 / best 0.35 / expert 0.30 / 0% 弱手`）与可配 `expert_depth / expert_time_ms / pool_max_recent`；剪除 `V5.1..V7.4` 弱代仅留 Tier-S `[V7.5, V7.7, V7.8, V8.0]`，搭载 `d=4 / 90ms` C++/NNUE 陪练、零快步稀释 `sims=64 / focal=128` 镜像双局与 `13,721` 步 `p4_hybrid` 在线重锚池，12 轮连续零塌缩达标并经 V8 感知 Avg-BN SWA/Soup 内部选拔产出 `models/v8_1_74ch_v8_rl.pt`（`wise_soup_55_45_avgbn`）；
+   - **终极空载 6D + 104 局门控首次在全量直面中全面击败 `V7.5`**：
+     - **104 局直面 `V7.5` 合计 `19胜72和13负 = 52.88%`**（四项对抗零败项：`24g FullBoard p4hybrid_ms220 = 60.42% [7W/15D/2L]`、`32g JBS-L2 = 51.56% [6W/21D/5L]`、`24g FullBoard Gumbel-36 = 50.00% [0W/24D/0L]`、`24g FullBoard p4hybrid_ms350 = 50.00% [6W/12D/6L]`）；
+     - **`64g JBS-L2 vs expert2 = 18W/41D/5L = 60.16% (SPRT=accept_h1, LLR=+3.86)`**；
+     - **`JBS-v3 Clinical` 全三形态超越 `V7.5`**：`p4_hybrid = 100.00 (+0.94)`、`gumbel48 = 72.50 (+4.69)`、`bare = 69.58 (+4.89)`；
+     - 离线 `blunder_val` 反超 `V7.5`（`top1 0.3693 -> 0.3716`, `regret 31.01 -> 30.50`）、冻结 `p1_test MAE = 0.5009`（优 `V7.5 0.5021`）、四局临床 **`13/13`** 全过；
+   - 因两项旧静态标尺（`p4_hybrid v2-Hard = 85.33` 差 `85.83` `0.50` 分、`gumbel48 v2.1 = 89.70` 差 `90.55` `0.85` 分），严格遵守未改门槛硬门控纪律暂保持现役 **`models/v7_5_74ch_wdl_rl.pt + models/nnue_v8_mb.jnnue`** 默认位不变，并将四份 Batch 77 候选及其精确 SHA256 与空载门控指标全量归档入 `models/MANIFEST.jsonl`。
+
 ## [2026-12-04] 第七十六批 — 5.8 小时过夜全自动双螺旋演进（Phase 0~4：`711` 条新零泄漏分歧错题 + `V7.7` 768 局 + `NNUE v9` 87.6k 蒸馏 + `V7.8` 576 局高精镜像自博弈）与严格硬门控严选收官（保留现役 `V7.5 + NNUE v8`，P1/P2/P3/P4）
 
 阶段归属：**`P2 两轮零泄漏 V7.5 高分歧挖掘（324 + 387 = 711 条，ch35 == 0.0）与 Batch 73 纯手工零漂移 44,000 + 4,400 NNUE v9 教师重标定 + P3 过夜双螺旋自博弈（V7.7 16 轮 768 局真对称 PCR 镜像双局；V7.8 12 轮 576 局零快步稀释 64/128 高精镜像双局）+ P4 三段全空载权威门控（80g + 128g + 104g，合计 312 局直面 + 192 局 JBS-L2）与严守门控纪律归档`**（全程 `world=None` / `ch35 == 0.0` 零底牌泄漏、零中间奖励塑造、客观离散 WDL 终局标签；`models/best.pt`、`v5_1..v7_6`、`nnue_v1..v8` 与冻结 `junqi/jbs_v2_hard.py` SHA256 逐字节零改动）。

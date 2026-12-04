@@ -30,6 +30,7 @@ from junqi.jbs_v2_audited import build_jbs_v2_1_audited_puzzles
 from junqi.jbs_v2_hard import build_jbs_v2_hard_puzzles, compute_jbs_v2_oracle_scores
 from junqi.jbs_v3_clinical import build_jbs_v3_clinical_puzzles, compute_jbs_v3_oracle_scores
 from junqi.nnue import (
+    NNUE_INPUT_DIM_V3,
     NNUE_NUM_BUCKETS,
     QuantizedNNUE,
     eval_expert_from_62ch_batch,
@@ -61,7 +62,7 @@ def _eval_offline_nnue_pair(
             st = st[vm]
             hv = d["has_values"].astype(bool)[vm]
             vz = d["values"].astype(np.float32)[vm]
-            xu, xt = extract_nnue_dense_from_62ch(st, is_seat_turn=True)
+            xu, xt = extract_nnue_dense_from_62ch(st, is_seat_turn=True, input_dim=NNUE_INPUT_DIM_V3)
             exp = eval_expert_from_62ch_batch(st)
             qd = _compute_quiet_damp(st)
             if is_teacher:
@@ -90,14 +91,14 @@ def _eval_offline_nnue_pair(
         for bw in (0.40, 1.00):
             blk: Dict[str, Any] = {}
             if va is not None:
-                d_va = q.eval_dense_batch(va["xu"], va["xt"])
+                d_va = q.eval_dense_batch(va["xu"][:, : q.input_dim], va["xt"][:, : q.input_dim])
                 blk["teacher_val"] = _eval_split_metrics(
                     va["exp"], d_va, va["qd"],
                     has_val=va["hv"], val_z=va["vz"], has_search=va["hs"], search_sc=va["tb"],
                     scale=150.0, blend=bw,
                 )
             if te is not None:
-                d_te = q.eval_dense_batch(te["xu"], te["xt"])
+                d_te = q.eval_dense_batch(te["xu"][:, : q.input_dim], te["xt"][:, : q.input_dim])
                 blk["p1_test"] = _eval_split_metrics(
                     te["exp"], d_te, te["qd"],
                     has_val=te["hv"], val_z=te["vz"], has_search=te["hs"], search_sc=te["tb"],
