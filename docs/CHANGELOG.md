@@ -20,6 +20,23 @@
 > sha256 可复现），探针/重锚/审计脚本的默认路径都已迁移。
 > 详见第二十四批（根因与修复）与第二十五批（泄漏、认输、上限、稳健性）。
 
+## [2026-12-05] 第七十八批 — `NNUE v11 / v11b (v3)` `V8.1` 反哺旧核锚定蒸馏 + `train_rl.py` 跨进程全局分层 `opp_mix` 根治 + `V8.2` 第二波强手池续训（纯神经全盘 `Gumbel-36` **`5W/18D/1L = 58.33%`** 击溃 `V7.5`、`p4 v2-Hard` 追平门控 `85.83` 与 V8 限时混合延迟瓶颈定证，P1/P2/P3/P4）
+
+阶段归属：**`P1/P2 NNUE v11/v11b (v3) 旧核 L2 锚定与 V8.1 WDL 反哺蒸馏 + P2 V8.1 353 条全 7 轨零泄漏分歧挖掘 + P3 train_rl.py 跨进程全局分层 opp_mix 修复与 V8.2 10 轮×48 局纯镜像对偶强手池自博弈 + P4 三段全空载硬门控（128g×2 + 104g + 64g×3）与严选归档`**（全程 `world=None` / `ch35 == 0.0` 零底牌泄漏、零中间奖励塑造、客观离散 WDL 终局标签；`models/best.pt`、`v5_1..v8_1`、`nnue_v1..v10c` 与冻结 `junqi/jbs_v2_hard.py` SHA256 逐字节零改动）。
+
+1. **`NNUE v11 / v11b (v3)` 旧核防漂移锚定与 `V8.1` WDL 协同反哺（`scripts/train_nnue_v10_v3.py`、`reports/batch78_nnue_v11_v3_gate.json`、`reports/batch78_nnue_v11b_v3_gate.json`）**：
+   - 针对 `nnue_v10 / v10c` 在 `expert3_nnue40 JBS-v2 Frozen` 的微小回撤，新增 `--ws-anchor-reg`（对旧 `1648×128` 核心与残局分桶施加向 `nnue_v8_mb` 的 L2 防漂移锚定）、`--endgame-gamma-max` 与 `--endgame-delta-grad-scale`，并接入 `models/v8_1_74ch_v8_rl.pt` 宏观 WDL 教师；
+   - **`models/nnue_v11_v3_mb.jnnue`**（`Ep=9, sel_cal=+13.537` 新高、`ws_anchor=0.025, eg_gamma=1.04`）：成功将 `expert3 v2-Hard` 拉回 **`90.00`**（过线 `89.67`）、128g 直面 `v8_mb` 双种子双胜 **`50.78%`（`23W/84D/21L`）**、`Val@0.40 MAE=16.471`、`p1_test AUC=0.8486`、`p4_hybrid` 全靶场过线，仅 64g `JBS-L2 vs expert2 = 18W/40D/6L = 59.38% (accept_h1, LLR=+3.14)` 差 `60.0%` 线 `0.62pp`；
+   - **`models/nnue_v11b_v3_mb.jnnue`**（`ws_anchor=0.010, eg_gamma=1.06`）：刷新冻结 `p1_test@1.00 AUC = 0.8505`（全历史整型 NNUE 最高）、`p4_hybrid` 四大靶场与 `v8` 逐项持平（`100/100/86.17/100`）、`64g L2 = 60.94% (18W/42D/4L, LLR=+4.66)`，但 `Ep=18` 轻微过拟合导致 128g H2H 回落至 `48.44%`。严格按硬门控保留 `models/nnue_v8_mb.jnnue` 默认位。
+2. **修复多进程对偶自博弈对手占比方差误熔断（`junqi/train_rl.py`）**：
+   - 查明 `paired_antithetic=True` 且每进程仅分得 `n_pairs=1` 时，各进程独立随机抽样导致整轮对手占比偶发偏离 `26.7pp` 误触发 P4.4 熔断；改为在主进程预生成全轮跨进程分层序列 `global_pair_u` 切片下发各 Worker（兼容 GPU Server 与 CPU 双路径），实测 10 轮×48 局全程最大偏差压至 **`<= 2.5pp`**，零预警零熔断。
+3. **`V8.1` 零泄漏分歧挖掘、`JBS-v2.1` 维度归因与 `V8.2` 第二波强手池续训（`scripts/run_v8_2_strong_pool_rl.py`、`reports/v8_2_disagreement_mining.json`、`reports/v8_2_74ch_v8_rl_train.json`、`reports/batch78_v8_2_final_gate.json`）**：
+   - 诊断发现 `V8.1` 在 `JBS-v2.1` 相对 `V7.5` 的差距集中于 `imperfect_info_risk_flip` 与 `endgame_3v2_fortress_break`（其余两维 `V8.1` 均反超 `V7.5`）；零泄漏挖掘 `353/1,256` 条 `V8.1` 新分歧错题（含全 7 轨微战区 `149` 条），升级三阶均衡重锚池（`1,800` 开中局风险翻棋 `p4_hybrid` + `2,200` `d>=3` 残局 `p4_hybrid` + `1,800` `v5_breakout` `d=5..7` 残局 + `2× V8.1` 分歧），在五代纯强手池 `[V7.5, V7.7, V7.8, V8.0, V8.1]` + `d=4/90ms` C++/NNUE 下满额跑完 **10 轮 × 48 局（240 副纯镜像对偶，10/10 轮达标）** 产出 `models/v8_2_74ch_v8_rl.pt`（`swa_pure_avgbn`）；
+   - **空载 6D + 104 局门控实证与根因定证**：
+     - **纯神经全盘 25v25 `Gumbel-36`**：`V8.2` 以 **`5胜18和1负 = 58.33%`（决胜胜率 `83.3%`）**创历史最佳成绩击溃现役 `V7.5`（印证 V8 动态边图同模拟算力下的真实代际优势）；
+     - **`p4_hybrid JBS-v2 Hard`** 成功拉升 `+0.50` 至 **`85.83`**（过线、零恶手），`64g L2 vs expert2 = 17W/43D/4L = 60.16% (accept_h1, LLR=+4.28)`，`JBS-v3 Clinical` 裸网 `70.94 (+6.25)` / `gumbel48 71.56 (+3.75)`，冻结 `p1_test BalAcc=0.492 / MAE=0.502`，四局临床 **13/13** 全过；
+     - 但在固定墙钟 `24g FullBoard p4hybrid_ms350` 上 `V8.2` 为 `3W/11D/10L = 35.42%`（104g 总计 `48.08%`）：结合基准遥测（`V8` 单批 GPU 推理 `11.90ms` vs `V7.5` `7.81ms`，`1.52×` 延迟，其中 `compute_v8_dynamic_edges_torch` 独占 `1.74ms`），定位出固定 `350ms` 限时走廊 MCTS 下 V8 模拟数折损约 35% 是限时混合模式的核心速度瓶颈。严格按未改门槛硬门控保留现役 `models/v7_5_74ch_wdl_rl.pt + models/nnue_v8_mb.jnnue` 默认位，并将 `v11 / v11b / V8.2` 全量归档入 `models/MANIFEST.jsonl`。
+
 ## [2026-12-05] 第七十七批 — V8 动态盘面边图架构换代 + NNUE v3 (`1728×192`) 双端升维 + `p4_hybrid` 根搜协同蒸馏与纯强手 Tier-S 对手池 RL 突破 `V7.5` 平台期（`V8.1` 104 局直面 `V7.5` 首胜 `52.88% [19W/72D/13L]` 零败项、`NNUE v10` 128 局双种子胜 `v8` 且 `JBS-L2 = 64.06%`，严守未改门槛硬门控归档，P1/P2/P3/P4）
 
 阶段归属：**`P1/P4 C++/Python NNUE v3 (1728×192×5 桶) 80 维纯公共战术特征与 AVX2 12-YMM 零溢出核 + P2 V8 动态边图神经架构、15.4k p4_hybrid 根搜教师集与 V8.0 协同蒸馏 + P3 纯强手 Tier-S 对手池 (strong_v8_league) 与 d=4/90ms C++/NNUE 陪练 V8.1 自博弈 + P4 四轮全空载硬门控（128g×2 + 80g + 104g + 64g×4）与完整归档`**（全程 `world=None` / `ch35 == 0.0` 零底牌泄漏、零中间奖励塑造、客观离散 WDL 终局标签；`models/best.pt`、`v5_1..v7_8`、`nnue_v1..v9` 与冻结 `junqi/jbs_v2_hard.py` SHA256 逐字节零改动）。

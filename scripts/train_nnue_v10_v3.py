@@ -132,8 +132,11 @@ def train_nnue_v10_v3_pipeline(
     p1_sample_limit: int = 44000,
     val_scale: float = 150.0,
     gamma_max: float = 1.15,
+    endgame_gamma_max: float | None = None,
     old_w1_joint_scale: float = 0.30,
     old_w2_joint_scale: float = 0.70,
+    endgame_delta_grad_scale: float = 1.0,
+    ws_anchor_reg: float = 0.0,
     delta_reg: float = 0.028,
     seed: int = 20261205,
     device: str | None = None,
@@ -147,6 +150,8 @@ def train_nnue_v10_v3_pipeline(
         os.path.abspath("models/nnue_v7_mb.jnnue"),
         os.path.abspath("models/nnue_v8_mb.jnnue"),
         os.path.abspath("models/nnue_v9_mb.jnnue"),
+        os.path.abspath("models/nnue_v10_v3_mb.jnnue"),
+        os.path.abspath("models/nnue_v10c_v3_mb.jnnue"),
     }
     if os.path.abspath(out_path) in protected_nnue:
         raise ValueError(f"硬约束拦截：禁止覆盖受保护或历史基线 NNUE 权重 {out_path}！")
@@ -370,6 +375,15 @@ def train_nnue_v10_v3_pipeline(
     w2_is_new[:, NNUE_H1:NNUE_H1_V3] = 1.0
     w2_is_new[:, NNUE_H1_V3 + NNUE_H1 : NNUE_H1_V3 * 2] = 1.0
 
+    # 保存热启动旧核心锚点快照（用于可选旧核 L2 防漂移正则，锁住 v8_mb 残局锐度）
+    ws_w1_old = model.w1[:NNUE_INPUT_DIM, :NNUE_H1].detach().clone()
+    ws_w2_old = model.w2.detach().clone()
+    ws_w2_delta_old = model.w2_delta.detach().clone() if model.w2_delta is not None else None
+    ws_w_out_delta_old = model.w_out_delta.detach().clone() if model.w_out_delta is not None else None
+    bucket_g_scale = torch.ones((num_buckets, 1, 1), dtype=torch.float32, device=device)
+    if endgame_delta_grad_scale != 1.0:
+        bucket_g_scale[0:2] = float(endgame_delta_grad_scale)
+
     pb_scales_t = torch.tensor([150.0, 125.0, 92.0, 95.0, 112.0], dtype=torch.float32, device=device)
     param_groups = [
         {"params": [model.w1], "lr": lr * 0.70, "weight_decay": 4.5e-3},
@@ -422,10 +436,12 @@ def train_nnue_v10_v3_pipeline(
         gammas = [1.0] * num_buckets
         cur_vt = raw_vt.copy()
         cur_vp1 = raw_vp1.copy()
-        # 严格限制 gamma 在 [0.75, gamma_max]，防止在 pb0/pb1 过度放大导致残局战术过冲
-        g_hi = max(0.80, float(gamma_max))
-        n_grid = max(9, int(round((g_hi - 0.75) / 0.025)) + 1)
+        # 严格限制 gamma，支持为残局桶 pb0/pb1 单独设置更紧上限防止战术过冲
+        g_hi_default = max(0.80, float(gamma_max))
+        g_hi_eg = max(0.80, float(endgame_gamma_max)) if endgame_gamma_max is not None else g_hi_default
         for pb in range(num_buckets):
+            g_hi = g_hi_eg if pb <= 1 else g_hi_default
+            n_grid = max(9, int(round((g_hi - 0.75) / 0.025)) + 1)
             best_g = 1.0
             best_sc = _compute_val_sel(cur_vt, cur_vp1)[0]
             for g in np.linspace(0.75, g_hi, n_grid):
@@ -518,6 +534,16 @@ def train_nnue_v10_v3_pipeline(
                     model.w2_delta.pow(2).mean() * 0.015
                     + (model.w_out_delta / 20.0).pow(2).mean() * 0.015
                 )
+            if float(ws_anchor_reg) > 0.0:
+                anc_l = (
+                    (model.w1[:NNUE_INPUT_DIM, :NNUE_H1] - ws_w1_old).pow(2).mean() * 8.0
+                    + ((model.w2 - ws_w2_old) * (1.0 - w2_is_new)).pow(2).mean() * 2.0
+                )
+                if ws_w2_delta_old is not None and model.w2_delta is not None:
+                    anc_l = anc_l + ((model.w2_delta - ws_w2_delta_old) * (1.0 - w2_is_new).unsqueeze(0)).pow(2).mean() * 2.0
+                if ws_w_out_delta_old is not None and model.w_out_delta is not None:
+                    anc_l = anc_l + ((model.w_out_delta[0:2] - ws_w_out_delta_old[0:2]) / 20.0).pow(2).mean() * 1.5
+                reg_loss = reg_loss + float(ws_anchor_reg) * anc_l
             loss = 2.25 * s_loss + 1.80 * wdl_loss + reg_loss
 
             opt.zero_grad()
@@ -530,7 +556,9 @@ def train_nnue_v10_v3_pipeline(
             if model.w2.grad is not None:
                 model.w2.grad.mul_(w2_g_mult)
             if model.w2_delta is not None and model.w2_delta.grad is not None:
-                model.w2_delta.grad.mul_(w2_g_mult.unsqueeze(0))
+                model.w2_delta.grad.mul_(w2_g_mult.unsqueeze(0) * bucket_g_scale)
+            if model.w_out_delta is not None and model.w_out_delta.grad is not None:
+                model.w_out_delta.grad.mul_(bucket_g_scale.squeeze(-1))
 
             torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=2.0)
             opt.step()
@@ -755,8 +783,11 @@ def main() -> None:
     ap.add_argument("--dropout", type=float, default=0.14)
     ap.add_argument("--p1-limit", type=int, default=44000)
     ap.add_argument("--gamma-max", type=float, default=1.15)
+    ap.add_argument("--endgame-gamma-max", type=float, default=None)
     ap.add_argument("--old-w1-scale", type=float, default=0.30)
     ap.add_argument("--old-w2-scale", type=float, default=0.70)
+    ap.add_argument("--endgame-delta-grad-scale", type=float, default=1.0)
+    ap.add_argument("--ws-anchor-reg", type=float, default=0.0)
     ap.add_argument("--delta-reg", type=float, default=0.028)
     ap.add_argument("--seed", type=int, default=20261205)
     args = ap.parse_args()
@@ -775,8 +806,11 @@ def main() -> None:
         dropout_p=args.dropout,
         p1_sample_limit=args.p1_limit,
         gamma_max=args.gamma_max,
+        endgame_gamma_max=args.endgame_gamma_max,
         old_w1_joint_scale=args.old_w1_scale,
         old_w2_joint_scale=args.old_w2_scale,
+        endgame_delta_grad_scale=args.endgame_delta_grad_scale,
+        ws_anchor_reg=args.ws_anchor_reg,
         delta_reg=args.delta_reg,
         seed=args.seed,
     )

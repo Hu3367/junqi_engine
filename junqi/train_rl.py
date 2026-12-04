@@ -1269,6 +1269,7 @@ def _selfplay_worker_chunk(job_args):
     speed_tiebreak = float(extra_args[17]) if len(extra_args) > 17 else 0.0
     expert_depth = int(extra_args[18]) if len(extra_args) > 18 else 3
     expert_time_ms = int(extra_args[19]) if len(extra_args) > 19 else 45
+    assigned_pair_u = list(extra_args[20]) if len(extra_args) > 20 and extra_args[20] is not None else None
     torch.set_num_threads(1)
     random.seed(base_seed)
     np.random.seed(base_seed % (2 ** 32))
@@ -1328,8 +1329,11 @@ def _selfplay_worker_chunk(job_args):
     if paired_antithetic and n_games >= 2:
         n_pairs = n_games // 2
         rng_worker = random.Random(base_seed * 2654435761 % (2 ** 32))
-        strat_u = [(p_i + rng_worker.random()) / float(n_pairs) for p_i in range(n_pairs)]
-        rng_worker.shuffle(strat_u)
+        if assigned_pair_u is not None and len(assigned_pair_u) >= n_pairs:
+            strat_u = [float(x) for x in assigned_pair_u[:n_pairs]]
+        else:
+            strat_u = [(p_i + rng_worker.random()) / float(n_pairs) for p_i in range(n_pairs)]
+            rng_worker.shuffle(strat_u)
 
         for p_i in range(n_pairs):
             pair_seed = base_seed + p_i * 2
@@ -2690,6 +2694,13 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
                 w_seed = seed * 1_000_000 + ep * 10_000 + w * 500
                 worker_specs.append((n_g, opp_path, opp_tag, w_seed))
 
+        # 跨进程全局分层抽样 opp_mix（彻底消除单进程 n_pairs=1 引发的二项方差误熔断）
+        total_pairs_ep = sum(n_g // 2 for n_g, _, _, _ in worker_specs) if paired_antithetic else 0
+        global_pair_u: List[float] = []
+        if total_pairs_ep > 0:
+            global_pair_u = [(k + main_rng.random()) / float(total_pairs_ep) for k in range(total_pairs_ep)]
+            main_rng.shuffle(global_pair_u)
+
         if use_gpu_srv and worker_specs:
             import multiprocessing as mp
             from .gpu_infer_server import GPUInferenceServer, init_gpu_worker
@@ -2698,6 +2709,7 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
             path_to_slot: Dict[str, int] = {}
             next_slot = 1
             jobs = []
+            u_cursor = 0
             for n_g, opp_path, opp_tag, w_seed in worker_specs:
                 abs_p = os.path.abspath(opp_path)
                 if abs_p not in path_to_slot:
@@ -2709,6 +2721,9 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
                         next_slot += 1
                     else:
                         path_to_slot[abs_p] = -1
+                n_p_w = (n_g // 2) if paired_antithetic else 0
+                w_pair_u = tuple(global_pair_u[u_cursor : u_cursor + n_p_w]) if n_p_w > 0 else None
+                u_cursor += n_p_w
                 jobs.append((
                     0, path_to_slot[abs_p], n_g, sims, 0.6, "cpu", w_seed,
                     curriculum_prob, midgame_prob, resign_enabled, opp_mix,
@@ -2716,7 +2731,7 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
                     draw_policy_max_quiet, asym_prob, early_dead_draw, use_gumbel,
                     tactical_leaf_qsearch, strategic_prob, official_rules, elite_expert,
                     fast_sims, paired_antithetic, explore_branch_prob, explore_branch_max_ply,
-                    mc_levels, speed_tiebreak, expert_depth, expert_time_ms,
+                    mc_levels, speed_tiebreak, expert_depth, expert_time_ms, w_pair_u,
                 ))
 
             ctx = mp.get_context("spawn")
@@ -2743,8 +2758,12 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
                 "ptr_dim": int(getattr(net, "ptr_dim", 64)),
             }
             jobs = []
+            u_cursor = 0
             for n_g, opp_path, opp_tag, w_seed in worker_specs:
                 opp_dict = torch.load(opp_path, map_location="cpu", weights_only=False)
+                n_p_w = (n_g // 2) if paired_antithetic else 0
+                w_pair_u = tuple(global_pair_u[u_cursor : u_cursor + n_p_w]) if n_p_w > 0 else None
+                u_cursor += n_p_w
                 jobs.append((
                     cand_payload, opp_dict, n_g, sims, 0.6, "cpu", w_seed,
                     curriculum_prob, midgame_prob, resign_enabled, opp_mix,
@@ -2752,7 +2771,7 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
                     draw_policy_max_quiet, asym_prob, early_dead_draw, use_gumbel,
                     tactical_leaf_qsearch, strategic_prob, official_rules, elite_expert,
                     fast_sims, paired_antithetic, explore_branch_prob, explore_branch_max_ply,
-                    mc_levels, speed_tiebreak, expert_depth, expert_time_ms,
+                    mc_levels, speed_tiebreak, expert_depth, expert_time_ms, w_pair_u,
                 ))
             if workers > 1 and len(jobs) > 1:
                 with Pool(len(jobs)) as pool:
