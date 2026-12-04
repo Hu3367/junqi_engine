@@ -28,8 +28,11 @@ from .state import GameState
 NNUE_MAGIC = 0x554E514A  # "JQNU"
 NNUE_VERSION = 1
 NNUE_VERSION_V2 = 2
+NNUE_VERSION_V3 = 3
 NNUE_INPUT_DIM = 1648
+NNUE_INPUT_DIM_V3 = 1728
 NNUE_H1 = 128
+NNUE_H1_V3 = 192
 NNUE_H2 = 32
 NNUE_NUM_BUCKETS = 5
 NNUE_QA = 256
@@ -111,7 +114,21 @@ def _quiet_bucket(q: int) -> int:
     return 5
 
 
-def extract_perspective_features_py(state: GameState, us_color: str, is_us_turn: bool) -> List[int]:
+def _camp_rank_tier(k: int) -> int:
+    if k in (R_SI, R_JUN):
+        return 0
+    if k in (R_SHI, R_LV):
+        return 1
+    if k == R_ZHA:
+        return 2
+    if k == R_GONG:
+        return 3
+    return -1
+
+
+def extract_perspective_features_py(
+    state: GameState, us_color: str, is_us_turn: bool, include_v3: bool = False
+) -> List[int]:
     """从 Python `GameState` 提取单侧视角稀疏特征下标（严格对齐 C++ `extract_nnue_perspective_features`）。"""
     them_color = other(us_color)
     out: List[int] = []
@@ -151,6 +168,8 @@ def extract_perspective_features_py(state: GameState, us_color: str, is_us_turn:
     alive_t = [0] * 12
     mob_u = 0
     mob_t = 0
+    rem_tot_u = 0
+    rem_tot_t = 0
     for k in range(12):
         comp_k = int(RANK_COMP_ARR[k])
         au = max(0, comp_k - dead_u[k])
@@ -158,17 +177,47 @@ def extract_perspective_features_py(state: GameState, us_color: str, is_us_turn:
         alive_u[k] = au
         alive_t[k] = at
         ru = max(0, au - rev_u[k])
+        rt = max(0, at - rev_t[k])
+        rem_tot_u += ru
+        rem_tot_t += rt
         out.append(1500 + k * 4 + min(3, au))
         out.append(1548 + k * 4 + min(3, ru))
         if k not in (R_LEI, R_QI):
             mob_u += rev_u[k]
             mob_t += rev_t[k]
 
+    camp_cnt_u = 0
+    high_camp_u = 0
+    si_camp_u = False
+    jun_camp_u = False
     for ci, cpos in enumerate(CAMP_POSITIONS):
         cpc = board.get(cpos)
         if cpc is not None and cpc.revealed:
             if cpc.color == us_color:
                 out.append(1596 + ci * 2)
+                k = RANK_TO_IDX[cpc.rank]
+                camp_cnt_u += 1
+                if k == R_SI:
+                    si_camp_u = True
+                elif k == R_JUN:
+                    jun_camp_u = True
+                if 0 <= k <= R_LV:
+                    high_camp_u += 1
+                if include_v3:
+                    tier = _camp_rank_tier(k)
+                    if tier >= 0:
+                        out.append(1648 + ci * 4 + tier)
+                    opp_nb = 0
+                    for nb in NEIGHBORS[cpos]:
+                        npc = board.get(nb)
+                        if npc is None or not npc.revealed or npc.rank in (Rank.LEI, Rank.QI):
+                            continue
+                        if npc.color != us_color:
+                            opp_nb += 1
+                    if opp_nb >= 1:
+                        out.append(1688 + ci * 2)
+                    if opp_nb >= 2:
+                        out.append(1688 + ci * 2 + 1)
         elif cpc is None:
             has_u = False
             has_t = False
@@ -207,23 +256,52 @@ def extract_perspective_features_py(state: GameState, us_color: str, is_us_turn:
 
     mob_diff_b = max(0, min(7, (mob_u - mob_t) + 3))
     out.append(1640 + mob_diff_b)
+
+    if include_v3:
+        if si_camp_u:
+            out.append(1708)
+        if rev_u[R_SI] > 0 and not si_camp_u:
+            out.append(1709)
+        if jun_camp_u:
+            out.append(1710)
+        if rev_u[R_JUN] > 0 and not jun_camp_u:
+            out.append(1711)
+        if rev_u[R_ZHA] > 0 and (alive_t[R_SI] + alive_t[R_JUN] + alive_t[R_SHI]) > 0:
+            out.append(1712)
+        if alive_u[R_GONG] == 1 and alive_t[R_LEI] > 0:
+            out.append(1713)
+        out.append(1714 + min(3, camp_cnt_u))
+        if high_camp_u >= 1:
+            out.append(1718)
+        if high_camp_u >= 2 and alive_t[R_ZHA] <= 1:
+            out.append(1719)
+        out.append(1720 + min(2, rev_u[R_ZHA]))
+        skew_u = rem_tot_u - rem_tot_t
+        out.append(1723 if skew_u < -2 else (1725 if skew_u > 2 else 1724))
+        if rev_u[R_GONG] > 0 and alive_t[R_LEI] > 0:
+            out.append(1726)
+        if int(state.quiet) >= 45:
+            out.append(1727)
+
     return out
 
 
-def extract_nnue_features_py(state: GameState, seat: int) -> Tuple[List[int], List[int]]:
+def extract_nnue_features_py(
+    state: GameState, seat: int, include_v3: bool = False
+) -> Tuple[List[int], List[int]]:
     if seat not in (0, 1):
         return [], []
     us_color = state.seat_color.get(seat)
     if us_color is None:
         return [], []
     them_color = other(us_color)
-    fu = extract_perspective_features_py(state, us_color, state.turn == seat)
-    ft = extract_perspective_features_py(state, them_color, state.turn == (1 - seat))
+    fu = extract_perspective_features_py(state, us_color, state.turn == seat, include_v3=include_v3)
+    ft = extract_perspective_features_py(state, them_color, state.turn == (1 - seat), include_v3=include_v3)
     return fu, ft
 
 
 class QuantizedNNUE:
-    """与 C++ `NNUEWeights` 100% 定点逐位等价的 Python 推理器与 `.jnnue` (v1 单头 / v2 五分桶) 读写器。"""
+    """与 C++ `NNUEWeights` 100% 定点逐位等价的 Python 推理器与 `.jnnue` (v1/v2/v3) 读写器。"""
 
     def __init__(
         self,
@@ -232,35 +310,54 @@ class QuantizedNNUE:
         w2: np.ndarray,
         b2: np.ndarray,
         w_out: np.ndarray,
+        input_dim: Optional[int] = None,
+        h1: Optional[int] = None,
     ):
-        self.w1 = np.ascontiguousarray(w1, dtype=np.int16).reshape(NNUE_INPUT_DIM, NNUE_H1)
-        self.b1 = np.ascontiguousarray(b1, dtype=np.int16).reshape(NNUE_H1)
+        b1_arr = np.ascontiguousarray(b1, dtype=np.int16).reshape(-1)
+        eff_h1 = int(h1) if h1 is not None else int(b1_arr.size)
+        w1_arr = np.ascontiguousarray(w1, dtype=np.int16)
+        eff_in = int(input_dim) if input_dim is not None else int(w1_arr.size // max(1, eff_h1))
+        if eff_in not in (NNUE_INPUT_DIM, NNUE_INPUT_DIM_V3) or eff_h1 not in (NNUE_H1, NNUE_H1_V3):
+            raise ValueError(f"不支持的 NNUE 维度: input_dim={eff_in}, h1={eff_h1}")
+
+        self.input_dim = eff_in
+        self.h1 = eff_h1
+        self.w1 = w1_arr.reshape(eff_in, eff_h1)
+        self.b1 = b1_arr.reshape(eff_h1)
         w2_arr = np.ascontiguousarray(w2, dtype=np.int16)
         b2_arr = np.ascontiguousarray(b2, dtype=np.int32)
         wo_arr = np.ascontiguousarray(w_out, dtype=np.int16)
 
-        if w2_arr.size == NNUE_H2 * NNUE_H1 * 2:
+        if w2_arr.size == NNUE_H2 * eff_h1 * 2:
             self.num_buckets = 1
-            self.w2_buckets = w2_arr.reshape(1, NNUE_H2, NNUE_H1 * 2)
+            self.w2_buckets = w2_arr.reshape(1, NNUE_H2, eff_h1 * 2)
             self.b2_buckets = b2_arr.reshape(1, NNUE_H2)
             self.w_out_buckets = wo_arr.reshape(1, NNUE_H2)
             self.w2 = self.w2_buckets[0]
             self.b2 = self.b2_buckets[0]
             self.w_out = self.w_out_buckets[0]
-        elif w2_arr.size == NNUE_NUM_BUCKETS * NNUE_H2 * NNUE_H1 * 2:
+        elif w2_arr.size == NNUE_NUM_BUCKETS * NNUE_H2 * eff_h1 * 2:
             self.num_buckets = NNUE_NUM_BUCKETS
-            self.w2_buckets = w2_arr.reshape(NNUE_NUM_BUCKETS, NNUE_H2, NNUE_H1 * 2)
+            self.w2_buckets = w2_arr.reshape(NNUE_NUM_BUCKETS, NNUE_H2, eff_h1 * 2)
             self.b2_buckets = b2_arr.reshape(NNUE_NUM_BUCKETS, NNUE_H2)
             self.w_out_buckets = wo_arr.reshape(NNUE_NUM_BUCKETS, NNUE_H2)
             self.w2 = self.w2_buckets
             self.b2 = self.b2_buckets
             self.w_out = self.w_out_buckets
         else:
-            raise ValueError(f"不支持的 NNUE w2 形状: {w2_arr.shape}")
+            raise ValueError(f"不支持的 NNUE w2 形状: {w2_arr.shape} (h1={eff_h1})")
 
     def save(self, path: str) -> None:
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-        if self.num_buckets == 1:
+        if self.input_dim == NNUE_INPUT_DIM_V3 or self.h1 == NNUE_H1_V3:
+            if self.input_dim != NNUE_INPUT_DIM_V3 or self.h1 != NNUE_H1_V3 or self.num_buckets != NNUE_NUM_BUCKETS:
+                raise ValueError(f"NNUE v3 要求 (1728, 192, 5 buckets)，收到: ({self.input_dim}, {self.h1}, {self.num_buckets})")
+            h_pack = (NNUE_NUM_BUCKETS << 24) | (NNUE_H1_V3 << 16) | NNUE_H2
+            hdr = struct.pack("<4I", NNUE_MAGIC, NNUE_VERSION_V3, NNUE_INPUT_DIM_V3, h_pack)
+            w2_b = self.w2_buckets.tobytes()
+            b2_b = self.b2_buckets.tobytes()
+            wo_b = self.w_out_buckets.tobytes()
+        elif self.num_buckets == 1:
             hdr = struct.pack("<4I", NNUE_MAGIC, NNUE_VERSION, NNUE_INPUT_DIM, (NNUE_H1 << 16) | NNUE_H2)
             w2_b = self.w2_buckets[0].tobytes()
             b2_b = self.b2_buckets[0].tobytes()
@@ -288,18 +385,20 @@ class QuantizedNNUE:
             magic, ver, in_dim, h_pack = struct.unpack("<4I", hdr_bytes)
             h_pack_v1 = (NNUE_H1 << 16) | NNUE_H2
             h_pack_v2 = (NNUE_NUM_BUCKETS << 24) | (NNUE_H1 << 16) | NNUE_H2
-            if magic != NNUE_MAGIC or in_dim != NNUE_INPUT_DIM or not (
-                (ver == NNUE_VERSION and h_pack == h_pack_v1)
-                or (ver == NNUE_VERSION_V2 and h_pack == h_pack_v2)
-            ):
-                raise ValueError(f".jnnue 头校验失败: {path} (ver={ver}, h_pack={h_pack:#x})")
-            nb = 1 if ver == NNUE_VERSION else NNUE_NUM_BUCKETS
-            w1 = np.frombuffer(f.read(NNUE_INPUT_DIM * NNUE_H1 * 2), dtype=np.int16).copy()
-            b1 = np.frombuffer(f.read(NNUE_H1 * 2), dtype=np.int16).copy()
-            w2 = np.frombuffer(f.read(nb * NNUE_H2 * NNUE_H1 * 2 * 2), dtype=np.int16).copy()
+            h_pack_v3 = (NNUE_NUM_BUCKETS << 24) | (NNUE_H1_V3 << 16) | NNUE_H2
+            ok_v1 = (ver == NNUE_VERSION and in_dim == NNUE_INPUT_DIM and h_pack == h_pack_v1)
+            ok_v2 = (ver == NNUE_VERSION_V2 and in_dim == NNUE_INPUT_DIM and h_pack == h_pack_v2)
+            ok_v3 = (ver == NNUE_VERSION_V3 and in_dim == NNUE_INPUT_DIM_V3 and h_pack == h_pack_v3)
+            if magic != NNUE_MAGIC or not (ok_v1 or ok_v2 or ok_v3):
+                raise ValueError(f".jnnue 头校验失败: {path} (ver={ver}, in_dim={in_dim}, h_pack={h_pack:#x})")
+            nb = 1 if ok_v1 else NNUE_NUM_BUCKETS
+            eff_h1 = NNUE_H1_V3 if ok_v3 else NNUE_H1
+            w1 = np.frombuffer(f.read(in_dim * eff_h1 * 2), dtype=np.int16).copy()
+            b1 = np.frombuffer(f.read(eff_h1 * 2), dtype=np.int16).copy()
+            w2 = np.frombuffer(f.read(nb * NNUE_H2 * eff_h1 * 2 * 2), dtype=np.int16).copy()
             b2 = np.frombuffer(f.read(nb * NNUE_H2 * 4), dtype=np.int32).copy()
             w_out = np.frombuffer(f.read(nb * NNUE_H2 * 2), dtype=np.int16).copy()
-        return cls(w1, b1, w2, b2, w_out)
+        return cls(w1, b1, w2, b2, w_out, input_dim=in_dim, h1=eff_h1)
 
     def eval_features(self, feats_us: List[int], feats_them: List[int]) -> float:
         if not feats_us and not feats_them:
@@ -371,7 +470,7 @@ class QuantizedNNUE:
     def evaluate(self, state: GameState, seat: int) -> float:
         if seat not in (0, 1) or state.seat_color.get(seat) is None:
             return 0.0
-        fu, ft = extract_nnue_features_py(state, seat)
+        fu, ft = extract_nnue_features_py(state, seat, include_v3=(self.input_dim >= NNUE_INPUT_DIM_V3))
         return self.eval_features(fu, ft)
 
 
@@ -453,8 +552,11 @@ _CAMP_NB_MASK = _build_camp_neighbor_mask()
 def extract_nnue_dense_from_62ch(
     states_62ch: np.ndarray,
     is_seat_turn: bool = True,
+    input_dim: int = NNUE_INPUT_DIM,
 ) -> Tuple[np.ndarray, np.ndarray]:
-    """向量化从 `[N, 62, 12, 5]` 纯公共态张量提取双视角 `(X_us, X_them)` 二值矩阵 `[N, 1648]`（uint8）。"""
+    """向量化从 `[N, 62, 12, 5]` 纯公共态张量提取双视角 `(X_us, X_them)` 二值矩阵 `[N, input_dim]`（支持 1648 与 v3 1728）。"""
+    include_v3 = int(input_dim) >= NNUE_INPUT_DIM_V3
+    eff_dim = NNUE_INPUT_DIM_V3 if include_v3 else NNUE_INPUT_DIM
     n = states_62ch.shape[0]
     flat = states_62ch.reshape(n, states_62ch.shape[1], 60)
 
@@ -488,13 +590,14 @@ def extract_nnue_dense_from_62ch(
         alive_s: np.ndarray,
         alive_o: np.ndarray,
         rem_s: np.ndarray,
+        rem_o: np.ndarray,
         rev_s: np.ndarray,
         rev_o: np.ndarray,
         mob_s_cell: np.ndarray,
         mob_o_cell: np.ndarray,
         turn_flag: bool,
     ) -> np.ndarray:
-        x = np.zeros((n, NNUE_INPUT_DIM), dtype=np.uint8)
+        x = np.zeros((n, eff_dim), dtype=np.uint8)
         x[:, 0:720] = self_grid.reshape(n, 720)
         x[:, 720:1440] = opp_grid.reshape(n, 720)
         x[:, 1440:1500] = hid_grid
@@ -504,6 +607,10 @@ def extract_nnue_dense_from_62ch(
             x[ar, 1500 + k * 4 + np.minimum(3, alive_s[:, k])] = 1
             x[ar, 1548 + k * 4 + np.minimum(3, rem_s[:, k])] = 1
 
+        camp_cnt_s = np.zeros(n, dtype=np.int32)
+        high_camp_s = np.zeros(n, dtype=np.int32)
+        si_camp_s = np.zeros(n, dtype=bool)
+        jun_camp_s = np.zeros(n, dtype=bool)
         for ci, cidx in enumerate(CAMP_INDICES):
             occ_self = self_grid[:, cidx, :].any(axis=1)
             x[occ_self, 1596 + ci * 2] = 1
@@ -511,10 +618,25 @@ def extract_nnue_dense_from_62ch(
             nb_m = _CAMP_NB_MASK[ci]
             contested = empty_c & mob_s_cell[:, nb_m].any(axis=1) & mob_o_cell[:, nb_m].any(axis=1)
             x[contested, 1596 + ci * 2 + 1] = 1
+            if include_v3:
+                camp_cnt_s += occ_self.astype(np.int32)
+                c_si = self_grid[:, cidx, R_SI]
+                c_jun = self_grid[:, cidx, R_JUN]
+                si_camp_s |= c_si
+                jun_camp_s |= c_jun
+                t0 = c_si | c_jun
+                t1 = self_grid[:, cidx, R_SHI] | self_grid[:, cidx, R_LV]
+                t2 = self_grid[:, cidx, R_ZHA]
+                t3 = self_grid[:, cidx, R_GONG]
+                high_camp_s += (t0 | t1).astype(np.int32)
+                x[t0, 1648 + ci * 4 + 0] = 1
+                x[t1, 1648 + ci * 4 + 1] = 1
+                x[t2, 1648 + ci * 4 + 2] = 1
+                x[t3, 1648 + ci * 4 + 3] = 1
+                opp_nb_cnt = mob_o_cell[:, nb_m].sum(axis=1)
+                x[occ_self & (opp_nb_cnt >= 1), 1688 + ci * 2] = 1
+                x[occ_self & (opp_nb_cnt >= 2), 1688 + ci * 2 + 1] = 1
 
-        hb = np.zeros(n, dtype=np.int32)
-        for thresh, val in ((0, 0), (2, 1), (5, 2), (10, 3), (16, 4), (24, 5), (32, 6), (40, 7)):
-            pass
         hb = np.select(
             [hid_cnt <= 0, hid_cnt <= 2, hid_cnt <= 5, hid_cnt <= 10,
              hid_cnt <= 16, hid_cnt <= 24, hid_cnt <= 32, hid_cnt <= 40],
@@ -544,14 +666,32 @@ def extract_nnue_dense_from_62ch(
         mob_o = rev_o[:, :10].sum(axis=1)
         mob_b = np.clip((mob_s - mob_o) + 3, 0, 7)
         x[ar, 1640 + mob_b] = 1
+
+        if include_v3:
+            x[si_camp_s, 1708] = 1
+            x[(rev_s[:, R_SI] > 0) & (~si_camp_s), 1709] = 1
+            x[jun_camp_s, 1710] = 1
+            x[(rev_s[:, R_JUN] > 0) & (~jun_camp_s), 1711] = 1
+            x[(rev_s[:, R_ZHA] > 0) & ((alive_o[:, R_SI] + alive_o[:, R_JUN] + alive_o[:, R_SHI]) > 0), 1712] = 1
+            x[(alive_s[:, R_GONG] == 1) & (alive_o[:, R_LEI] > 0), 1713] = 1
+            x[ar, 1714 + np.minimum(3, camp_cnt_s)] = 1
+            x[high_camp_s >= 1, 1718] = 1
+            x[(high_camp_s >= 2) & (alive_o[:, R_ZHA] <= 1), 1719] = 1
+            x[ar, 1720 + np.minimum(2, rev_s[:, R_ZHA])] = 1
+            skew = rem_s.sum(axis=1) - rem_o.sum(axis=1)
+            skew_idx = np.where(skew < -2, 1723, np.where(skew > 2, 1725, 1724))
+            x[ar, skew_idx] = 1
+            x[(rev_s[:, R_GONG] > 0) & (alive_o[:, R_LEI] > 0), 1726] = 1
+            x[quiet_cnt >= 45, 1727] = 1
+
         return x
 
     x_us = _build_side(
-        rev_u_grid, rev_t_grid, alive_u_cnt, alive_t_cnt, rem_u_cnt,
+        rev_u_grid, rev_t_grid, alive_u_cnt, alive_t_cnt, rem_u_cnt, rem_t_cnt,
         rev_u_cnt, rev_t_cnt, mob_u_cell, mob_t_cell, is_seat_turn,
     )
     x_them = _build_side(
-        rev_t_grid, rev_u_grid, alive_t_cnt, alive_u_cnt, rem_t_cnt,
+        rev_t_grid, rev_u_grid, alive_t_cnt, alive_u_cnt, rem_t_cnt, rem_u_cnt,
         rev_t_cnt, rev_u_cnt, mob_t_cell, mob_u_cell, not is_seat_turn,
     )
     return x_us, x_them
@@ -737,30 +877,53 @@ class TorchDualPerspectiveNNUE(nn.Module):
 
     @torch.no_grad()
     def load_from_quantized(self, q_net: QuantizedNNUE) -> None:
-        """从已有 `.jnnue` 定点权重无损反量化热启动（v1 单头自动广播至共享主干，v2 五分桶分解为主干均值+各桶残差）。"""
-        self.w1.copy_(torch.from_numpy(q_net.w1.astype(np.float32) / NNUE_QA))
-        self.b1.copy_(torch.from_numpy(q_net.b1.astype(np.float32) / NNUE_QA))
-        w2_f = torch.from_numpy(q_net.w2_buckets.astype(np.float32) / NNUE_QB)
-        b2_f = torch.from_numpy(q_net.b2_buckets.astype(np.float32) / (NNUE_QA * NNUE_QB))
-        wo_f = torch.from_numpy(q_net.w_out_buckets.astype(np.float32) / NNUE_QO)
+        """从已有 `.jnnue` 定点权重无损反量化热启动（支持 v1->v2 及 v2[1648x128]->v3[1728x192] 零扰动升维热启动）。"""
+        src_in = int(q_net.input_dim)
+        src_h1 = int(q_net.h1)
+        w1_src = torch.from_numpy(q_net.w1.astype(np.float32) / NNUE_QA).to(self.w1.device)
+        b1_src = torch.from_numpy(q_net.b1.astype(np.float32) / NNUE_QA).to(self.b1.device)
+        w2_src = torch.from_numpy(q_net.w2_buckets.astype(np.float32) / NNUE_QB).to(self.w2.device)
+        b2_src = torch.from_numpy(q_net.b2_buckets.astype(np.float32) / (NNUE_QA * NNUE_QB)).to(self.b2.device)
+        wo_src = torch.from_numpy(q_net.w_out_buckets.astype(np.float32) / NNUE_QO).to(self.w_out.device)
+
+        if src_in == self.input_dim and src_h1 == self.h1:
+            self.w1.copy_(w1_src)
+            self.b1.copy_(b1_src)
+            w2_f = w2_src
+        else:
+            # 零扰动升维热启动（如 v2 1648x128 -> v3 1728x192）：
+            # 原 1648x128 主干精确拷贝，新增 80 特征对旧 128 神经元零初始化，新增 64 神经元随机初始化但 Layer2 读出置零，
+            # 保证 Step-0 输出与源 v2 模型逐位 0.0 等价且 Step-1 全通道梯度立即畅通！
+            nn.init.normal_(self.w1, mean=0.0, std=0.03)
+            self.w1[:src_in, :src_h1].copy_(w1_src)
+            if self.input_dim > src_in:
+                self.w1[src_in:, :src_h1].zero_()
+            self.b1.fill_(0.10)
+            self.b1[:src_h1].copy_(b1_src)
+
+            nb_src = w2_src.shape[0]
+            w2_f = torch.zeros((nb_src, self.h2, self.h1 * 2), dtype=torch.float32, device=self.w2.device)
+            w2_f[:, :, :src_h1].copy_(w2_src[:, :, :src_h1])
+            w2_f[:, :, self.h1 : self.h1 + src_h1].copy_(w2_src[:, :, src_h1 : src_h1 * 2])
+
         if self.num_buckets == 1 or q_net.num_buckets == 1:
             self.w2.copy_(w2_f[0])
-            self.b2.copy_(b2_f[0])
-            self.w_out.copy_(wo_f[0])
+            self.b2.copy_(b2_src[0])
+            self.w_out.copy_(wo_src[0])
             if self.num_buckets > 1 and self.w2_delta is not None:
                 self.w2_delta.zero_()
                 self.b2_delta.zero_()
                 self.w_out_delta.zero_()
         else:
             w2_mean = w2_f.mean(dim=0)
-            b2_mean = b2_f.mean(dim=0)
-            wo_mean = wo_f.mean(dim=0)
+            b2_mean = b2_src.mean(dim=0)
+            wo_mean = wo_src.mean(dim=0)
             self.w2.copy_(w2_mean)
             self.b2.copy_(b2_mean)
             self.w_out.copy_(wo_mean)
             self.w2_delta.copy_(w2_f - w2_mean.unsqueeze(0))
-            self.b2_delta.copy_(b2_f - b2_mean.unsqueeze(0))
-            self.w_out_delta.copy_(wo_f - wo_mean.unsqueeze(0))
+            self.b2_delta.copy_(b2_src - b2_mean.unsqueeze(0))
+            self.w_out_delta.copy_(wo_src - wo_mean.unsqueeze(0))
 
     @torch.no_grad()
     def export_quantized(self) -> QuantizedNNUE:
@@ -771,5 +934,5 @@ class TorchDualPerspectiveNNUE(nn.Module):
         b2_i32 = torch.round(b2_eff.detach().cpu().clamp(-8.0, 8.0) * (NNUE_QA * NNUE_QB)).to(torch.int32).numpy()
         wo_i16 = torch.round(wo_eff.detach().cpu().clamp(-250.0, 250.0) * NNUE_QO).to(torch.int16).numpy()
         if self.num_buckets == 1:
-            return QuantizedNNUE(w1_i16, b1_i16, w2_i16[0], b2_i32[0], wo_i16[0])
-        return QuantizedNNUE(w1_i16, b1_i16, w2_i16, b2_i32, wo_i16)
+            return QuantizedNNUE(w1_i16, b1_i16, w2_i16[0], b2_i32[0], wo_i16[0], input_dim=self.input_dim, h1=self.h1)
+        return QuantizedNNUE(w1_i16, b1_i16, w2_i16, b2_i32, wo_i16, input_dim=self.input_dim, h1=self.h1)

@@ -76,6 +76,8 @@ OPP_MIX_PRESETS: Dict[str, Dict[str, float]] = {
                      "greedy": 0.15, "random": 0.05},
     "elite_league": {"mirror": 0.35, "best": 0.40, "expert": 0.25,
                      "greedy": 0.00, "random": 0.00},
+    "strong_v8_league": {"mirror": 0.35, "best": 0.35, "expert": 0.30,
+                         "greedy": 0.00, "random": 0.00},
 }
 
 # 生成/评测夹具分离（2026-09-13 计划修订）：自对弈"生成侧"调稀平局触发器
@@ -757,6 +759,20 @@ def infer_macro_wdl(payload) -> bool:
     return False
 
 
+def infer_v8_arch(payload) -> bool:
+    """推断 V8 动态边图全局交互与注意力价值池化开关 `use_v8_arch`（旧模型恒为 `False`）。"""
+    if isinstance(payload, dict):
+        if payload.get("use_v8_arch", False):
+            return True
+        sd = JunqiNet.unwrap_state_dict(payload)
+        if isinstance(sd, dict):
+            return any(
+                str(k).startswith(("v8_global_attn.", "v8_value_attn_pool.", "v8_edge_policy_head."))
+                for k in sd
+            )
+    return False
+
+
 def build_opponent_net(payload, device: torch.device | str = "cpu"):
     """自博弈 Worker：由主进程传来的权重 payload 构造对手网络。
 
@@ -769,10 +785,11 @@ def build_opponent_net(payload, device: torch.device | str = "cpu"):
     attn_b = infer_attn_blocks(payload)
     use_ptr, use_card, ptr_dim = infer_v5_flags(payload)
     use_macro = infer_macro_wdl(payload)
+    use_v8 = infer_v8_arch(payload)
     net = JunqiNet(in_channels=in_c, num_blocks=num_blocks, channels=channels,
                    scalar_skip=infer_scalar_skip(payload), attn_blocks=attn_b,
                    use_pointer_policy=use_ptr, use_card_scalars=use_card,
-                   ptr_dim=ptr_dim, use_macro_wdl=use_macro)
+                   ptr_dim=ptr_dim, use_macro_wdl=use_macro, use_v8_arch=use_v8)
     if val_out == 1:
         net.value_head[6] = nn.Linear(128, 1)
     if not load_weights_into_net(net, payload, role="对手"):
@@ -800,7 +817,7 @@ def _build_rl_optimizer(net: JunqiNet, lr: float, weight_decay: float = 1e-4,
     for name, p in net.named_parameters():
         if name.startswith("value_scalar"):
             p.requires_grad = False
-        elif name.startswith(("value_head", "card_value_head", "macro_value_head")):
+        elif name.startswith(("value_head", "card_value_head", "macro_value_head", "v8_value_attn_pool")):
             p.requires_grad = True
             val_head_params.append(p)
         else:
@@ -830,7 +847,8 @@ def warmstart_candidate(net: JunqiNet, optimizer, path: str, *, device,
                  and int(getattr(tmp, "attn_blocks", 0)) == int(getattr(net, "attn_blocks", 0))
                  and bool(getattr(tmp, "use_pointer_policy", False)) == bool(getattr(net, "use_pointer_policy", False))
                  and bool(getattr(tmp, "use_card_scalars", False)) == bool(getattr(net, "use_card_scalars", False))
-                 and bool(getattr(tmp, "use_macro_wdl", False)) == bool(getattr(net, "use_macro_wdl", False)))
+                 and bool(getattr(tmp, "use_macro_wdl", False)) == bool(getattr(net, "use_macro_wdl", False))
+                 and bool(getattr(tmp, "use_v8_arch", False)) == bool(getattr(net, "use_v8_arch", False)))
     if same_arch and not (tmp.scalar_skip and freeze_scalar_skip):
         missing, unexpected = JunqiNet.load_state_dict_into(net, tmp.state_dict())
         real_missing = [k for k in missing
@@ -1249,6 +1267,8 @@ def _selfplay_worker_chunk(job_args):
     explore_branch_max_ply = int(extra_args[15]) if len(extra_args) > 15 else 28
     multi_contempt_levels = tuple(extra_args[16]) if len(extra_args) > 16 and extra_args[16] else ()
     speed_tiebreak = float(extra_args[17]) if len(extra_args) > 17 else 0.0
+    expert_depth = int(extra_args[18]) if len(extra_args) > 18 else 3
+    expert_time_ms = int(extra_args[19]) if len(extra_args) > 19 else 45
     torch.set_num_threads(1)
     random.seed(base_seed)
     np.random.seed(base_seed % (2 ** 32))
@@ -1287,7 +1307,12 @@ def _selfplay_worker_chunk(job_args):
             from .selfplay import ExpertStrategy
             if elite_expert:
                 from .config import EvalWeights
-                opp_strat = ExpertStrategy(depth=3, time_limit_ms=45, weights=EvalWeights(nnue_weight=0.40), seed=seed_i)
+                opp_strat = ExpertStrategy(
+                    depth=max(2, expert_depth),
+                    time_limit_ms=max(20, expert_time_ms),
+                    weights=EvalWeights(nnue_weight=0.40),
+                    seed=seed_i,
+                )
             else:
                 opp_strat = ExpertStrategy(depth=2, seed=seed_i)
         elif opp_type == "greedy":
@@ -1820,6 +1845,7 @@ def save_checkpoint(path: str, net: JunqiNet, optimizer, epoch: int, elo: float,
         "use_pointer_policy": bool(getattr(net, "use_pointer_policy", False)),
         "use_card_scalars": bool(getattr(net, "use_card_scalars", False)),
         "use_macro_wdl": bool(getattr(net, "use_macro_wdl", False)),
+        "use_v8_arch": bool(getattr(net, "use_v8_arch", False)),
         "ptr_dim": int(getattr(net, "ptr_dim", 64)),
     }
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
@@ -2366,7 +2392,10 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
                  explore_branch_prob: float = 0.0,
                  explore_branch_max_ply: int = 28,
                  multi_contempt_levels: Tuple[float, ...] | List[float] = (),
-                 speed_tiebreak: float = 0.0) -> JunqiNet:
+                 speed_tiebreak: float = 0.0,
+                 expert_depth: int = 3,
+                 expert_time_ms: int = 45,
+                 pool_max_recent: int = 7) -> JunqiNet:
     """深度强化学习自对弈训练主闭环（V2.3 + S0/S1/S2 整改）。
 
     candidate/best 分离（§3.1.3）：net 是持续训练的候选模型，门控失败不回滚；
@@ -2477,18 +2506,20 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
         ck_attn = infer_attn_blocks(ckpt_peek)
         ck_ptr, ck_card, ck_pdim = infer_v5_flags(ckpt_peek)
         ck_macro = infer_macro_wdl(ckpt_peek)
+        ck_v8 = infer_v8_arch(ckpt_peek)
         if (ck_in != net.in_channels or ck_blocks != len(net.blocks)
                 or ck_ch != net.in_conv[0].out_channels
                 or ck_skip != getattr(net, "scalar_skip", False)
                 or int(ck_attn) != int(getattr(net, "attn_blocks", 0))
                 or bool(ck_ptr) != bool(getattr(net, "use_pointer_policy", False))
                 or bool(ck_card) != bool(getattr(net, "use_card_scalars", False))
-                or bool(ck_macro) != bool(getattr(net, "use_macro_wdl", False))):
+                or bool(ck_macro) != bool(getattr(net, "use_macro_wdl", False))
+                or bool(ck_v8) != bool(getattr(net, "use_v8_arch", False))):
             net = JunqiNet(in_channels=ck_in, num_blocks=ck_blocks,
                            channels=ck_ch, scalar_skip=ck_skip,
                            attn_blocks=ck_attn, use_pointer_policy=ck_ptr,
                            use_card_scalars=ck_card, ptr_dim=ck_pdim,
-                           use_macro_wdl=ck_macro).to(device)
+                           use_macro_wdl=ck_macro, use_v8_arch=ck_v8).to(device)
             optimizer = _build_rl_optimizer(net, lr=lr, weight_decay=1e-4, freeze_scalar_skip=True)
         del ckpt_peek
         try:
@@ -2601,7 +2632,8 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
             (os.path.join(pool_dir, fn) for fn in os.listdir(pool_dir) if fn.endswith(".pt")),
             key=os.path.getmtime,
         )
-        for sp in snaps[-7:]:
+        keep_n = max(1, int(pool_max_recent))
+        for sp in snaps[-keep_n:]:
             if sp not in pool_models:
                 pool_models.append(sp)
     gate_seed = seed * 90000 + 7                       # 门控固定种子，跨轮可比（§7）
@@ -2684,7 +2716,7 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
                     draw_policy_max_quiet, asym_prob, early_dead_draw, use_gumbel,
                     tactical_leaf_qsearch, strategic_prob, official_rules, elite_expert,
                     fast_sims, paired_antithetic, explore_branch_prob, explore_branch_max_ply,
-                    mc_levels, speed_tiebreak,
+                    mc_levels, speed_tiebreak, expert_depth, expert_time_ms,
                 ))
 
             ctx = mp.get_context("spawn")
@@ -2707,6 +2739,7 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
                 "use_pointer_policy": bool(getattr(net, "use_pointer_policy", False)),
                 "use_card_scalars": bool(getattr(net, "use_card_scalars", False)),
                 "use_macro_wdl": bool(getattr(net, "use_macro_wdl", False)),
+                "use_v8_arch": bool(getattr(net, "use_v8_arch", False)),
                 "ptr_dim": int(getattr(net, "ptr_dim", 64)),
             }
             jobs = []
@@ -2719,7 +2752,7 @@ def run_training(epochs: int = 10, games_per_epoch: int = 40,
                     draw_policy_max_quiet, asym_prob, early_dead_draw, use_gumbel,
                     tactical_leaf_qsearch, strategic_prob, official_rules, elite_expert,
                     fast_sims, paired_antithetic, explore_branch_prob, explore_branch_max_ply,
-                    mc_levels, speed_tiebreak,
+                    mc_levels, speed_tiebreak, expert_depth, expert_time_ms,
                 ))
             if workers > 1 and len(jobs) > 1:
                 with Pool(len(jobs)) as pool:

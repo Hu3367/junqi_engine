@@ -108,7 +108,8 @@ class RailGlobalAttentionBlock(nn.Module):
          第 0 步前向与原 V3.2 网络逐位零误差等价，同时反向传播首步即可向 128 维全通道注入梯度。
     """
 
-    def __init__(self, channels: int = 128, num_heads: int = 4, ffn_mult: int = 2):
+    def __init__(self, channels: int = 128, num_heads: int = 4, ffn_mult: int = 2,
+                 dyn_edge_dim: int = 0):
         super().__init__()
         if channels % num_heads != 0:
             raise ValueError(f"channels ({channels}) 必须能被 num_heads ({num_heads}) 整除")
@@ -116,10 +117,16 @@ class RailGlobalAttentionBlock(nn.Module):
         self.num_heads = num_heads
         self.head_dim = channels // num_heads
         self.scale = self.head_dim ** -0.5
+        self.dyn_edge_dim = max(0, int(dyn_edge_dim))
 
         self.norm1 = nn.LayerNorm(channels)
         self.qkv = nn.Linear(channels, 3 * channels, bias=False)
         self.topo_bias = nn.Linear(RAIL_TOPO_DIM, num_heads, bias=True)
+        if self.dyn_edge_dim > 0:
+            self.dyn_edge_bias = nn.Linear(self.dyn_edge_dim, num_heads, bias=False)
+            nn.init.zeros_(self.dyn_edge_bias.weight)
+        else:
+            self.dyn_edge_bias = None
         self.out_proj = nn.Linear(channels, channels, bias=True)
 
         hidden_dim = channels * ffn_mult
@@ -135,7 +142,9 @@ class RailGlobalAttentionBlock(nn.Module):
         nn.init.zeros_(self.ffn_out.weight)
         nn.init.zeros_(self.ffn_out.bias)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: torch.Tensor,
+                dyn_edges: Optional[torch.Tensor] = None,
+                extra_edge_bias: Optional[torch.Tensor] = None) -> torch.Tensor:
         b, c, h, w = x.shape
         n = h * w
         tokens = x.flatten(2).transpose(1, 2)  # [B, 60, C]
@@ -151,6 +160,10 @@ class RailGlobalAttentionBlock(nn.Module):
         if n == self.topo_feats.shape[0]:
             geo_bias = self.topo_bias(self.topo_feats).permute(2, 0, 1).unsqueeze(0)
             attn_logits = attn_logits + geo_bias
+        if dyn_edges is not None and self.dyn_edge_bias is not None:
+            attn_logits = attn_logits + self.dyn_edge_bias(dyn_edges).permute(0, 3, 1, 2)
+        if extra_edge_bias is not None:
+            attn_logits = attn_logits + extra_edge_bias
         attn = F.softmax(attn_logits, dim=-1)
 
         ctx = torch.matmul(attn, v).transpose(1, 2).reshape(b, n, c)
@@ -427,13 +440,96 @@ class BilinearPointerPolicyHead(nn.Module):
         return self.ptr_gate * raw
 
 
+class V8EdgePolicyRefiner(nn.Module):
+    """V8 动态边图条件策略精修头（零暗子泄漏、Step-0 严格零扰动等价）。
+
+    将 `[B, 60, 60, 5 + 4]`（静态铁道拓扑 + 实时无阻断铁道/工兵/交战/空营边图）与起终点
+    低秩双线性语义交互融合，直接为 `(from, to)` 走子与 `50` 格翻棋提供实时盘面关系残差。
+    仅在末层输出投影采用零初始化（杜绝双重零初始化鞍点），第 0 步输出严格恒为 `0.0`，
+    第 1 步反向传播即刻全链路梯度畅通。
+    """
+
+    def __init__(self, channels: int = 128, dyn_edge_dim: int = 4, d_edge: int = 24):
+        super().__init__()
+        self.channels = int(channels)
+        self.dyn_edge_dim = int(dyn_edge_dim)
+        self.d_edge = int(d_edge)
+        self.scale = self.d_edge ** -0.5
+
+        self.norm = nn.LayerNorm(self.channels)
+        self.q_edge = nn.Linear(self.channels, self.d_edge, bias=True)
+        self.k_edge = nn.Linear(self.channels, self.d_edge, bias=True)
+        self.pair_mlp = nn.Sequential(
+            nn.Linear(RAIL_TOPO_DIM + self.dyn_edge_dim + 1, 24),
+            nn.GELU(),
+            nn.Linear(24, 1),
+        )
+        self.flip_mlp = nn.Sequential(
+            nn.Linear(self.channels, 48),
+            nn.GELU(),
+            nn.Linear(48, 1),
+        )
+        nn.init.zeros_(self.pair_mlp[-1].weight)
+        nn.init.zeros_(self.pair_mlp[-1].bias)
+        nn.init.zeros_(self.flip_mlp[-1].weight)
+        nn.init.zeros_(self.flip_mlp[-1].bias)
+
+        play_flat = torch.tensor([r * COLS + c for r, c in PLAY_POSITIONS], dtype=torch.long)
+        self.register_buffer("play_flat_idx", play_flat, persistent=False)
+        self.register_buffer("topo_feats", build_rail_topology_tensor().clone(), persistent=False)
+
+    def forward(self, feat: torch.Tensor, dyn_edges: torch.Tensor) -> torch.Tensor:
+        b, _c, h, w = feat.shape
+        n = h * w
+        tokens = self.norm(feat.flatten(2).transpose(1, 2))            # [B, 60, C]
+        flip_logits = self.flip_mlp(tokens).squeeze(-1).index_select(1, self.play_flat_idx)  # [B, 50]
+
+        q = self.q_edge(tokens)                                        # [B, 60, d_edge]
+        k = self.k_edge(tokens)                                        # [B, 60, d_edge]
+        bilin = (torch.matmul(q, k.transpose(-2, -1)) * self.scale).unsqueeze(-1)  # [B, 60, 60, 1]
+        topo_b = self.topo_feats.unsqueeze(0).expand(b, -1, -1, -1)    # [B, 60, 60, 5]
+        edge_in = torch.cat([topo_b, dyn_edges, bilin], dim=-1)        # [B, 60, 60, 10]
+        move_logits = self.pair_mlp(edge_in).squeeze(-1).reshape(b, n * n)  # [B, 3600]
+        return torch.cat([flip_logits, move_logits], dim=1)            # [B, 3650]
+
+
+class V8ValueAttnPool(nn.Module):
+    """V8 四头注意力全局盘面池化价值残差头（坐标平移无关、Step-0 严格零扰动）。
+
+    用 4 个可学习注意力头直接从 60 格全局特征中聚焦关键棋子（司令/军长/炸弹/工兵/军旗/行营），
+    克服传统 `Conv1x1 + Flatten + Linear` 对绝对坐标过拟合的缺陷。
+    """
+
+    def __init__(self, channels: int = 128, num_heads: int = 4):
+        super().__init__()
+        self.channels = int(channels)
+        self.num_heads = int(num_heads)
+        self.norm = nn.LayerNorm(self.channels)
+        self.attn_score = nn.Linear(self.channels, self.num_heads, bias=True)
+        self.proj = nn.Sequential(
+            nn.Linear(self.channels * self.num_heads, 128),
+            nn.LayerNorm(128),
+            nn.GELU(),
+            nn.Linear(128, 3),
+        )
+        nn.init.zeros_(self.proj[-1].weight)
+        nn.init.zeros_(self.proj[-1].bias)
+
+    def forward(self, feat: torch.Tensor) -> torch.Tensor:
+        b = feat.shape[0]
+        tokens = self.norm(feat.flatten(2).transpose(1, 2))            # [B, 60, C]
+        weights = F.softmax(self.attn_score(tokens), dim=1)            # [B, 60, H]
+        pooled = torch.bmm(weights.transpose(1, 2), tokens)            # [B, H, C]
+        return self.proj(pooled.reshape(b, self.num_heads * self.channels))
+
+
 class JunqiNet(nn.Module):
     def __init__(self, in_channels: int = NUM_CHANNELS, num_blocks: int = 6,
                  channels: int = 128, action_size: int = ACTION_SPACE_SIZE,
                  scalar_skip: bool = False, attn_blocks: int = 0,
                  attn_heads: int = 4, use_pointer_policy: bool = False,
                  use_card_scalars: bool = False, ptr_dim: int = 64,
-                 use_macro_wdl: bool = False):
+                 use_macro_wdl: bool = False, use_v8_arch: bool = False):
         super().__init__()
         self.in_channels = in_channels
         self.action_size = action_size
@@ -450,6 +546,7 @@ class JunqiNet(nn.Module):
         self.use_card_scalars = bool(use_card_scalars)
         self.ptr_dim = int(ptr_dim)
         self.use_macro_wdl = bool(use_macro_wdl)
+        self.use_v8_arch = bool(use_v8_arch)
 
         # 特征提取主干 (Backbone)
         self.in_conv = nn.Sequential(
@@ -550,6 +647,25 @@ class JunqiNet(nn.Module):
             nn.init.zeros_(self.macro_policy_ctx[-1].weight)
             nn.init.zeros_(self.macro_policy_ctx[-1].bias)
 
+        # V8 动态盘面边图全局交互主干 + 边图精修策略头 + 四头注意力价值池化（默认 False 严格兼容 V1..V7）
+        if self.use_v8_arch:
+            from .v6_tactical_planes import V8_DYN_EDGE_DIM
+            self.v8_dyn_attn_biases = nn.ModuleList([
+                nn.Linear(V8_DYN_EDGE_DIM, self.attn_heads, bias=False)
+                for _ in range(self.attn_blocks)
+            ])
+            for lin in self.v8_dyn_attn_biases:
+                nn.init.zeros_(lin.weight)
+            v8_heads = 8 if (channels % 8 == 0) else self.attn_heads
+            self.v8_global_attn = nn.ModuleList([
+                RailGlobalAttentionBlock(
+                    channels=channels, num_heads=v8_heads, ffn_mult=3, dyn_edge_dim=V8_DYN_EDGE_DIM
+                )
+                for _ in range(2)
+            ])
+            self.v8_edge_policy_head = V8EdgePolicyRefiner(channels=channels, dyn_edge_dim=V8_DYN_EDGE_DIM)
+            self.v8_value_attn_pool = V8ValueAttnPool(channels=channels, num_heads=4)
+
     def _align_channels(self, x: torch.Tensor) -> torch.Tensor:
         """输入通道数对齐（裁剪/补零；62ch 喂入 74ch V6 模型时在 GPU 上原位无损合成 12 维显式攻防平面）。"""
         if x.shape[1] == self.in_channels:
@@ -565,18 +681,25 @@ class JunqiNet(nn.Module):
             x = torch.cat([x, pad], dim=1)
         return x
 
-    def _extract_features(self, x: torch.Tensor) -> torch.Tensor:
+    def _extract_features(self, x: torch.Tensor,
+                          dyn_edges: Optional[torch.Tensor] = None) -> torch.Tensor:
         feat = self.in_conv(x)
         if not self._block_to_attn:
             for block in self.blocks:
                 feat = block(feat)
-            return feat
-        for i, block in enumerate(self.blocks):
-            feat = block(feat)
-            attn_idxs = self._block_to_attn.get(i)
-            if attn_idxs:
-                for ak in attn_idxs:
-                    feat = self.attn_layers[ak](feat)
+        else:
+            for i, block in enumerate(self.blocks):
+                feat = block(feat)
+                attn_idxs = self._block_to_attn.get(i)
+                if attn_idxs:
+                    for ak in attn_idxs:
+                        eb = None
+                        if self.use_v8_arch and dyn_edges is not None and ak < len(self.v8_dyn_attn_biases):
+                            eb = self.v8_dyn_attn_biases[ak](dyn_edges).permute(0, 3, 1, 2)
+                        feat = self.attn_layers[ak](feat, extra_edge_bias=eb)
+        if self.use_v8_arch:
+            for v8_blk in self.v8_global_attn:
+                feat = v8_blk(feat, dyn_edges=dyn_edges)
         return feat
 
     def forward(self, x: torch.Tensor,
@@ -587,13 +710,20 @@ class JunqiNet(nn.Module):
         返回: (logits [B, Action_Size], value_logits [B, 3] 或 value [B, 1])
         """
         x = self._align_channels(x)
-        feat = self._extract_features(x)
+        dyn_edges = None
+        if self.use_v8_arch:
+            from .v6_tactical_planes import compute_v8_dynamic_edges_torch
+            dyn_edges = compute_v8_dynamic_edges_torch(x)
+        feat = self._extract_features(x, dyn_edges=dyn_edges)
         m_sc = macro_wdl_scalars(x) if self.use_macro_wdl else None
 
         logits = self.policy_head(feat)
         if self.use_pointer_policy:
             feat_ptr = feat + self.macro_policy_ctx(m_sc).unsqueeze(-1).unsqueeze(-1) if m_sc is not None else feat
             logits = logits + self.pointer_policy_head(feat_ptr)
+        if self.use_v8_arch and dyn_edges is not None:
+            feat_edge = feat + self.macro_policy_ctx(m_sc).unsqueeze(-1).unsqueeze(-1) if m_sc is not None else feat
+            logits = logits + self.v8_edge_policy_head(feat_edge, dyn_edges)
         if legal_mask is not None:
             # 过滤非法走法
             inv_mask = ~legal_mask.bool()
@@ -606,6 +736,8 @@ class JunqiNet(nn.Module):
             value_logits = value_logits + self.card_value_head(card_counting_scalars(x)) + self.value_logit_adj
         if m_sc is not None:
             value_logits = value_logits + self.macro_value_head(m_sc)
+        if self.use_v8_arch:
+            value_logits = value_logits + self.v8_value_attn_pool(feat)
         return logits, value_logits
 
     def forward_with_aux(self, x: torch.Tensor,
@@ -614,13 +746,20 @@ class JunqiNet(nn.Module):
         """训练专用前向：额外输出辅助回归值 aux [B]（material_diff 监督目标）。
         推理链路仍用 forward（保持 2 元组接口不变）。"""
         x = self._align_channels(x)
-        feat = self._extract_features(x)
+        dyn_edges = None
+        if self.use_v8_arch:
+            from .v6_tactical_planes import compute_v8_dynamic_edges_torch
+            dyn_edges = compute_v8_dynamic_edges_torch(x)
+        feat = self._extract_features(x, dyn_edges=dyn_edges)
         m_sc = macro_wdl_scalars(x) if self.use_macro_wdl else None
 
         logits = self.policy_head(feat)
         if self.use_pointer_policy:
             feat_ptr = feat + self.macro_policy_ctx(m_sc).unsqueeze(-1).unsqueeze(-1) if m_sc is not None else feat
             logits = logits + self.pointer_policy_head(feat_ptr)
+        if self.use_v8_arch and dyn_edges is not None:
+            feat_edge = feat + self.macro_policy_ctx(m_sc).unsqueeze(-1).unsqueeze(-1) if m_sc is not None else feat
+            logits = logits + self.v8_edge_policy_head(feat_edge, dyn_edges)
         if legal_mask is not None:
             inv_mask = ~legal_mask.bool()
             logits = logits.masked_fill(inv_mask, -1e9)
@@ -632,6 +771,8 @@ class JunqiNet(nn.Module):
             value_logits = value_logits + self.card_value_head(card_counting_scalars(x)) + self.value_logit_adj
         if m_sc is not None:
             value_logits = value_logits + self.macro_value_head(m_sc)
+        if self.use_v8_arch:
+            value_logits = value_logits + self.v8_value_attn_pool(feat)
         aux = self.aux_head(feat).squeeze(-1)
         return logits, value_logits, aux
 
@@ -650,7 +791,8 @@ class JunqiNet(nn.Module):
                 and (len(self.attn_layers) == 0 or self.attn_layers[0].training == mode)
                 and (not self.use_pointer_policy or self.pointer_policy_head.training == mode)
                 and (not self.use_card_scalars or self.card_value_head.training == mode)
-                and (not self.use_macro_wdl or self.macro_value_head.training == mode)):
+                and (not self.use_macro_wdl or self.macro_value_head.training == mode)
+                and (not self.use_v8_arch or self.v8_value_attn_pool.training == mode)):
             return self
         return super().train(mode)
 
@@ -863,6 +1005,8 @@ class JunqiNet(nn.Module):
             payload["use_card_scalars"] = True
         if self.use_macro_wdl:
             payload["use_macro_wdl"] = True
+        if self.use_v8_arch:
+            payload["use_v8_arch"] = True
         torch.save(payload, path)
 
     # ------------------------------------------------- 权重读取与就地载入
@@ -938,6 +1082,7 @@ class JunqiNet(nn.Module):
         use_ptr = False
         use_card = False
         use_macro = False
+        use_v8 = False
         ptr_dim = 64
         if isinstance(obj, dict) and "model_state" in obj:
             b = obj.get("num_blocks", num_blocks)
@@ -949,6 +1094,7 @@ class JunqiNet(nn.Module):
             use_ptr = bool(obj.get("use_pointer_policy", False))
             use_card = bool(obj.get("use_card_scalars", False))
             use_macro = bool(obj.get("use_macro_wdl", False))
+            use_v8 = bool(obj.get("use_v8_arch", False))
             ptr_dim = int(obj.get("ptr_dim", 64))
             sd = obj["model_state"]
         elif isinstance(obj, dict) and isinstance(obj.get("net"), dict):
@@ -962,6 +1108,7 @@ class JunqiNet(nn.Module):
             use_ptr = bool(obj.get("use_pointer_policy", False))
             use_card = bool(obj.get("use_card_scalars", False))
             use_macro = bool(obj.get("use_macro_wdl", False))
+            use_v8 = bool(obj.get("use_v8_arch", False))
             ptr_dim = int(obj.get("ptr_dim", 64))
             sd = obj["net"]
         elif isinstance(obj, dict):
@@ -982,6 +1129,8 @@ class JunqiNet(nn.Module):
             use_card = any(str(k).startswith("card_value_head.") for k in sd)
         if not use_macro and isinstance(sd, dict):
             use_macro = any(str(k).startswith("macro_value_head.") for k in sd)
+        if not use_v8 and isinstance(sd, dict):
+            use_v8 = any(str(k).startswith(("v8_global_attn.", "v8_value_attn_pool.", "v8_edge_policy_head.")) for k in sd)
         if use_ptr and "pointer_policy_head.q_proj.weight" in sd:
             ptr_dim = int(sd["pointer_policy_head.q_proj.weight"].shape[0])
 
@@ -1014,7 +1163,7 @@ class JunqiNet(nn.Module):
                   scalar_skip=scalar_skip, attn_blocks=eff_attn,
                   attn_heads=inferred_heads, use_pointer_policy=use_ptr,
                   use_card_scalars=use_card, ptr_dim=ptr_dim,
-                  use_macro_wdl=use_macro)
+                  use_macro_wdl=use_macro, use_v8_arch=use_v8)
         adapted = cls.adapt_state_dict(sd, eff_in)
         res = net.load_state_dict(adapted, strict=False)
         # 兜底告警：若绝大多数权重都没载入，说明给错了文件（例如把检查点/日志

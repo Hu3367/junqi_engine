@@ -19,7 +19,11 @@
 namespace junqi {
 
 constexpr int NNUE_INPUT_DIM = 1648;
+constexpr int NNUE_INPUT_DIM_V3 = 1728;
+constexpr int NNUE_MAX_INPUT_DIM = NNUE_INPUT_DIM_V3;
 constexpr int NNUE_H1 = 128;
+constexpr int NNUE_H1_V3 = 192;
+constexpr int NNUE_MAX_H1 = NNUE_H1_V3;
 constexpr int NNUE_H2 = 32;
 constexpr int NNUE_NUM_BUCKETS = 5;
 constexpr int NNUE_QA = 256;
@@ -40,21 +44,23 @@ inline int phase_bucket_from_hb(int hb) noexcept {
     return (hb + 1) >> 1;
 }
 
-// 单桶紧凑 L1D Cache 驻留热区（16.6 KB < 32 KB L1D，插入 64B 偏移垫片彻底消除 wp/wm 4KB 同组相联冲突！）
+// 单桶紧凑 L1D Cache 驻留热区（v2: 16.6 KB, v3: 24.8 KB，均 < 32 KB L1D，64B 偏移垫片消除 4KB 同组相联冲突）
 struct alignas(64) NNUEBucketHot {
-    alignas(32) int16_t w2_plus[NNUE_H2 * NNUE_H1]{};
+    alignas(32) int16_t w2_plus[NNUE_H2 * NNUE_MAX_H1]{};
     alignas(32) int16_t l1d_anti_alias_pad[32]{};
-    alignas(32) int16_t w2_minus[NNUE_H2 * NNUE_H1]{};
+    alignas(32) int16_t w2_minus[NNUE_H2 * NNUE_MAX_H1]{};
     alignas(32) int32_t b2[NNUE_H2]{};
     alignas(32) int16_t w_out[NNUE_H2]{};
 };
 
 struct alignas(64) NNUEWeights {
-    alignas(64) int16_t w1[NNUE_INPUT_DIM * NNUE_H1]{};
-    alignas(64) int16_t b1[NNUE_H1]{};
+    alignas(64) int16_t w1[NNUE_MAX_INPUT_DIM * NNUE_MAX_H1]{};
+    alignas(64) int16_t b1[NNUE_MAX_H1]{};
     alignas(64) NNUEBucketHot buckets[NNUE_NUM_BUCKETS]{};
     // 标量回退路径冷数据置于末尾，绝不污染 L1/L2 热区缓存行
-    alignas(32) int16_t w2[NNUE_NUM_BUCKETS][NNUE_H2 * (NNUE_H1 * 2)]{};
+    alignas(32) int16_t w2[NNUE_NUM_BUCKETS][NNUE_H2 * (NNUE_MAX_H1 * 2)]{};
+    int input_dim{NNUE_INPUT_DIM};
+    int h1{NNUE_H1};
     int num_buckets{1};
     bool hadamard_ready{false};
     bool loaded{false};

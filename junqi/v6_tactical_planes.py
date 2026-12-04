@@ -513,3 +513,111 @@ def upgrade_62ch_to_74ch_np(states_62ch: np.ndarray, batch_size: int = 2048, dev
             ext = compute_v6_tactical_planes_torch(xb).cpu().numpy()
             out[s:s + batch_size, 62:NUM_CHANNELS_V6] = ext
     return out
+
+
+V8_DYN_EDGE_DIM = 4
+
+
+def compute_v8_dynamic_edges_torch(x: torch.Tensor) -> torch.Tensor:
+    """V8 纯公共态实时盘面战术有向边图 `[B, 60, 60, 4]`（零暗子泄漏、规则精确对齐）。
+
+    4 维有向边特征（对任意格对 `i -> j`，均严格有界于 `[-1.0, 1.0]`）：
+      0. `live_straight_rail`: 当前无阻断直线铁道实时通视边（含所有明/暗子遮挡与山界）；
+      1. `live_sapper_rail`:   由场上任意明工兵出发的实时空铁道拐弯可达边；
+      2. `live_combat_link`:   一步合法交战攻防净收益边（`+` 我方吃/兑敌明子，`-` 敌方威胁我方明子，含行营免战与清雷拔旗门控）；
+      3. `live_camp_link`:     一步合法抢占空行营边（`+1` 我方入空营 / `-1` 敌方入空营）及营内据点辐射邻格边（`±0.5`）。
+    """
+    b, c, h, w = x.shape
+    tb = _get_torch_tables(x.device, x.dtype)
+    n_cells = h * w
+
+    flat25 = x[:, :25].reshape(b, 25, n_cells)
+    my_p = (flat25[:, 0:12, :] > 0.5).to(x.dtype)
+    op_p = (flat25[:, 12:24, :] > 0.5).to(x.dtype)
+    hid = (flat25[:, 24, :] > 0.5).to(x.dtype)
+
+    my_any = my_p.sum(dim=1).clamp(0.0, 1.0)
+    op_any = op_p.sum(dim=1).clamp(0.0, 1.0)
+    occ = (my_any + op_any + hid).clamp(0.0, 1.0)
+
+    camp_m = tb["camp_mask"]                  # [60]
+    mov_cell = tb["movable_cell"]             # [60]
+    road_adj = tb["road_adj"]                 # [60, 60]
+    occ_camp = camp_m.unsqueeze(0) * occ      # [B, 60]
+    empty_camp = camp_m.unsqueeze(0) * (1.0 - occ)  # [B, 60]
+
+    # 1. 实时无阻断直线铁道边 [B, 60, 60]
+    unblocked = (torch.matmul(occ, tb["straight_between"].t()) < 0.5).to(x.dtype)
+    straight_reach = x.new_zeros((b, n_cells, n_cells))
+    straight_reach[:, tb["straight_src"], tb["straight_dst"]] = unblocked
+
+    # 2. 实时工兵空铁道拐弯可达边 [B, 60, 60]（仅对场上明工兵所在格激活）
+    r32 = tb["r32"]
+    a32 = tb["rail_adj_32"]
+    e32 = 1.0 - occ.index_select(1, r32)
+    c32 = tb["eye_32"].unsqueeze(0) * e32.unsqueeze(-1) + a32.unsqueeze(0) * (
+        e32.unsqueeze(-1) * e32.unsqueeze(-2)
+    )
+    for _ in range(5):
+        c32 = torch.bmm(c32, c32).clamp(max=1.0)
+    a32_b = a32.unsqueeze(0).expand(b, -1, -1)
+    sap32 = (a32_b + torch.bmm(torch.bmm(a32_b, c32), a32_b)).clamp(max=1.0)
+    sap32 = sap32 * (1.0 - tb["eye_32"].unsqueeze(0))
+    sapper_reach = x.new_zeros((b, n_cells, n_cells))
+    r32_row = r32.unsqueeze(1).expand(-1, r32.shape[0])
+    r32_col = r32.unsqueeze(0).expand(r32.shape[0], -1)
+    sapper_reach[:, r32_row, r32_col] = sap32
+
+    any_sap = (my_p[:, 8, :] + op_p[:, 8, :]).clamp(0.0, 1.0) * mov_cell.unsqueeze(0)
+    edge_sapper = sapper_reach * any_sap.unsqueeze(2)
+
+    # 3. 实时一步合法交战攻防净收益边 [B, 60, 60]
+    reach_reg = (road_adj.unsqueeze(0) + straight_reach).clamp(max=1.0) * mov_cell.view(1, n_cells, 1)
+    reach_sap = (road_adj.unsqueeze(0) + sapper_reach).clamp(max=1.0) * mov_cell.view(1, n_cells, 1)
+
+    my_mob_p = my_p[:, :10, :] * mov_cell.view(1, 1, n_cells)
+    op_mob_p = op_p[:, :10, :] * mov_cell.view(1, 1, n_cells)
+    my_is_sap = my_mob_p[:, 8, :].unsqueeze(2)
+    op_is_sap = op_mob_p[:, 8, :].unsqueeze(2)
+    my_is_reg = (my_mob_p.sum(dim=1) - my_mob_p[:, 8, :]).clamp(0.0, 1.0).unsqueeze(2)
+    op_is_reg = (op_mob_p.sum(dim=1) - op_mob_p[:, 8, :]).clamp(0.0, 1.0).unsqueeze(2)
+
+    my_step_reach = (my_is_reg * reach_reg + my_is_sap * reach_sap).clamp(0.0, 1.0)
+    op_step_reach = (op_is_reg * reach_reg + op_is_sap * reach_sap).clamp(0.0, 1.0)
+
+    if c >= 62:
+        op_lei_alive = op_p[:, 10, :].sum(dim=1) + x[:, 60, 0, 0] * 3.0
+        my_lei_alive = my_p[:, 10, :].sum(dim=1) + x[:, 48, 0, 0] * 3.0
+    else:
+        op_lei_alive = op_p[:, 10, :].sum(dim=1)
+        my_lei_alive = my_p[:, 10, :].sum(dim=1)
+    op_flag_open = (op_lei_alive < 0.05).to(x.dtype)
+    my_flag_open = (my_lei_alive < 0.05).to(x.dtype)
+
+    # 合并净赚吃子 + 0.55×兑子战果表 [10, 12]
+    combat_nf = torch.maximum(tb["beat_no_flag"], 0.55 * tb["trade_mat"])  # [10, 12]
+    op_p_eff = op_p.clone()
+    op_p_eff[:, 11, :] = op_p[:, 11, :] * op_flag_open.unsqueeze(1)
+    my_p_eff = my_p.clone()
+    my_p_eff[:, 11, :] = my_p[:, 11, :] * my_flag_open.unsqueeze(1)
+
+    combat_full = combat_nf.clone()
+    combat_full[:, 11] = tb["beat_flag_col"]
+    cf_b = combat_full.unsqueeze(0).expand(b, -1, -1)  # [B, 10, 12]
+
+    # [B, 60, 10] @ [B, 10, 12] @ [B, 12, 60] -> [B, 60, 60]
+    my_payoff = torch.bmm(torch.bmm(my_mob_p.transpose(1, 2), cf_b), op_p_eff)
+    op_payoff = torch.bmm(torch.bmm(op_mob_p.transpose(1, 2), cf_b), my_p_eff)
+    non_camp_dst = (1.0 - occ_camp).unsqueeze(1)  # [B, 1, 60]
+    my_attack_edge = (my_step_reach * my_payoff * non_camp_dst).clamp(0.0, 1.0)
+    op_attack_edge = (op_step_reach * op_payoff * non_camp_dst).clamp(0.0, 1.0)
+    edge_combat = (my_attack_edge - op_attack_edge).clamp(-1.0, 1.0)
+
+    # 4. 实时一步抢空营 + 营内据点辐射边 [B, 60, 60]
+    my_enter_camp = my_step_reach * empty_camp.unsqueeze(1)
+    op_enter_camp = op_step_reach * empty_camp.unsqueeze(1)
+    my_camp_rad = (my_any * camp_m.unsqueeze(0)).unsqueeze(2) * road_adj.unsqueeze(0)
+    op_camp_rad = (op_any * camp_m.unsqueeze(0)).unsqueeze(2) * road_adj.unsqueeze(0)
+    edge_camp = (my_enter_camp - op_enter_camp + 0.5 * (my_camp_rad - op_camp_rad)).clamp(-1.0, 1.0)
+
+    return torch.stack([straight_reach, edge_sapper, edge_combat, edge_camp], dim=-1)
